@@ -1,7 +1,7 @@
 """Center each frame from the camera preview, and learn the camera's frame spacing."""
 import json
 import statistics
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Callable, Literal
 
@@ -13,6 +13,7 @@ from film_scanner.formats import Format
 class Calibration:
     px_per_step: float                    # preview pixels the strip moves per motor step (signed)
     frame_width_px: float | None = None   # frame width in the preview, for half-visible frames
+    format: str | None = None             # the format it was made for (35mm, 6x7...)
 
     def save(self, path: Path) -> None:
         path = Path(path)
@@ -21,7 +22,9 @@ class Calibration:
 
     @classmethod
     def load(cls, path: Path) -> "Calibration":
-        return cls(**json.loads(Path(path).read_text()))
+        data = json.loads(Path(path).read_text())
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
 
 
 @dataclass

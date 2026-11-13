@@ -96,3 +96,10 @@ def test_default_camera_centers_from_shots():
     from film_scanner.camera import Gphoto2ShotCamera
     from film_scanner.cli import default_camera
     assert isinstance(default_camera(), Gphoto2ShotCamera)
+
+
+def test_cli_calibrate_format_flag(tmp_path):
+    cal = tmp_path / "c.json"
+    assert main(["calibrate", "--format", "6x6"], make_rig=rig_factory(Rig(px_per_step=0.5)),
+                cal_path=cal) == 0
+    assert Calibration.load(cal).format == "6x6"
