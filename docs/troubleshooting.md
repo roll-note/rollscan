@@ -1,0 +1,116 @@
+# Troubleshooting
+
+Most of these were met while building the prototype.
+
+## Transport
+
+### The servo or the motor doesn't move, but the Arduino answers `OK`
+
+The Arduino answers `OK` once it has *sent* the signals, so `OK` only proves the
+firmware runs. Nothing moving means power or ground:
+
+- **Check every GND connection first.** A loose ground stops the servo and motor while
+  everything looks fine. Push each GND wire in firmly, or replace it.
+- Is the **power jumper** on the ULN2003 board in place?
+- Do the stepper driver and the servo get 5V? With a multimeter, measure between their
+  `+` and `-` pins.
+- If they run from a separate 5V supply, its GND must also be connected to an Arduino
+  GND.
+
+### The motor moves but the film doesn't
+
+The roller is slipping on the motor shaft. The D-shaped hole should be a push fit:
+reprint the roller with a smaller `SHAFT_D` (see
+[changing the design](../hardware/README.md#changing-the-design)).
+
+### The pressure frame doesn't lift, or doesn't lie flat
+
+The servo horn is in the wrong position, or the angles don't suit your build. Adjust
+`PLATE_UP` and `PLATE_DOWN` near the top of the firmware (servo angles in degrees) and
+upload again.
+
+### A button does nothing, or acts as if it's always pressed
+
+On a 4-legged push button, two pairs of legs are permanently connected. If you wired a
+connected pair, the Arduino sees the button as always pressed. Use two **diagonally
+opposite** legs.
+
+### "Port busy" or "unable to open port" when uploading or scanning
+
+Something else has the serial port open, most often a serial monitor in another
+terminal. Close it (Ctrl+C) and try again. Only one program can use the port at a time.
+
+## Camera
+
+### `gphoto2 --auto-detect` lists nothing
+
+- Is the camera switched on, connected, and in its tethered-shooting USB mode? On the
+  X-T5: *PC Connection Mode → USB TETHER SHOOTING AUTO*. Webcam and card-reader modes
+  won't work.
+- A desktop file manager may have grabbed the camera as a storage device: close it, or
+  unplug and replug the camera.
+
+### macOS: "Could not claim the USB device"
+
+macOS has taken control of the camera. Run `killall PTPCamera ptpcamerad`, quit Photos
+and Image Capture, and try again (see [installation on macOS](installation.md#macos);
+untested).
+
+### Windows (WSL2): the camera or the Arduino isn't visible
+
+Each device has to be attached to WSL2 with `usbipd attach --wsl` again after it's
+unplugged, unless you used `--auto-attach` (see
+[installation on Windows](installation.md#windows-through-wsl2); untested).
+
+### The camera stops responding to gphoto2
+
+Unplug the USB cable, wait a few seconds and plug it back in. On the X-T5, switching the
+camera off isn't enough while the cable is connected, because the camera stays powered
+over USB.
+
+This is also why the scanner doesn't use the camera's live view: on the X-T5 it stops
+working after the first capture. See [how it works](how-it-works.md#shooting-why-not-live-view).
+
+### "The camera saved no JPEG"
+
+The scanner analyses the JPEG of each shot. Set image quality to RAW+JPEG (or JPEG).
+
+## Detection
+
+### The frame isn't found
+
+Run `uv run film-scanner preview` and open `preview.png`: red boxes are the gaps it
+found, the green line is the frame center.
+
+- **No red boxes:** the gaps between frames aren't visible, or aren't bright enough.
+  Frame a little wider so that some of the gap on both sides is in the picture, and
+  check that the exposure doesn't clip the film base to pure white or leave it too dark.
+- **The strip runs up and down in the picture:** the scanner expects the film to run
+  left to right. Rotate the camera.
+- **A red box inside a picture:** a very pale area was taken for a gap. Calibration
+  saves the frame width, and with it the scanner only accepts gaps that are a frame's
+  width apart. Re-run `calibrate` with a frame that is detected correctly.
+- **Slides:** add `--polarity positive` before the command.
+
+### Frames come out slightly off-center
+
+- Re-run `calibrate` after any change to the lens, camera height or magnification.
+- The first frames of a roll are the least accurate while the scanner learns your
+  camera's frame spacing.
+
+### "won't center … calibration may be stale"
+
+The corrections aren't converging: the calibration doesn't match the setup any more.
+Re-run `calibrate`.
+
+## Software
+
+### `scan` says a file already exists
+
+The scanner never overwrites earlier scans. Use another `--name`, or continue the
+numbering with `--start`.
+
+### Errors about the serial port on Linux
+
+Your user needs access to the serial port: add it to the `uucp` group (Arch) or
+`dialout` (Debian / Ubuntu), then log out and back in.

@@ -1,0 +1,333 @@
+"""
+Multi-format film scanner, printable parts (CadQuery).
+
+Run:  pip install cadquery   then   python film_scanner_parts.py
+Writes STEP (editable in Fusion / FreeCAD / Onshape) and STL (ready to slice)
+for every part, plus assembly_35mm.step and assembly_120.step.
+
+How it is split
+  deck            universal base: motor wall, servo wall, roller support, guides
+  leg             x2, the deck stands on them, the light slides in underneath
+  insert_<film>   the film bed for one film width (35mm or 120). Slides into the deck.
+  frame_<format>  pressure frame for one frame size. Its window is also the mask.
+  roller_<film>   sprocket for 35mm, O-ring roller for 120 (2 O-rings, 10 x 2.5 mm)
+
+Axes: X = film travel (left to right), Y = across the film (+Y is the back),
+Z = up. Z = 0 is the top of the deck. The film lies INSERT_T above it.
+All sizes in mm. Change the parameters below and re-run.
+"""
+import math
+import os
+import cadquery as cq
+
+# ---------------------------------------------------------------- parameters
+# Your light (measure your CineStill light and change these)
+LIGHT_HEIGHT = 20.0      # thickness of the light lying flat
+LIGHT_GAP = 12.0         # gap between light surface and film (keeps dust out of focus)
+
+# Deck
+DECK_X0, DECK_X1 = -95.0, 95.0       # 190 mm long
+DECK_Y0, DECK_Y1 = -46.0, 80.0       # 126 mm deep
+DECK_T = 4.0
+OPEN_X, OPEN_Y = 46.0, 31.0          # half sizes of the light opening (fits 6x9)
+
+# Inserts (film beds)
+INSERT_T = 2.0
+BRIDGE = 8.0                         # solid strip kept at the ends and beside the window
+RELIEF_MARGIN = 1.25                 # the relief cut-outs stop this far inside the picture height
+BAND_XS = ((-93.0, -75.0),)          # full-width band on narrow inserts, it runs in the deck guides
+SHIELD_X0, SHIELD_X1 = -48.0, 58.0   # thin full-width skirt on narrow inserts: covers the deck's light opening
+SHIELD_T = 0.8                       # print the inserts in a dark filament so this skirt blocks the light
+INSERT_HALF_W = 35.5
+INSERT_X0, INSERT_X1 = -95.0, 93.3
+RAIL_W, RAIL_H = 2.5, 1.0
+FILM_T = 0.13
+PIN_HOLE = 2.0                       # hinge pin = a piece of 1.75 mm filament; tight in the insert so it stays put
+PIN_FREE = 2.4                       # looser hole in the pressure frame so it swings freely
+HINGE_Z = 5.0                        # hinge axis above the film
+BARREL_R = 2.4                       # hinge barrel radius: its underside clears the film by about 2.5 mm
+RAIL_CLEAR = 1.0                     # the rails are this much further apart than the film is wide
+FLARE_LEN, FLARE = 8.0, 1.2          # rail ends open out like a funnel so the film finds its way in
+
+FILMS = {
+    # film width, largest window (W along film, H across), hinge position, perforated?
+    "35mm": dict(film_w=35.0, win=(66.5, 24.5), hinge_x=-44.0, perforated=True),
+    "120": dict(film_w=61.7, win=(84.5, 56.5), hinge_x=-52.0, perforated=False),
+}
+FRAMES = {
+    # name: (film, window W, window H)
+    "35mm_standard": ("35mm", 36.5, 24.5),
+    "35mm_panoramic": ("35mm", 66.5, 24.5),
+    "120_6x45": ("120", 42.0, 56.5),
+    "120_6x6": ("120", 56.5, 56.5),
+    "120_6x7": ("120", 70.0, 56.5),
+    "120_6x9": ("120", 84.5, 56.5),
+}
+
+# Pressure frame
+FRAME_T = 2.0
+FRAME_SIDE_GAP = 0.4                 # gap between the frame and each rail
+TAB_X0, TAB_X1 = 18.0, 27.0          # lift arm position (fixed, the servo is on the deck)
+TAB_Y1 = 44.0
+TAB_Z0 = 4.0                         # underside of the lift arm above the frame bottom
+TAB_T = 2.0
+
+# Servo SG90 (shaft along -X, lying on the deck behind the film)
+SERVO_WALL_X0, SERVO_WALL_X1 = 29.6, 32.6
+SERVO_SHAFT_Y, SERVO_SHAFT_Z = 52.0, 6.1
+SERVO_BODY_L, SERVO_BODY_W = 23.0, 12.5   # real servo is 22.5 x 12.2
+SERVO_SHAFT_FROM_END = 5.9
+SERVO_TOP_GAP = 1.0                  # room above the servo: the top of the cut-out is a printed bridge and may sag a little
+SERVO_EAR_HOLE_OFFSET = 2.4
+SERVO_SCREW = 2.0                    # pilot hole for the screws that come with the servo
+
+# Rollers + 28BYJ-48 stepper
+ROLLER_X = 70.0
+PERF_PITCH = 4.75
+PERF_ROW_Y = 14.1                    # 35mm perforation row centre, from film centre
+TEETH = 10                           # 10 teeth = 47.5 mm per turn
+HUB_R = TEETH * PERF_PITCH / (2 * math.pi) - 0.07
+SHAFT_H = HUB_R + FILM_T             # roller axis above the film
+SHAFT_Z = INSERT_T + SHAFT_H         # roller axis above the deck
+TOOTH_T, TOOTH_A, TOOTH_H = 1.1, 1.6, 0.9   # along the film, across it, height. Film holes are 1.98 x 2.79
+TOOTH_TAPER = 0.4                    # each tooth narrows towards its tip so it lets go of the film
+LIP, LIP_GAP, LIP_LEN = 2.0, 0.8, 12.0   # hold-down lips beside the sprocket: they stop the film following the teeth
+DISC_HALF_W = 3.0
+CORE_R = 4.5
+ROLLER_Y0, ROLLER_Y1 = -31.0, 35.5   # roller body, back end takes the motor shaft
+STUB_R, STUB_Y0 = 2.5, -46.0         # front axle stub, runs in the front support
+ORING_ID, ORING_CS = 10.0, 2.5       # O-rings on the 120 roller: 10 mm inner diameter x 2.5 mm thick
+ORING_SQUEEZE = 0.2                  # how much the O-ring is pressed onto the film
+GROOVE_DEPTH = 1.0                   # how deep the O-ring sits in its wheel
+WHEEL_Y = 29.4                       # 120 O-rings ride on the film margins only
+MOTOR_WALL_Y0, MOTOR_WALL_Y1 = 36.0, 39.0
+MOTOR_EAR_SPACING = 35.0
+MOTOR_EAR_HOLE = 4.2
+MOTOR_CENTRE_ABOVE_SHAFT = 8.0
+MOTOR_BOSS_HOLE = 10.0
+SHAFT_D, SHAFT_FLAT = 5.35, 3.35     # D-shaped hole; real shaft is 5.0 with 3.0 across the flats (push fit)
+SHAFT_ROUND_IN = 2.0                 # the hole starts round: the shaft's flats stop before its base
+SHAFT_DEPTH = 8.0
+POST_Y0, POST_Y1 = -45.0, -41.0      # front roller support
+STUB_GAP = 0.3                       # radial play of the roller stub in its support hole
+
+# Legs
+LEG_W = 10.0
+PEG_D, PEG_H = 5.0, 3.5
+PEG_GAP = 0.15                       # radial gap of the leg pegs in the deck: a firm push fit
+LEG_H = LIGHT_HEIGHT + LIGHT_GAP
+
+
+def box(x0, x1, y0, y1, z0, z1):
+    return cq.Workplane("XY").box(x1 - x0, y1 - y0, z1 - z0, centered=False).translate((x0, y0, z0))
+
+
+def cyl_y(x, z, r, y0, y1):
+    """Cylinder along Y."""
+    return cq.Workplane("XZ").center(x, z).circle(r).extrude(-(y1 - y0)).translate((0, y0, 0))
+
+
+def cyl_z(x, y, r, z0, z1):
+    return cq.Workplane("XY").center(x, y).circle(r).extrude(z1 - z0).translate((0, 0, z0))
+
+
+leg_peg_xs = (DECK_X0 + LEG_W / 2, DECK_X1 - LEG_W / 2)
+leg_peg_ys = (DECK_Y0 + 15, DECK_Y1 - 15)
+
+
+# ---------------------------------------------------------------- deck (universal)
+def deck():
+    p = box(DECK_X0, DECK_X1, DECK_Y0, DECK_Y1, -DECK_T, 0)
+    p = p.cut(box(-OPEN_X, OPEN_X, -OPEN_Y, OPEN_Y, -DECK_T - 1, 1))
+
+    # guide lips the insert slides between, and an end stop on the right
+    g = INSERT_HALF_W + 0.25
+    p = p.union(box(-90, -50, g, g + 2.5, 0, 2))
+    p = p.union(box(-90, -50, -g - 2.5, -g, 0, 2))
+    p = p.union(box(25, 55, -g - 2.5, -g, 0, 2))
+    p = p.union(box(INSERT_X1 + 0.2, DECK_X1, -12, 12, 0, 2.5))
+
+    # servo wall with U cut-out for the body and two screw holes
+    body_y0 = SERVO_SHAFT_Y - SERVO_SHAFT_FROM_END
+    body_y1 = body_y0 + SERVO_BODY_L
+    p = p.union(box(SERVO_WALL_X0, SERVO_WALL_X1, body_y0 - 8, body_y1 + 8, 0, 20))
+    p = p.cut(box(SERVO_WALL_X0 - 1, SERVO_WALL_X1 + 1, body_y0, body_y1, 0, SERVO_BODY_W + SERVO_TOP_GAP))
+    for y in (body_y0 - SERVO_EAR_HOLE_OFFSET, body_y1 + SERVO_EAR_HOLE_OFFSET):
+        p = p.cut(cq.Workplane("YZ").center(y, SERVO_SHAFT_Z).circle(SERVO_SCREW / 2)
+                  .extrude(10).translate((SERVO_WALL_X0 - 2, 0, 0)))
+    p = p.union(cq.Workplane("XZ").polyline([(SERVO_WALL_X0 - 8, 0), (SERVO_WALL_X0, 0), (SERVO_WALL_X0, 18)]).close()
+                .extrude(-3).translate((0, body_y1 + 5, 0)))
+
+    # stepper wall: motor bolts to the back face, shaft comes through to the front
+    motor_cz = SHAFT_Z + MOTOR_CENTRE_ABOVE_SHAFT
+    p = p.union(box(ROLLER_X - 25, ROLLER_X + 25, MOTOR_WALL_Y0, MOTOR_WALL_Y1, 0, motor_cz + 8))
+    for x, depth in ((ROLLER_X - 25, 6), (ROLLER_X + 22, 10)):
+        p = p.union(cq.Workplane("YZ").polyline([(MOTOR_WALL_Y1, 0), (MOTOR_WALL_Y1 + depth, 0), (MOTOR_WALL_Y1, motor_cz)])
+                    .close().extrude(3).translate((x, 0, 0)))
+    p = p.cut(cyl_y(ROLLER_X, SHAFT_Z, MOTOR_BOSS_HOLE / 2, MOTOR_WALL_Y0 - 1, MOTOR_WALL_Y1 + 1))
+    for dx in (-MOTOR_EAR_SPACING / 2, MOTOR_EAR_SPACING / 2):
+        p = p.cut(cyl_y(ROLLER_X + dx, motor_cz, MOTOR_EAR_HOLE / 2, MOTOR_WALL_Y0 - 1, MOTOR_WALL_Y1 + 1))
+
+    # front roller support: the roller's stub runs in this hole
+    p = p.union(box(ROLLER_X - 7, ROLLER_X + 7, POST_Y0, POST_Y1, 0, SHAFT_Z + 6))
+    p = p.cut(cyl_y(ROLLER_X, SHAFT_Z, STUB_R + STUB_GAP, POST_Y0 - 1, POST_Y1 + 1))
+
+    # leg peg holes
+    for x in leg_peg_xs:
+        for y in leg_peg_ys:
+            p = p.cut(cyl_z(x, y, PEG_D / 2 + PEG_GAP, -DECK_T - 1, 0.1))
+    return p
+
+
+# ---------------------------------------------------------------- inserts
+# modelled with the film surface at z = 0 (bottom at -INSERT_T)
+def insert(film):
+    f = FILMS[film]
+    rail_in = (f["film_w"] + RAIL_CLEAR) / 2
+    k0 = rail_in + 0.3
+    k1 = min(k0 + 5, INSERT_HALF_W)
+    w, h = f["win"]
+    # body only as wide as the film path needs; two cross bands reach the deck guides
+    body = min(INSERT_HALF_W, k1 + 1)
+    p = box(INSERT_X0, INSERT_X1, -body, body, -INSERT_T, 0)
+    if body < INSERT_HALF_W:
+        for x0, x1 in BAND_XS:
+            p = p.union(box(x0, x1, -INSERT_HALF_W, INSERT_HALF_W, -INSERT_T, 0))
+        p = p.union(box(SHIELD_X0, SHIELD_X1, -INSERT_HALF_W, INSERT_HALF_W, -INSERT_T, -INSERT_T + SHIELD_T))
+    # edge rails, interrupted under the roller
+    for x0, x1 in ((INSERT_X0, ROLLER_X - 10), (ROLLER_X + 10, INSERT_X1)):
+        for s in (1, -1):
+            a, b = s * rail_in, s * (rail_in + RAIL_W)
+            pts = [(x0, a + s * FLARE), (x0 + FLARE_LEN, a), (x1 - FLARE_LEN, a), (x1, a + s * FLARE), (x1, b), (x0, b)]
+            p = p.union(cq.Workplane("XY").polyline(pts).close().extrude(RAIL_H))
+    # hold-down lips before and after the sprocket: a small roof over each film edge
+    if f["perforated"]:
+        for xa, xb in ((ROLLER_X - 10 - LIP_LEN, ROLLER_X - 10), (ROLLER_X + 10, ROLLER_X + 10 + LIP_LEN)):
+            for s in (1, -1):
+                y0, y1 = sorted((s * (rail_in + FLARE), s * (rail_in + RAIL_W)))
+                p = p.union(box(xa, xb, y0, y1, 0, LIP_GAP + 1.0))
+                y0, y1 = sorted((s * (rail_in - LIP), s * (rail_in + RAIL_W)))
+                p = p.union(box(xa, xb, y0, y1, LIP_GAP, LIP_GAP + 1.0))
+    # hinge knuckles
+    for s in (1, -1):
+        y0, y1 = sorted((s * k0, s * k1))
+        p = p.union(box(f["hinge_x"] - 4, f["hinge_x"] + 4, y0, y1, 0, HINGE_Z + 3))
+    p = p.cut(cyl_y(f["hinge_x"], HINGE_Z, PIN_HOLE / 2, -40, 40))
+    # window
+    p = p.cut(box(-w / 2, w / 2, -h / 2, h / 2, -INSERT_T - 1, 1))
+    # relief cut-outs: the film rides on its margins only, so the picture area never
+    # touches plastic. They sit over solid deck, so no light comes through them.
+    # The right end of each cut-out is a ramp so the film's leading edge cannot catch.
+    relief = h / 2 - RELIEF_MARGIN
+    edge = max(w / 2 + BRIDGE, OPEN_X + 1)   # stay clear of the deck's light opening
+    for x0, x1 in ((INSERT_X0 + BRIDGE, -edge), (edge, ROLLER_X - 12)):
+        if x1 - x0 < 6:
+            continue
+        prof = [(x0, -INSERT_T - 1), (x1 - 3, -INSERT_T - 1), (x1 - 3, -INSERT_T + 0.6), (x1, 0), (x1, 0.1), (x0, 0.1)]
+        p = p.cut(cq.Workplane("XZ").polyline(prof).close().extrude(-2 * relief).translate((0, -relief, 0)))
+    # slots for the sprocket teeth, open to the right so the insert can slide in under the sprocket
+    if f["perforated"]:
+        for s in (1, -1):
+            p = p.cut(box(ROLLER_X - 12, INSERT_X1 + 1, s * PERF_ROW_Y - 1.6, s * PERF_ROW_Y + 1.6, -INSERT_T - 1, 0.1))
+    return p
+
+
+# ---------------------------------------------------------------- pressure frames
+# modelled with the bottom at z = 0 (printing orientation)
+def pressure_frame(name):
+    film, w, h = FRAMES[name]
+    f = FILMS[film]
+    fw = f["film_w"] + RAIL_CLEAR - 2 * FRAME_SIDE_GAP
+    hx = f["hinge_x"]
+    x1 = max(f["win"][0] / 2 + 6, TAB_X1 + 1)
+    hz = HINGE_Z - FILM_T
+    # The hinge barrel sits high above the film and joins the flat frame through a 45 degree
+    # ramp, so the film's leading edge slides in under the frame instead of butting against it.
+    k = BARREL_R * 0.7071
+    prof = [(hx + k + (hz - k), 0), (x1, 0), (x1, FRAME_T), (hx + k + (hz + k - FRAME_T) * 1.3, FRAME_T),
+            (hx + k, hz + k), (hx, hz), (hx + k, hz - k)]
+    p = cq.Workplane("XZ").polyline(prof).close().extrude(-fw).translate((0, -fw / 2, 0))
+    p = p.union(cyl_y(hx, hz, BARREL_R, -fw / 2, fw / 2))
+    p = p.cut(cyl_y(hx, hz, PIN_FREE / 2, -40, 40))
+    # lift arm: a post on the back border, an arm reaching back over the servo horn
+    post_y0 = max(h, f["win"][1]) / 2 + 0.5
+    p = p.union(box(TAB_X0, TAB_X1, post_y0, fw / 2, FRAME_T, TAB_Z0 + TAB_T))
+    p = p.union(box(TAB_X0, TAB_X1, post_y0, TAB_Y1, TAB_Z0, TAB_Z0 + TAB_T))
+    p = p.cut(box(-w / 2, w / 2, -h / 2, h / 2, -1, FRAME_T + 1))
+    return p
+
+
+# ---------------------------------------------------------------- rollers
+# modelled with the axis along Y through the origin
+def roller(film):
+    s = cyl_y(0, 0, CORE_R, ROLLER_Y0, ROLLER_Y1)
+    s = s.union(cyl_y(0, 0, CORE_R + 1.5, ROLLER_Y1 - SHAFT_DEPTH - 4, ROLLER_Y1))   # thicker around the shaft
+    s = s.union(cyl_y(0, 0, STUB_R, STUB_Y0, ROLLER_Y0))
+    if FILMS[film]["perforated"]:
+        for row in (PERF_ROW_Y, -PERF_ROW_Y):
+            s = s.union(cyl_y(0, 0, HUB_R, row - DISC_HALF_W, row + DISC_HALF_W))
+            for i in range(TEETH):
+                t = (cq.Workplane("XY").box(TOOTH_T, TOOTH_A, TOOTH_H + 0.5)
+                     .edges("|Y and >Z").chamfer(TOOTH_TAPER)
+                     .translate((0, row, HUB_R + (TOOTH_H + 0.5) / 2 - 0.5))
+                     .rotate((0, 0, 0), (0, 1, 0), 360.0 / TEETH * i))
+                s = s.union(t)
+    else:
+        # two grooved wheels on the film margins, one O-ring in each groove
+        groove_r = SHAFT_H - FILM_T + ORING_SQUEEZE - ORING_CS   # O-ring outer surface lands on the film
+        groove_w = ORING_CS + 0.2
+        for y in (WHEEL_Y, -WHEEL_Y):
+            s = s.union(cyl_y(0, 0, groove_r + GROOVE_DEPTH, y - groove_w / 2 - 1.2, y + groove_w / 2 + 1.2))
+            s = s.cut(cyl_y(0, 0, groove_r + GROOVE_DEPTH + 1, y - groove_w / 2, y + groove_w / 2)
+                      .cut(cyl_y(0, 0, groove_r, y - groove_w, y + groove_w)))
+    d = (cq.Workplane("XZ").circle(SHAFT_D / 2).extrude(-SHAFT_DEPTH - 1)
+         .intersect(cq.Workplane("XZ").rect(SHAFT_D + 1, SHAFT_FLAT).extrude(-SHAFT_DEPTH - 1))
+         .translate((0, ROLLER_Y1 - SHAFT_DEPTH, 0)))
+    s = s.cut(d)
+    return s.cut(cyl_y(0, 0, SHAFT_D / 2 + 0.2, ROLLER_Y1 - SHAFT_ROUND_IN, ROLLER_Y1 + 1))
+
+
+# ---------------------------------------------------------------- legs
+def leg():
+    l = box(-LEG_W / 2, LEG_W / 2, DECK_Y0, DECK_Y1, 0, LEG_H)
+    l = l.cut(box(-LEG_W, LEG_W, DECK_Y0 + 25, DECK_Y1 - 25, -1, LEG_H - 8))
+    for y in leg_peg_ys:
+        l = l.union(cyl_z(0, y, PEG_D / 2, LEG_H, LEG_H + PEG_H).faces(">Z").chamfer(0.6))
+    return l
+
+
+def assembly(film, frame_name):
+    """Parts in their working positions, as (name, shape) pairs."""
+    out = [("deck", deck())]
+    out += [(f"leg_{i}", leg().translate((x, 0, -DECK_T - LEG_H))) for i, x in enumerate(leg_peg_xs)]
+    out.append(("insert", insert(film).translate((0, 0, INSERT_T))))
+    out.append(("frame", pressure_frame(frame_name).translate((0, 0, INSERT_T + FILM_T))))
+    out.append(("roller", roller(film).translate((ROLLER_X, 0, SHAFT_Z))))
+    return out
+
+
+# ---------------------------------------------------------------- export
+if __name__ == "__main__":
+    out = os.path.dirname(os.path.abspath(__file__))
+
+    def save(name, shape, print_shape=None):
+        cq.exporters.export(shape, os.path.join(out, f"{name}.step"))
+        cq.exporters.export(print_shape or shape, os.path.join(out, f"{name}.stl"), tolerance=0.02, angularTolerance=0.1)
+
+    save("deck", deck(), deck().translate((0, 0, DECK_T)))
+    save("leg", leg())
+    for film in FILMS:
+        ins = insert(film)
+        save(f"insert_{film}", ins, ins.translate((0, 0, INSERT_T)))
+        r = roller(film)
+        # print standing on the back face (shaft hole down)
+        save(f"roller_{film}", r, r.rotate((0, 0, 0), (1, 0, 0), -90).translate((0, 0, ROLLER_Y1)))
+    for name in FRAMES:
+        save(f"frame_{name}", pressure_frame(name))
+
+    for film, frame_name in (("35mm", "35mm_standard"), ("120", "120_6x6")):
+        asm = cq.Assembly()
+        for n, s in assembly(film, frame_name):
+            asm.add(s, name=n)
+        asm.export(os.path.join(out, f"assembly_{film}.step"))
+    print("roller axis %.2f above film, leg height %.1f" % (SHAFT_H, LEG_H))
