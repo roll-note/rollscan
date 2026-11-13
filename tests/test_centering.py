@@ -177,3 +177,35 @@ def test_manual_alignment_is_reshot_before_keeping(tmp_path):
                lambda i: events.append("ask") or True, log=lambda m: None)
     i = events.index("ask")
     assert events[i:i + 3] == ["ask", "preview", "capture"]
+
+
+def test_center_result_carries_image():
+    rig = Rig()
+    r = center_frame(rig.camera, rig.arduino, CAL, "negative")
+    assert r.image is not None and r.image.ndim == 2
+
+
+def test_should_stop_ends_scan_between_frames(tmp_path):
+    rig = Rig(pitch_steps=1660, n_frames=5)
+    scan_strip(rig.camera, rig.arduino, CAL, FORMATS["35mm"], 5, tmp_path, "roll", "negative",
+               lambda i: True, log=lambda m: None,
+               should_stop=lambda: len(rig.camera.captured) >= 2)
+    assert len(rig.camera.captured) == 2
+
+
+def test_should_stop_after_pause_skips_the_shot(tmp_path):
+    rig = Rig(pitch_steps=1660, n_frames=3, undetectable={1})
+    stop = []
+    scan_strip(rig.camera, rig.arduino, CAL, FORMATS["35mm"], 3, tmp_path, "roll", "negative",
+               lambda i: stop.append(True) or True, log=lambda m: None,
+               should_stop=lambda: bool(stop))
+    assert len(rig.camera.captured) == 1
+
+
+def test_on_frame_reports_each_kept_frame(tmp_path):
+    rig = Rig(pitch_steps=1660, n_frames=3)
+    seen = []
+    scan_strip(rig.camera, rig.arduino, CAL, FORMATS["35mm"], 3, tmp_path, "roll", "negative",
+               lambda i: True, log=lambda m: None,
+               on_frame=lambda n, files, result: seen.append((n, len(files), result.image is not None)))
+    assert seen == [(1, 1, True), (2, 1, True), (3, 1, True)]
