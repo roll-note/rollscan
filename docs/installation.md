@@ -12,7 +12,7 @@ or the **[Arduino IDE](https://www.arduino.cc/en/software)**.
 
 | Platform | Status |
 |---|---|
-| [Linux](#linux) | **Tested** (Arch Linux, Fujifilm X-T5) |
+| [Linux](#linux) | **Tested on Arch Linux** (Fujifilm X-T5); other distributions untested but expected to work |
 | [macOS](#macos) | Untested |
 | [Windows](#windows-through-wsl2) | Untested; goes through WSL2 |
 

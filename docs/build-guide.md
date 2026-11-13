@@ -33,7 +33,7 @@ jumper wires.
 
 | Part | Qty | Notes |
 |---|---|---|
-| Screws + nuts for the motor's two mounting ears | 2 | M3 or M4, about 10 mm long |
+| Screws + nuts for the motor's two mounting ears | 2 | About 10 mm long. M2 with nuts works (the prototype uses them; loose in the 4.2 mm holes, but it holds); M3 or M4 fill the holes better |
 | A 3–4 cm piece of 1.75 mm filament | 1 | The pressure frame's hinge pin |
 | O-rings, 10 mm inner diameter × 2.5 mm thick | 2 | **120 only** |
 
@@ -42,13 +42,13 @@ jumper wires.
 | Part | Notes |
 |---|---|
 | A digital camera gphoto2 can trigger over USB | Developed with a Fujifilm X-T5. Check yours on the [libgphoto2 support list](http://www.gphoto.org/proj/libgphoto2/support.php) |
-| A macro lens | One that fills the frame with a 35mm negative (1:1, or close to it with cropping) |
+| A macro lens | One that fills the frame with a 35mm negative (1:1, or close to it). The prototype uses a **Laowa 65 mm f/2.8 2× Ultra Macro APO** |
 | A copy stand or tripod | To hold the camera pointing straight down at the film |
 | A flat LED light panel | The legs are sized for a 20 mm thick panel such as a CineStill CS-Lite (see [changing the design](../hardware/README.md#changing-the-design)) |
 
 ### Computer
 
-Linux (tested), macOS (untested) or Windows through WSL2 (untested). See
+Linux (tested on Arch Linux), macOS (untested) or Windows through WSL2 (untested). See
 [installing the software](installation.md).
 
 ---
@@ -71,7 +71,8 @@ and the roller. Green: servo and stepper.*
 1. **Legs.** Push the pegs of the two legs into the holes under the deck, one leg at
    each end. It's a firm push fit.
 2. **Stepper.** Bolt the 28BYJ-48 to the back face of the tall motor wall with its two
-   mounting ears, so that its shaft comes through the wall towards the front.
+   mounting ears (M2 screws and nuts are enough), so that its shaft comes through the
+   wall towards the front.
 3. **Roller.** Slide the roller's thin front stub into the hole in the small front
    support, then push its D-shaped back hole onto the motor shaft. It should turn freely
    in the support and not slip on the shaft.
@@ -97,6 +98,12 @@ and the roller. Green: servo and stepper.*
 ---
 
 ## 4. Wire the electronics
+
+![Wiring diagram](../hardware/images/wiring.png)
+
+*Also available as a [vector SVG](../hardware/wiring/wiring.svg). It is drawn by
+[`make_wiring.py`](../hardware/wiring/make_wiring.py); edit and re-run that script to
+change it.*
 
 | From | To Arduino Uno |
 |---|---|
@@ -165,7 +172,7 @@ top of the sketch (servo angles in degrees) and upload again.
 
 ## 7. Install the software
 
-Follow **[installing the software](installation.md)** for your system: Linux (tested),
+Follow **[installing the software](installation.md)** for your system: Linux (tested on Arch Linux),
 macOS or Windows through WSL2 (both untested). It ends with a quick check that the
 software runs and sees your camera.
 

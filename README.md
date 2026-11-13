@@ -30,7 +30,7 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 |---|---|
 | Deck, legs, 35mm film bed, 35mm pressure frame, 35mm sprocket | Printed and assembled |
 | Electronics and firmware (stepper, servo, buttons) | Built and tested |
-| Camera control on a Fujifilm X-T5 (tethered over USB) | Tested |
+| Camera control on a Fujifilm X-T5 (tethered over USB, from Arch Linux) | Tested |
 | Frame detection and centering | Tested in a simulated scanner; not yet tuned on real negatives |
 | A full roll scanned end to end | Not yet done |
 | 120 parts (film bed, frames, O-ring roller) | Designed, **not printed or tested** |
@@ -80,10 +80,11 @@ Something not working? See [troubleshooting](docs/troubleshooting.md).
 
 - A digital camera that [gphoto2](http://www.gphoto.org/proj/libgphoto2/support.php)
   can trigger over USB, with a macro lens, on a copy stand or tripod pointing down.
-  Developed with a **Fujifilm X-T5**; other gphoto2 cameras should work but are untested.
+  Developed with a **Fujifilm X-T5** and a **Laowa 65 mm f/2.8 2× Ultra Macro APO**;
+  other gphoto2 cameras should work but are untested.
 - A flat LED light panel for backlighting (the legs are sized for a 20 mm thick panel;
   change one parameter for yours).
-- A computer running Linux (tested), macOS or Windows through WSL2 (both untested):
+- A computer running Linux (tested on Arch Linux), macOS or Windows through WSL2 (both untested):
   see [installing the software](docs/installation.md).
 
 ## Repository layout

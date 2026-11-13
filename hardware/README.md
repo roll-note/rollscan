@@ -12,7 +12,8 @@ roller and the frame.
 | [`stl/`](stl/) | Ready to slice, already in print orientation |
 | [`step/`](step/) | Editable in Fusion, FreeCAD, Onshape…; `assembly_*.step` shows everything in place |
 | [`cad/film_scanner_parts.py`](cad/film_scanner_parts.py) | The parametric source all of the above is generated from |
-| [`images/`](images/) | Renders used in the docs |
+| [`wiring/`](wiring/) | The wiring diagram (SVG) and the script that draws it |
+| [`images/`](images/) | Renders and the wiring diagram as PNG, used in the docs |
 
 ## What to print
 
