@@ -229,3 +229,12 @@ def test_port_change_refused_while_scanning(tmp_path):
     assert s.snapshot()["arduino"] == "/dev/ttyACM0"
     s.stop()
     wait_for_state(s, "idle")
+
+
+def test_move_a_whole_frame_follows_the_format(tmp_path):
+    from film_scanner.formats import FORMATS
+    rig = Rig()
+    s = make_session(tmp_path, rig, film="120", frame="6x7")
+    s.move("frame", 1)
+    s.move("frame", -1)
+    assert rig.arduino.moves == [FORMATS["6x7"].pitch_steps, -FORMATS["6x7"].pitch_steps]
