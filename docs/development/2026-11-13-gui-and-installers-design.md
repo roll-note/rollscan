@@ -1,6 +1,6 @@
 # Scanner app and installers: design
 
-Status: draft for review · branch `feat/gui` · 2026-11-13
+Status: approved 2026-11-13 (with the transport test added) · branch `feat/gui` · 2026-11-13
 
 ## Intent
 
@@ -25,7 +25,9 @@ existing command line stays for people who prefer it.
    - move the film with arrow buttons (small nudge, bigger move, both directions);
    - start a scan, follow it live (frame n of N, latest shot, messages), stop it;
    - when a frame can't be found or won't center, the scan pauses and the app asks the
-     user to line it up with the arrows, then **Shoot it** or **Stop**.
+     user to line it up with the arrows, then **Shoot it** or **Stop**;
+   - **test the motor and servo without a camera** (Eliott's addition): one button that
+     checks the transport on its own, useful right after building or rewiring.
 2. **Settings are remembered** (the "config"): everything in goal 1's first bullet,
    plus the serial port. Written for the user, never edited by hand.
 3. **Installers** for Linux, macOS and Windows that do every install step, ask before
@@ -145,6 +147,20 @@ alongside Linux were his explicit addition.
 - **Errors** (`CameraError`, `ArduinoError`, serial errors) end the operation, are shown
   as a readable message, and leave the session usable after a Refresh.
 
+### Working without a camera, and the transport test
+
+- The app starts and stays usable with only the Arduino connected (or only the camera).
+  Each action declares what it needs: calibrate, test shot and scan need both; the
+  arrows and the transport test need only the Arduino. Unavailable buttons are disabled
+  with the reason ("Connect the camera").
+- **Test motor & servo** sends `+` then `-` (existing firmware commands, no reflash):
+  the plate lifts and drops twice, the film moves about 0.5 mm forward then back and ends
+  where it started. Each command must answer `OK`; the page then says what should have
+  happened ("the plate lifted twice and the film moved slightly forward, then back") and,
+  if the user saw nothing move, what to check first: every GND wire, the ULN2003's power
+  jumper, the servo on D9 (from `docs/troubleshooting.md`). No answer from the Arduino is
+  reported as a connection problem.
+
 ### Frontend
 
 One page, layout as sketched in conversation: settings on the left, latest shot on the
@@ -212,7 +228,8 @@ starts with them and keeps the manual steps as "if the installer doesn't work";
 - Backend: tested against the existing simulated rig (`tests/rig.py`), through the web
   framework's test client: settings round-trip, format mapping, one-operation-at-a-time,
   a full simulated scan with events, pause → shoot, pause → stop, Stop mid-scan, error
-  reporting.
+  reporting, the app working with no camera (transport test and arrows allowed, camera
+  actions refused), the transport test's `+`/`-` sequence.
 - Installers: `shellcheck` on the shell scripts; `install.sh` run for real on Arch
   (idempotent path, everything already installed) and with a dry-run flag showing what
   it would do. macOS and Windows scripts: reviewed, not run.
