@@ -1,0 +1,42 @@
+"""Serial link to the Arduino that moves the film (firmware/film_scanner)."""
+import time
+
+import serial
+
+
+class ArduinoError(RuntimeError):
+    pass
+
+
+class Arduino:
+    def __init__(self, port: str = "/dev/ttyACM0", serial_factory=serial.Serial,
+                 boot_wait: float = 2.0):
+        self._serial = serial_factory(port, 9600, timeout=30)
+        time.sleep(boot_wait)          # opening the port restarts the Uno
+        self.position = 0              # total steps moved since connecting
+
+    def move(self, steps: int) -> None:
+        """Lift the plate, move `steps` (negative = backwards), lower it; wait for OK."""
+        if steps == 0:
+            return
+        self._serial.write(f"M{steps}\n".encode())
+        while True:
+            line = self._serial.readline()
+            if not line:
+                raise ArduinoError(f"no answer from the Arduino after M{steps}")
+            if line.strip() == b"OK":
+                break
+            # anything else (CLICK from the frame button, noise) is not ours: skip it
+        self.position += steps
+
+    def move_settled(self, steps: int, backlash: int) -> None:
+        """Move so the last motion is always forwards, taking up gear backlash the same
+        way every time. Net movement is still `steps`."""
+        if steps < 0:
+            self.move(steps - backlash)
+            self.move(backlash)
+        else:
+            self.move(steps)
+
+    def close(self) -> None:
+        self._serial.close()
