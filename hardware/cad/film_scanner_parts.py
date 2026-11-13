@@ -26,7 +26,7 @@ LIGHT_HEIGHT = 20.0      # thickness of the light lying flat
 LIGHT_GAP = 12.0         # gap between light surface and film (keeps dust out of focus)
 
 # Deck
-DECK_X0, DECK_X1 = -95.0, 95.0       # 190 mm long
+DECK_X0, DECK_X1 = -120.0, 120.0     # 240 mm long: 220 mm clear between the legs for the light
 DECK_Y0, DECK_Y1 = -46.0, 80.0       # 126 mm deep
 DECK_T = 4.0
 OPEN_X, OPEN_Y = 46.0, 31.0          # half sizes of the light opening (fits 6x9)
@@ -39,6 +39,9 @@ BAND_XS = ((-93.0, -75.0),)          # full-width band on narrow inserts, it run
 SHIELD_X0, SHIELD_X1 = -48.0, 58.0   # thin full-width skirt on narrow inserts: covers the deck's light opening
 SHIELD_T = 0.8                       # print the inserts in a dark filament so this skirt blocks the light
 INSERT_HALF_W = 35.5
+FILM_GAP_X0, FILM_GAP_X1, FILM_GAP_Y = 97.0, 108.0, 33.0   # openings in the deck past each end of the insert
+LOCK_FLOOR = 1.0                     # plastic left under the locking pin holes in the deck
+LOCK_X, LOCK_Y, LOCK_D = -80.0, 29.0, 2.2   # two locking pins (1.75 mm filament) at y = +/-LOCK_Y through insert and deck: stop the insert sliding back out
 INSERT_X0, INSERT_X1 = -95.0, 93.3
 RAIL_W, RAIL_H = 2.5, 1.0
 FILM_T = 0.13
@@ -91,7 +94,10 @@ SHAFT_H = HUB_R + FILM_T             # roller axis above the film
 SHAFT_Z = INSERT_T + SHAFT_H         # roller axis above the deck
 TOOTH_T, TOOTH_A, TOOTH_H = 1.1, 1.6, 0.9   # along the film, across it, height. Film holes are 1.98 x 2.79
 TOOTH_TAPER = 0.4                    # each tooth narrows towards its tip so it lets go of the film
-LIP, LIP_GAP, LIP_LEN = 2.0, 0.8, 12.0   # hold-down lips beside the sprocket: they stop the film following the teeth
+LIP_RISE = 0.6          # the lip underside rises this much from the rail to its tip
+LIP_TOP = 2.5           # top of the lips above the film bed (must pass under the roller core)
+LIP_LEAD = 3.0          # length of the lead-in ramp at each end of a lip
+LIP, LIP_GAP, LIP_LEN = 2.0, 1.1, 12.0   # hold-down lips beside the sprocket: they stop the film following the teeth
 DISC_HALF_W = 3.0
 DISC_OUTER = 1.3        # disc width on the outer side of the tooth row (keeps clear of the insert lips)
 DISC_DROP = 0.5         # disc radius reduction: clearance between disc and film bed
@@ -147,7 +153,13 @@ def deck():
     p = p.union(box(-90, -50, g, g + 2.5, 0, 2))
     p = p.union(box(-90, -50, -g - 2.5, -g, 0, 2))
     p = p.union(box(25, 55, -g - 2.5, -g, 0, 2))
-    p = p.union(box(INSERT_X1 + 0.2, DECK_X1, -12, 12, 0, 2.5))
+    p = p.union(box(INSERT_X1 + 0.2, INSERT_X1 + 1.7, -12, 12, 0, INSERT_T - 0.2))   # just below the film bed
+    # beyond the insert the deck is opened up and lowered under the film, so the film never drags on it
+    for sx in (1, -1):
+        xa, xb = sorted((sx * FILM_GAP_X0, sx * FILM_GAP_X1))
+        p = p.cut(box(xa, xb, -FILM_GAP_Y, FILM_GAP_Y, -DECK_T - 1, 1))
+        xa, xb = sorted((sx * (FILM_GAP_X1 - 0.01), sx * (DECK_X1 + 1)))
+        p = p.cut(box(xa, xb, -FILM_GAP_Y, FILM_GAP_Y, -1.5, 1))
 
     # servo wall with U cut-out for the body and two screw holes
     body_y0 = SERVO_SHAFT_Y - SERVO_SHAFT_FROM_END
@@ -173,6 +185,10 @@ def deck():
     # front roller support: the roller's stub runs in this hole
     p = p.union(box(ROLLER_X - 7, ROLLER_X + 7, POST_Y0, POST_Y1, 0, SHAFT_Z + 6))
     p = p.cut(cyl_y(ROLLER_X, SHAFT_Z, STUB_R + STUB_GAP, POST_Y0 - 1, POST_Y1 + 1))
+
+    # locking pin holes: blind, a 1 mm floor stops the pin dropping through
+    for s in (1, -1):
+        p = p.cut(cyl_z(LOCK_X, s * LOCK_Y, LOCK_D / 2, -DECK_T + LOCK_FLOOR, 0.1))
 
     # leg peg holes
     for x in leg_peg_xs:
@@ -207,9 +223,17 @@ def insert(film):
         for xa, xb in ((ROLLER_X - 10 - LIP_LEN, ROLLER_X - 10), (ROLLER_X + 10, ROLLER_X + 10 + LIP_LEN)):
             for s in (1, -1):
                 y0, y1 = sorted((s * (rail_in + FLARE), s * (rail_in + RAIL_W)))
-                p = p.union(box(xa, xb, y0, y1, 0, LIP_GAP + 1.0))
-                y0, y1 = sorted((s * (rail_in - LIP), s * (rail_in + RAIL_W)))
-                p = p.union(box(xa, xb, y0, y1, LIP_GAP, LIP_GAP + 1.0))
+                p = p.union(box(xa, xb, y0, y1, 0, LIP_TOP))
+                # roof: underside rises from LIP_GAP at the rail to LIP_GAP + LIP_RISE at its tip
+                prof = [(s * rail_in, LIP_GAP), (s * (rail_in - LIP), LIP_GAP + LIP_RISE), (s * (rail_in - LIP), LIP_TOP),
+                        (s * (rail_in + RAIL_W), LIP_TOP), (s * (rail_in + RAIL_W), LIP_GAP)]
+                roof = cq.Workplane("YZ").polyline(prof).close().extrude(xb - xa).translate((xa, 0, 0))
+                # lead-in at both ends so the film's leading edge is guided under instead of hitting a wall
+                y0, y1 = sorted((s * (rail_in - LIP - 1), s * (rail_in + FLARE)))
+                for xe, d in ((xa, 1), (xb, -1)):
+                    wedge = [(xe - d, LIP_GAP - 0.1), (xe + d * LIP_LEAD, LIP_GAP - 0.1), (xe - d, LIP_TOP - 0.3)]
+                    roof = roof.cut(cq.Workplane("XZ").polyline(wedge).close().extrude(-(y1 - y0)).translate((0, y0, 0)))
+                p = p.union(roof)
     # hinge knuckles
     for s in (1, -1):
         y0, y1 = sorted((s * k0, s * k1))
@@ -231,6 +255,9 @@ def insert(film):
     if f["perforated"]:
         for s in (1, -1):
             p = p.cut(box(ROLLER_X - 12, INSERT_X1 + 1, s * PERF_ROW_Y - 1.6, s * PERF_ROW_Y + 1.6, -INSERT_T - 1, 0.1))
+    # locking pin hole, lines up with the one in the deck when the insert is against its end stop
+    for s in (1, -1):
+        p = p.cut(cyl_z(LOCK_X, s * LOCK_Y, LOCK_D / 2, -INSERT_T - 1, 3))
     return p
 
 

@@ -21,7 +21,7 @@ roller and the frame.
 
 | File | Qty | Notes |
 |---|---|---|
-| `deck.stl` | 1 | 190 × 126 mm, the largest part |
+| `deck.stl` | 1 | 240 × 126 mm, the largest part. 220 mm clear between the legs for the light |
 | `leg.stl` | 2 | |
 
 **For 35mm** (printed and tested):
@@ -53,6 +53,9 @@ roller and the frame.
 - **Fits:** the legs push into the deck firmly, and the roller pushes onto the motor
   shaft. If your printer runs tight or loose, adjust `PEG_GAP` and `SHAFT_D` in the
   CadQuery script rather than forcing the parts.
+- **Locking pins:** cut two pieces of 1.75 mm filament a bit longer than the 5 mm deep
+  holes, so you can pull them out. They go through the insert into blind holes in the
+  deck and stop the insert sliding out.
 
 ## Changing the design
 
@@ -85,3 +88,7 @@ writes its files next to itself; move them into `../stl/` and `../step/`.
 |---|---|
 | ![Motor coupling](images/detail_motor_coupling.png) | ![Servo mount](images/detail_servo_mount.png) |
 | The roller pushes onto the stepper's shaft through the motor wall | The servo lies on its side in the U-shaped cut-out |
+| ![Locking pins](images/detail_lock_pin_overview.png) | ![Locking pin close-up](images/detail_lock_pin_closeup.png) |
+| Two pieces of 1.75 mm filament through the insert and the deck stop the insert sliding out | Push the insert against its end stop, then drop the pin in; pull it out to swap |
+| ![Hold-down lips](images/detail_holddown_lips.png) | |
+| The lips beside the sprocket stop the film following the teeth; both ends are ramped to guide the film's leading edge under | |
