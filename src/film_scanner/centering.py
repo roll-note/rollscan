@@ -3,9 +3,10 @@ import json
 import statistics
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 from film_scanner.detect import Detection, detect_frame
+from film_scanner.formats import Format
 
 
 @dataclass
@@ -61,3 +62,47 @@ class PitchTracker:
     @property
     def next_steps(self) -> int:
         return round(statistics.median(self._records)) if self._records else self.initial
+
+
+def scan_strip(camera, arduino, cal: Calibration, fmt: Format, frames: int, out_dir: Path,
+               name: str, polarity: str, ask_manual: Callable[[int], bool],
+               log: Callable[[str], None] = print, backlash: int = 30,
+               tracker: PitchTracker | None = None) -> list[Path]:
+    """Center, capture, advance, for up to `frames` frames. Stops at the end of the strip.
+    `ask_manual(i)` is called when frame i can't be found: the user lines it up with the
+    buttons and returns True to shoot it, False to stop."""
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tracker = tracker or PitchTracker(fmt.pitch_steps)
+    saved: list[Path] = []
+    last_pos: int | None = None
+    last_centered = False
+
+    for i in range(1, frames + 1):
+        if i > 1:
+            arduino.move_settled(tracker.next_steps, backlash)
+        result = center_frame(camera, arduino, cal, polarity, backlash=backlash)
+
+        if result.status == "empty":
+            log(f"frame {i}: no film in view, end of strip")
+            break
+        if last_pos is not None and arduino.position - last_pos < tracker.next_steps / 2:
+            log(f"frame {i}: centering went back to the previous frame, end of strip")
+            break
+        if result.status == "failed":
+            log(f"frame {i}: frame not found")
+            if not ask_manual(i):
+                log("stopped")
+                break
+        elif result.status == "uncertain":
+            log(f"frame {i}: only roughly centered ({result.detection.offset_px:+.0f} px)")
+
+        centered = result.status == "centered"
+        if centered and last_centered:
+            tracker.record(arduino.position - last_pos)
+        files = camera.capture(out_dir / f"{name}_{i:02d}")
+        saved += files
+        log(f"frame {i}: saved {', '.join(f.name for f in files)}")
+        last_pos, last_centered = arduino.position, centered
+
+    return saved

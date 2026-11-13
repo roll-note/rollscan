@@ -49,3 +49,78 @@ def test_calibration_roundtrip(tmp_path):
     p = tmp_path / "cal.json"
     CAL.save(p)
     assert Calibration.load(p) == CAL
+
+
+# --- scan_strip -------------------------------------------------------------------
+
+from film_scanner.centering import scan_strip  # noqa: E402
+from film_scanner.formats import FORMATS  # noqa: E402
+
+
+def run_scan(rig, frames, tmp_path, cal=CAL, ask=None, tracker=None):
+    asked = []
+
+    def ask_manual(i):
+        asked.append(i)
+        return ask(i) if ask else True
+
+    tracker = tracker or PitchTracker(FORMATS["35mm"].pitch_steps)
+    paths = scan_strip(rig.camera, rig.arduino, cal, FORMATS["35mm"], frames, tmp_path, "roll",
+                       "negative", ask_manual, log=lambda m: None, tracker=tracker)
+    return paths, asked, tracker
+
+
+def test_scan_captures_all_frames(tmp_path):
+    rig = Rig(pitch_steps=1660, n_frames=5, start_offset_px=30)
+    paths, asked, _ = run_scan(rig, 5, tmp_path)
+    assert len(rig.camera.captured) == 5
+    assert all(abs(off) <= 4 for _, off in rig.camera.captured)
+    assert [p.name for p in paths] == [f"roll_{i:02d}.RAF" for i in range(1, 6)]
+    assert asked == []
+
+
+def test_pitch_adapts(tmp_path):
+    rig = Rig(pitch_steps=1660, n_frames=5)
+    _, _, tracker = run_scan(rig, 5, tmp_path)
+    assert abs(tracker.next_steps - 1660) <= 4
+
+
+def test_scan_stops_at_empty(tmp_path):
+    rig = Rig(pitch_steps=1660, n_frames=3)
+    _, asked, _ = run_scan(rig, 6, tmp_path)
+    assert len(rig.camera.captured) == 3
+    assert asked == []
+
+
+def test_scan_does_not_recapture_previous_frame(tmp_path):
+    # Framed wide: after the last frame a sliver of it is still in view, so the
+    # view is not "empty" and detection points back at the frame already shot.
+    cal = Calibration(px_per_step=0.4, frame_width_px=600)
+    rig = Rig(px_per_step=0.4, pitch_steps=1660, frame_px=600, n_frames=3)
+    run_scan(rig, 6, tmp_path, cal=cal)
+    assert len(rig.camera.captured) == 3
+
+
+def test_failed_detection_asks_user(tmp_path):
+    rig = Rig(pitch_steps=1660, n_frames=3, undetectable={1})
+    _, asked, _ = run_scan(rig, 3, tmp_path)
+    assert asked == [2]
+    assert len(rig.camera.captured) == 3
+
+
+def test_manual_abort_stops_scan(tmp_path):
+    rig = Rig(pitch_steps=1660, n_frames=3, undetectable={1})
+    run_scan(rig, 3, tmp_path, ask=lambda i: False)
+    assert len(rig.camera.captured) == 1
+
+
+def test_large_correction_not_recorded_in_pitch(tmp_path):
+    rig = Rig(pitch_steps=1660, n_frames=6)
+
+    def slip(n):                     # film slips 700 steps after the 2nd capture
+        if n == 2:
+            rig.film_pos += 700
+    rig.on_capture = slip
+    _, _, tracker = run_scan(rig, 5, tmp_path)
+    assert all(abs(off) <= 4 for _, off in rig.camera.captured)
+    assert abs(tracker.next_steps - 1660) <= 4
