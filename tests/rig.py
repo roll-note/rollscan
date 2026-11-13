@@ -25,11 +25,17 @@ class FakeArduino(Arduino):
         self.position += steps
         self.moves.append(steps)
 
+    def close(self):
+        pass
+
 
 class FakeCamera:
     def __init__(self, rig):
         self.rig = rig
         self.captured = []        # (stem, offset of the frame nearest center at capture)
+
+    def setup(self):
+        pass
 
     def preview(self):
         return self.rig.render()
@@ -47,7 +53,8 @@ class Rig:
         self.px_per_step, self.pitch, self.frame_px = px_per_step, pitch_steps, frame_px
         self.n_frames, self.slop, self.w, self.h = n_frames, slop, width, height
         self.undetectable = set(undetectable)
-        self.film_pos = start_offset_px / px_per_step     # frame 0 starts start_offset_px right of center
+        # frame 0 starts start_offset_px right of center (px_per_step=0: a motor that does nothing)
+        self.film_pos = start_offset_px / px_per_step if px_per_step else 0.0
         self.on_capture = None
         self.camera = FakeCamera(self)
         self.arduino = FakeArduino(self)
