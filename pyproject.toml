@@ -1,9 +1,17 @@
 [project]
 name = "film-scanner"
 version = "0.1.0"
-description = "Auto-centering film scanner: Fujifilm X-T5 over gphoto2 + Arduino film transport"
+description = "Open-source, 3D-printed film scanner: an Arduino advances the film, the camera centers and shoots every frame by itself"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Eliott BIDAULT-HERVOUET" }]
 requires-python = ">=3.12"
+keywords = ["film scanning", "camera scanning", "negative", "arduino", "gphoto2", "3d printing"]
 dependencies = ["numpy", "pillow", "pyserial"]
+
+[project.urls]
+Repository = "https://forgejo.eliottbidault.fr/eliott/film-scanner"
 
 [project.scripts]
 film-scanner = "film_scanner.cli:main"

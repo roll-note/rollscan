@@ -1,0 +1,271 @@
+# Build guide
+
+From a pile of parts to your first scanned roll. Allow an afternoon for printing and
+assembly and an hour for setup. No soldering is needed: everything plugs together with
+jumper wires.
+
+1. [What you need](#1-what-you-need)
+2. [Print the parts](#2-print-the-parts)
+3. [Assemble the transport](#3-assemble-the-transport)
+4. [Wire the electronics](#4-wire-the-electronics)
+5. [Flash the Arduino](#5-flash-the-arduino)
+6. [Test the transport](#6-test-the-transport)
+7. [Install the software](#7-install-the-software)
+8. [Set up the camera](#8-set-up-the-camera)
+9. [Calibrate](#9-calibrate)
+10. [Scan a roll](#10-scan-a-roll)
+
+---
+
+## 1. What you need
+
+### Electronics
+
+| Part | Qty | Notes |
+|---|---|---|
+| Arduino Uno (or a clone) + USB cable | 1 | |
+| 28BYJ-48 5V stepper motor with ULN2003 driver board | 1 | Usually sold together |
+| SG90 micro servo | 1 | Comes with screws and horns |
+| Push buttons | 3 | Any momentary switch; small 6 × 6 mm tactile buttons are fine |
+| Jumper wires (and a small breadboard, optional) | ~15 | |
+
+### Hardware
+
+| Part | Qty | Notes |
+|---|---|---|
+| Screws + nuts for the motor's two mounting ears | 2 | M3 or M4, about 10 mm long |
+| A 3–4 cm piece of 1.75 mm filament | 1 | The pressure frame's hinge pin |
+| O-rings, 10 mm inner diameter × 2.5 mm thick | 2 | **120 only** |
+
+### Camera side
+
+| Part | Notes |
+|---|---|
+| A digital camera gphoto2 can trigger over USB | Developed with a Fujifilm X-T5. Check yours on the [libgphoto2 support list](http://www.gphoto.org/proj/libgphoto2/support.php) |
+| A macro lens | One that fills the frame with a 35mm negative (1:1, or close to it with cropping) |
+| A copy stand or tripod | To hold the camera pointing straight down at the film |
+| A flat LED light panel | The legs are sized for a 20 mm thick panel such as a CineStill CS-Lite (see [changing the design](../hardware/README.md#changing-the-design)) |
+
+### Computer
+
+Linux or macOS, with [uv](https://docs.astral.sh/uv/getting-started/installation/) and
+[gphoto2](http://www.gphoto.org/). Windows is not supported: gphoto2 doesn't run there.
+
+---
+
+## 2. Print the parts
+
+See **[hardware/README.md](../hardware/README.md)** for the list of parts for each film
+format and the printing notes. In short: deck, two legs, then the insert, roller and
+frame(s) for your film. Print the insert in a dark filament.
+
+---
+
+## 3. Assemble the transport
+
+![The 35mm assembly](../hardware/images/assembly_35mm_standard.png)
+
+*Grey: the universal base. Teal: the insert for this film width. Blue: the pressure frame
+and the roller. Green: servo and stepper.*
+
+1. **Legs.** Push the pegs of the two legs into the holes under the deck, one leg at
+   each end. It's a firm push fit.
+2. **Stepper.** Bolt the 28BYJ-48 to the back face of the tall motor wall with its two
+   mounting ears, so that its shaft comes through the wall towards the front.
+3. **Roller.** Slide the roller's thin front stub into the hole in the small front
+   support, then push its D-shaped back hole onto the motor shaft. It should turn freely
+   in the support and not slip on the shaft.
+
+   ![Motor coupling](../hardware/images/detail_motor_coupling.png)
+
+4. **Servo.** Lay the SG90 on its side and push it through the U-shaped cut-out in the
+   servo wall, shaft towards the film. Fix it with the two screws that came with it.
+   Don't fit the horn yet.
+
+   ![Servo mount](../hardware/images/detail_servo_mount.png)
+
+5. **Insert.** Slide the insert into the guides on the deck from the left, until it stops
+   against the end stop on the right. Its slots let it pass under the sprocket.
+6. **Pressure frame.** Place the frame's hinge barrel between the two hinge blocks on the
+   insert and push the piece of 1.75 mm filament through all three. The pin is tight in
+   the insert and free in the frame, so the frame swings up and down.
+7. **Servo horn.** Fit it in [step 6](#6-test-the-transport), once the Arduino has moved
+   the servo to its rest position.
+8. **Light.** Slide the light panel under the deck, between the legs, centered under the
+   opening.
+
+---
+
+## 4. Wire the electronics
+
+| From | To Arduino Uno |
+|---|---|
+| ULN2003 board IN1, IN2, IN3, IN4 | D4, D5, D6, D7 |
+| ULN2003 board `+` / `-` | 5V / GND |
+| Servo signal (orange or yellow wire) | D9 |
+| Servo power (red) / ground (brown or black) | 5V / GND |
+| BACK button | D10, other leg to GND |
+| FWD button | D11, other leg to GND |
+| FRAME button | D12, other leg to GND |
+
+- Plug the motor's 5-wire connector into the ULN2003 board.
+- Leave the **power jumper** on the ULN2003 board in place; without it the board gets no
+  power.
+- The buttons need no resistors: the firmware turns on the Arduino's internal pull-ups.
+- On 4-legged buttons, two legs are always connected to each other. Use two **diagonally
+  opposite** legs, which always go through the switch.
+- Push every **GND** wire in firmly. A loose ground is the most common reason for a servo
+  or motor that silently does nothing.
+
+---
+
+## 5. Flash the Arduino
+
+With [arduino-cli](https://arduino.github.io/arduino-cli/):
+
+```bash
+arduino-cli core install arduino:avr
+arduino-cli lib install Stepper Servo
+arduino-cli compile --fqbn arduino:avr:uno firmware/film_scanner
+arduino-cli upload -p /dev/ttyACM0 --fqbn arduino:avr:uno firmware/film_scanner
+```
+
+`arduino-cli board list` shows the port. On macOS it looks like
+`/dev/cu.usbmodem14101`.
+
+Or with the Arduino IDE: open `firmware/film_scanner/film_scanner.ino`, install the
+**Stepper** and **Servo** libraries from the Library Manager, select *Arduino Uno*, and
+upload.
+
+---
+
+## 6. Test the transport
+
+As soon as it's powered, the Arduino moves the servo to its rest position.
+
+1. **Fit the servo horn** so that it sits just under the pressure frame's lift arm
+   without lifting it.
+2. **Try the buttons.** Holding FWD or BACK lifts the frame and moves the film slowly;
+   keep holding and it speeds up after a second. FRAME advances one full frame.
+3. **Try the serial commands** (optional). Open a serial monitor at 9600 baud:
+
+   ```bash
+   arduino-cli monitor -p /dev/ttyACM0 -c baudrate=9600
+   ```
+
+   Wait two seconds (opening the port restarts the Arduino), then type `+` and Enter.
+   The frame lifts, the film moves about 0.5 mm, the frame drops, and the Arduino
+   answers `OK`. `M1630` advances one 35mm frame. Close the monitor (Ctrl+C) when
+   you're done: the scanner software needs the port to itself.
+
+If the frame lifts too little or too much, change `PLATE_UP` and `PLATE_DOWN` near the
+top of the sketch (servo angles in degrees) and upload again.
+
+---
+
+## 7. Install the software
+
+```bash
+# gphoto2 drives the camera
+sudo pacman -S gphoto2          # Arch
+sudo apt install gphoto2        # Debian / Ubuntu
+brew install gphoto2            # macOS
+
+git clone https://forgejo.eliottbidault.fr/eliott/film-scanner.git
+cd film-scanner
+uv sync
+uv run film-scanner --help
+```
+
+On Linux your user needs access to the serial port: add yourself to the `uucp` group
+(Arch) or `dialout` (Debian / Ubuntu), then log out and back in.
+
+---
+
+## 8. Set up the camera
+
+Mount the camera pointing straight down at the film, with the strip running **left to
+right in the picture**. Frame it so you see the whole frame plus a little of the gap on
+each side: that gap is what the scanner centers on.
+
+On the camera:
+
+| Setting | Value | Why |
+|---|---|---|
+| Focus | Manual, focused once on the film grain | Autofocus can hunt on a uniform negative |
+| Exposure | Manual | Every frame exposed the same way |
+| Image quality | RAW+JPEG (or JPEG) | The scanner reads the JPEG; keep the RAW for editing |
+| Shutter | Electronic | A frame that needs a nudge is shot again; this spares the mechanical shutter |
+
+**Fujifilm X-T5:** set *Connection Setting → PC Connection Mode* to
+**USB TETHER SHOOTING AUTO**. Setting *RAW Recording* to *Lossless Compressed* roughly
+halves the transfer time of each shot.
+
+Connect the camera over USB and check that gphoto2 sees it:
+
+```bash
+gphoto2 --auto-detect
+```
+
+---
+
+## 9. Calibrate
+
+Calibration measures how far the picture moves for each motor step. Do it once, and
+again whenever you change the lens, the camera height or the magnification.
+
+Load a strip with a frame roughly centered, then:
+
+```bash
+uv run film-scanner calibrate
+uv run film-scanner preview
+```
+
+`calibrate` shoots, moves the film 200 steps, shoots again and saves the result to
+`~/.config/film-scanner/calibration.json`. `preview` shoots once and saves
+`preview.png`: the detected gaps are outlined in red and the frame's center is a green
+line. The white line is the image center.
+
+If `preview` doesn't find the frame, look at
+[troubleshooting](troubleshooting.md#the-frame-isnt-found).
+
+---
+
+## 10. Scan a roll
+
+Line up the first frame with the FWD and BACK buttons, then:
+
+```bash
+uv run film-scanner scan 35mm 36 --name roll42 --out ~/scans/roll42
+```
+
+For every frame, the scanner shoots, checks the frame position and either keeps the shot
+or nudges the film and shoots again. You get `roll42_01.raf` + `roll42_01.jpg`,
+`roll42_02…`, and so on. Expect around 12 seconds per frame on an X-T5.
+
+While it runs:
+
+- **A frame can't be found, or won't center:** the scan pauses. Line the frame up with
+  the buttons and press Enter to shoot it, or type `q` to stop.
+- **A blank frame** is skipped. Two empty positions in a row mean the end of the strip,
+  and the scan stops by itself.
+- **Don't press FRAME** during a scan: the Arduino would advance a whole frame on its
+  own. The software notices and warns you, but that frame is skipped.
+
+Options:
+
+| Option | What it does |
+|---|---|
+| `35mm`, `pano`, `6x45`, `6x6`, `6x7`, `6x9` | The film format (sets the initial frame spacing) |
+| `--name`, `--out` | File name prefix and output folder |
+| `--start 7` | Number the first file 7, to continue a roll cut into strips |
+
+Two options apply to every command, so they go **before** it:
+
+| Option | What it does |
+|---|---|
+| `--polarity positive` | For slides: `film-scanner --polarity positive scan …` |
+| `--port /dev/…` | The Arduino's serial port, if it isn't `/dev/ttyACM0` |
+
+Existing files are never overwritten: a scan refuses to start if its first file names
+are already taken. Use another `--name`, or `--start` after your last frame.

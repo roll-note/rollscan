@@ -1,0 +1,91 @@
+# How it works
+
+The scanner splits the job in two. The **Arduino** only moves film; it knows nothing
+about pictures. The **computer** does the thinking: it drives the camera, finds the frame
+in each shot, and tells the Arduino how far to move.
+
+## The film transport
+
+A 28BYJ-48 stepper turns a 10-tooth sprocket that engages the film's perforations:
+47.5 mm of film per turn, about 2038 motor steps. A full 35mm frame (38 mm, 8
+perforations) is about 1630 steps. For 120, which has no perforations, a roller with two
+O-rings grips the film's margins instead.
+
+Before every move, an SG90 servo lifts the pressure frame off the film. After the move
+it lowers it again and waits half a second for vibrations to settle. The film is never
+dragged under pressure.
+
+The Arduino speaks a tiny serial protocol (9600 baud), each command answered with `OK`:
+
+| Command | Effect |
+|---|---|
+| `M<steps>` | Lift, move that many steps (negative = backwards), lower |
+| `F<steps>` | Set how far the FRAME button advances |
+| `+` / `-` | Nudge the film about 0.5 mm |
+
+## Finding the frame
+
+Between two frames, a negative is unexposed: bare film base, the most transparent part
+of the strip. In the backlit photo those columns are the **brightest**, and **evenly
+bright from top to bottom**. A pale area inside a picture (a sky, a thin shadow) may be
+bright, but it isn't even all the way down, and that's how the two are told apart. For
+slides it's reversed: the gaps are the darkest columns.
+
+[`detect.py`](../src/film_scanner/detect.py) looks at the middle half of the rows,
+away from the sprocket holes, and for each column measures its average brightness and
+how much it varies. Columns that are both close to the brightest level and uniform are
+gap columns; runs of them are gaps. Two gaps the right distance apart frame a picture.
+Its center, minus the image center, is the offset in pixels.
+
+When only one gap is visible, for example at the start of a strip, the calibrated frame
+width tells it where the other edge should be.
+
+## Centering
+
+[`calibrate`](build-guide.md#9-calibrate) measures how many pixels the picture moves per
+motor step. An offset of +40 px then becomes a correction of `-40 / px_per_step` steps.
+
+The 28BYJ-48 has noticeable play in its gearbox, so a correction that goes backwards
+would always fall a little short. Instead, every backwards correction overshoots and
+comes back forwards. The last movement is always in the same direction, and the play is
+always taken up the same way.
+
+## Learning the frame spacing
+
+Cameras don't all space their frames exactly 38 mm apart, and a 120 roller can slip. So
+the scanner measures it: the distance between two well-centered frames is recorded, and
+the next advance uses the median of the last five. A one-off jump (a slip, a frame
+advanced by hand) is more than 25% off and is ignored. After a few frames, most frames
+are centered on the first shot.
+
+## Shooting: why not live view?
+
+The first design centered each frame using the camera's live view: grab a low-resolution
+preview, adjust, then take the real picture. On the Fujifilm X-T5 that doesn't work. Its
+USB live view stops responding after the first capture and only recovers when the camera
+is unplugged. Its webcam mode streams 4K video perfectly well, but can't take stills.
+
+So the scanner centers from **real shots**: it takes the picture, analyses the JPEG
+(scaled down to 1024 px wide), and if the frame is centered, that shot *is* the scan.
+If not, it nudges the film, shoots again and deletes the off-center attempt. Since the
+spacing is learned, retakes become rare after the first frames. With an electronic
+shutter they cost nothing but a few seconds.
+
+The camera code sits behind a small interface (`preview()` and `capture()`), so a
+faster source can be added without touching the rest. An HDMI capture dongle fed by the
+camera's video output, used for centering while gphoto2 only takes the pictures, is the
+obvious next step.
+
+## Safety nets
+
+- **End of strip:** a view with no film in it, twice in a row, ends the scan.
+- **Blank frame:** a single empty position is skipped.
+- **Lost frame:** if a frame can't be found, or is still more than 16 px off after four
+  corrections, the scan pauses and asks you to line it up with the buttons.
+- **No overwriting:** a scan refuses to start if its output files already exist.
+
+## Tests
+
+The tests run against a simulated scanner ([`tests/rig.py`](../tests/rig.py)): a film
+strip, a motor with gear play, and synthetic backlit previews
+([`tests/synth.py`](../tests/synth.py)). Run them with `uv run pytest`.
