@@ -1,15 +1,18 @@
 "use strict";
 
 const FRAMES = {
-  "35mm": [["standard", "Standard (36 × 24)"], ["panoramic", "Panoramic (65 × 24)"]],
+  "35mm": [["standard", "36 × 24"], ["panoramic", "Panoramic"]],
   "120": [["6x45", "6 × 4.5"], ["6x6", "6 × 6"], ["6x7", "6 × 7"], ["6x9", "6 × 9"]],
 };
 const FORMAT_NAMES = {
-  "35mm": "35mm standard", pano: "35mm panoramic",
+  "35mm": "35mm 36 × 24", pano: "35mm panoramic",
   "6x45": "120, 6 × 4.5", "6x6": "120, 6 × 6", "6x7": "120, 6 × 7", "6x9": "120, 6 × 9",
 };
-const BUSY = { calibrating: "Calibrating…", shooting: "Taking a test shot…", testing: "Testing the motor and servo…",
-  moving: "Moving the film…", scanning: "Scanning…" };
+const BUSY = {
+  calibrating: "Calibrating…", shooting: "Taking a picture to check the framing…",
+  testing: "Testing the motor and servo…", moving: "Moving the film…", scanning: "Scanning…",
+};
+const IDLE_STATES = ["idle", "error"];
 
 const $ = (id) => document.getElementById(id);
 let state = null;
@@ -36,19 +39,20 @@ async function act(method, path, body) {
     if (snap && snap.state) render(snap);
     return snap;
   } catch (e) {
-    showProblem(e.message);
+    showStatus(e.message, true);
     return null;
   }
 }
 
-function showProblem(text) {
-  const why = $("why");
-  why.textContent = text;
-  why.classList.add("error");
+function showStatus(text, isError = false) {
+  const el = $("status");
+  el.textContent = text;
+  el.classList.toggle("is-error", isError);
 }
 
 async function reload() {
-  try { render(await api("GET", "/api/state")); } catch (e) { showProblem("Lost contact with the app. Is it still running?"); }
+  try { render(await api("GET", "/api/state")); }
+  catch { showStatus("Lost contact with the app. Is it still running?", true); }
 }
 
 function scheduleReload() {
@@ -67,10 +71,26 @@ function listen() {
   };
 }
 
-// ------------------------------------------------------------------ drawing the page
+// ------------------------------------------------------------------ small builders
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "icon");
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", `#i-${name}`);
+  svg.append(use);
+  return svg;
+}
+
+// the last two folders are what tells scan folders apart; the full path is in the tooltip
+function shortPath(path) {
+  const parts = path.split("/").filter(Boolean);
+  return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : path;
+}
+
 function addLog(text) {
   const li = document.createElement("li");
-  li.textContent = text;
+  li.textContent = text.charAt(0).toUpperCase() + text.slice(1);
   $("log").append(li);
   $("log").scrollTop = $("log").scrollHeight;
 }
@@ -81,112 +101,139 @@ function showImage(version) {
   img.src = `/api/image.jpg?v=${version}`;
   img.hidden = false;
   $("empty").hidden = true;
+  $("legend").hidden = false;
 }
 
-function fillFrames(film, selected) {
-  const sel = $("frame");
-  sel.replaceChildren(...FRAMES[film].map(([value, label]) => new Option(label, value, false, value === selected)));
+// ------------------------------------------------------------------ rendering
+function renderFrames(film, selected, disabled) {
+  const group = $("frame-group");
+  const current = [...group.querySelectorAll("input")].map((i) => i.value).join();
+  const wanted = FRAMES[film].map(([v]) => v).join();
+  if (current !== wanted) {
+    group.replaceChildren(...FRAMES[film].map(([value, label]) => {
+      const l = document.createElement("label");
+      const input = Object.assign(document.createElement("input"), { type: "radio", name: "frame", value });
+      input.addEventListener("change", () => saveSetting({ frame: value }));
+      const span = document.createElement("span");
+      span.textContent = label;
+      l.append(input, span);
+      return l;
+    }));
+  }
+  group.querySelectorAll("input").forEach((i) => { i.checked = i.value === selected; i.disabled = disabled; });
 }
 
-function renderSettings(s) {
+function renderSettings(s, locked) {
   const form = $("settings");
-  if (form.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;
-  $("film").value = s.film;
-  fillFrames(s.film, s.frame);
-  form.querySelector(`input[name=polarity][value=${s.polarity}]`).checked = true;
-  $("name").value = s.name;
-  $("out_dir").value = s.out_dir;
-  $("frames").value = s.frames;
-  $("start").value = s.start;
+  form.querySelectorAll("input[name=film]").forEach((i) => { i.checked = i.value === s.film; i.disabled = locked; });
+  form.querySelectorAll("input[name=polarity]").forEach((i) => { i.checked = i.value === s.polarity; i.disabled = locked; });
+  renderFrames(s.film, s.frame, locked);
+  const typing = form.contains(document.activeElement) && document.activeElement.tagName === "INPUT"
+    && document.activeElement.type !== "radio";
+  if (!typing) {
+    $("name").value = s.name;
+    $("frames").value = s.frames;
+    $("start").value = s.start;
+  }
+  for (const id of ["name", "frames", "start", "browse", "open-folder"]) $(id).disabled = locked;
+  $("folder-path").textContent = shortPath(s.out_dir);
+  $("folder-path").title = s.out_dir;
   const first = String(s.start).padStart(2, "0");
-  $("file-example").textContent = `Files will be named ${s.name}_${first}.jpg, ${s.name}_${first}.raf…`;
+  $("file-example").textContent = `Files: ${s.name}_${first}.jpg, ${s.name}_${first}.raf…`;
 }
 
 function renderDevices(snap) {
   const cam = $("camera-status");
-  cam.classList.toggle("on", !!snap.camera);
-  const untested = snap.camera && !/X-T5/.test(snap.camera) ? " (untested: developed with the Fujifilm X-T5)" : "";
-  cam.querySelector(".label").textContent = snap.camera ? `${snap.camera}${untested}` : "No camera found";
+  cam.classList.toggle("is-on", !!snap.camera);
+  const untested = snap.camera && !/X-T5/.test(snap.camera) ? " (untested)" : "";
+  cam.querySelector(".device-state").textContent = snap.camera ? `${snap.camera}${untested}` : "Not found";
+  cam.title = snap.camera ? snap.camera : "Connect the camera in tethered USB mode, then Refresh";
+
   const scanner = $("scanner-status");
-  scanner.classList.toggle("on", !!snap.arduino);
-  scanner.querySelector(".label").textContent = snap.arduino ? "Scanner on" : "No scanner found";
+  scanner.classList.toggle("is-on", !!snap.arduino);
   const port = $("port");
   const options = snap.ports.map((p) => new Option(p.device, p.device, false, p.device === snap.arduino));
-  if (!snap.ports.length) options.push(new Option("no ports", "", true, true));
+  if (!snap.ports.length) options.push(new Option("Not found", "", true, true));
+  else if (!snap.arduino) options.unshift(new Option("Not connected", "", true, true));
   port.replaceChildren(...options);
-  port.disabled = !snap.ports.length || !["idle", "error"].includes(snap.state);
+  port.disabled = !snap.ports.length || !IDLE_STATES.includes(snap.state);
 }
 
-function calibrationText(snap) {
+function calibrationInfo(snap) {
   const cal = snap.calibration;
   const picked = FORMAT_NAMES[snap.settings.format];
-  if (!cal) return ["Not calibrated yet. Load a strip with a frame roughly centered, then press Calibrate.", true];
+  if (!cal) return { ok: false, text: "Not calibrated yet", short: "Calibrate first" };
   const date = new Date(cal.date).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const made = FORMAT_NAMES[cal.format] || cal.format;
   if (cal.matches_selection === false) {
-    return [`Calibrated for ${FORMAT_NAMES[cal.format] || cal.format}: recalibrate for ${picked}.`, true];
+    return { ok: false, text: `Calibrated for ${made}: calibrate again for ${picked}`, short: "Calibrate again" };
   }
-  if (cal.format == null) return [`Calibrated on ${date} (format not recorded).`, false];
-  return [`Calibrated for ${FORMAT_NAMES[cal.format] || cal.format}, ${date}.`, false];
+  if (cal.format == null) return { ok: true, text: `Calibrated on ${date}`, short: `Calibrated ${date}` };
+  return { ok: true, text: `Calibrated for ${made}, ${date}`, short: `Calibrated ${date}` };
 }
 
-// what each button needs, and the reason shown when it can't be used
-function reasons(snap) {
-  const busy = !["idle", "error", "waiting_for_user"].includes(snap.state);
-  const paused = snap.state === "waiting_for_user";
-  const noScanner = !snap.arduino && "Connect the scanner (Arduino), then press Refresh.";
-  const noCamera = !snap.camera && "Connect the camera, then press Refresh.";
-  const wait = (busy || paused) && "Wait for the current operation to finish.";
-  return {
-    transport: noScanner || (busy && "Wait for the current operation to finish."),
-    "transport-test": noScanner || wait,
-    "test-shot": noScanner || noCamera || wait,
-    calibrate: noScanner || noCamera || wait,
-    scan: noScanner || noCamera || wait || (!snap.calibration && "Calibrate first."),
-  };
+function renderReady(snap, cal) {
+  const items = [
+    [!!snap.camera, snap.camera ? "Camera connected" : "Connect the camera, then Refresh"],
+    [!!snap.arduino, snap.arduino ? "Scanner connected" : "Connect the scanner, then Refresh"],
+    [cal.ok, cal.ok ? cal.text : `${cal.text}. Open Setup.`],
+  ];
+  $("ready").replaceChildren(...items.map(([ok, text]) => {
+    const li = document.createElement("li");
+    li.className = ok ? "is-ok" : "is-todo";
+    li.append(icon(ok ? "check" : "alert"), Object.assign(document.createElement("span"), { textContent: text }));
+    return li;
+  }));
 }
 
 function render(snap) {
   state = snap;
   lastEventId = Math.max(lastEventId, snap.last_event_id);
-  renderSettings(snap.settings);
-  renderDevices(snap);
-
-  const why = reasons(snap);
-  for (const id of ["transport-test", "test-shot", "calibrate", "scan"]) {
-    $(id).disabled = !!why[id];
-    $(id).title = why[id] || "";
-  }
-  document.querySelectorAll("[data-move]").forEach((b) => { b.disabled = !!why.transport; });
-  $("calibrate").textContent = snap.calibration ? "Recalibrate" : "Calibrate";
-
+  const busy = !IDLE_STATES.includes(snap.state) && snap.state !== "waiting_for_user";
   const scanning = snap.state === "scanning" || snap.state === "waiting_for_user";
+  const cal = calibrationInfo(snap);
+
+  renderSettings(snap.settings, scanning);
+  renderDevices(snap);
+  renderReady(snap, cal);
+
+  const need = (camera) => (!snap.arduino || (camera && !snap.camera) || busy || scanning);
+  $("transport-test").disabled = need(false);
+  $("test-shot").disabled = need(true);
+  $("calibrate").disabled = need(true);
+  $("calibrate").textContent = snap.calibration ? "Calibrate again" : "Calibrate";
+  $("scan").disabled = need(true) || !snap.calibration;
+  document.querySelectorAll("[data-move]").forEach((b) => { b.disabled = !snap.arduino || busy; });
+  $("refresh").disabled = !IDLE_STATES.includes(snap.state);
+
   $("scan").hidden = scanning;
   $("stop").hidden = !scanning;
-  $("settings").querySelectorAll("input, select, button").forEach((el) => { el.disabled = scanning; });
-  $("refresh").disabled = !["idle", "error"].includes(snap.state);
 
-  const [calText, calWarn] = calibrationText(snap);
-  $("calibration").textContent = calText;
-  $("calibration").classList.toggle("warn", calWarn);
+  $("calibration").textContent = cal.text;
+  $("calibration").classList.toggle("is-warn", !cal.ok);
+  $("setup-note").textContent = cal.short;
+  $("setup-note").classList.toggle("is-warn", !cal.ok);
+  if (!cal.ok && !$("setup").dataset.touched) $("setup").open = true;
 
-  const whyEl = $("why");
-  whyEl.classList.toggle("error", snap.state === "error");
-  if (snap.state === "error") whyEl.textContent = snap.message;
-  else if (BUSY[snap.state]) whyEl.textContent = BUSY[snap.state];
-  else if (snap.state === "idle") whyEl.textContent = why.scan || snap.message || "Ready.";
-  else whyEl.textContent = "";
+  if (snap.state === "error") showStatus(snap.message, true);
+  else if (BUSY[snap.state]) showStatus(BUSY[snap.state]);
+  else if (snap.state === "waiting_for_user") showStatus("Waiting for you to line up the frame.");
+  else if (snap.state === "idle") showStatus(snap.message || (snap.progress ? "Done." : ""));
 
   $("pause").hidden = !snap.waiting;
-  if (snap.waiting) $("pause-text").textContent = `Frame ${snap.waiting.n} wasn't found. Line it up with the arrows, then press Shoot it.`;
-
-  const progress = snap.progress;
-  $("progress").hidden = !progress;
-  if (progress) {
-    $("fill").style.width = `${Math.round((100 * progress.n) / progress.of)}%`;
-    $("progress-text").textContent = `${progress.n} of ${progress.of} frames`;
-    $("counter").hidden = !scanning;
-    $("counter").textContent = `${progress.n} / ${progress.of}`;
+  if (snap.waiting) {
+    $("pause-text").textContent = `Frame ${snap.waiting.n} wasn't found. Line it up with the arrows below, then shoot it.`;
   }
+
+  // while scanning: this roll's progress. Afterwards: what the last scan saved, said as such.
+  const p = snap.progress || { n: 0, of: snap.settings.frames };
+  $("counter-now").textContent = p.n;
+  $("counter-of").textContent = snap.progress && !scanning
+    ? `of ${p.of} saved in the last scan`
+    : `of ${p.of} frame${p.of === 1 ? "" : "s"}`;
+  $("fill").style.transform = `scaleX(${p.of ? p.n / p.of : 0})`;
+  document.title = scanning ? `${p.n} / ${p.of} · Film Scanner` : "Film Scanner";
+
   if (snap.image_version && $("shot").hidden) showImage(snap.image_version);
 }
 
@@ -195,18 +242,17 @@ async function saveSetting(changes) {
   await act("PUT", "/api/settings", changes);
 }
 
-$("film").addEventListener("change", (e) => saveSetting({ film: e.target.value }));
-$("frame").addEventListener("change", (e) => saveSetting({ frame: e.target.value }));
+document.querySelectorAll("input[name=film]").forEach((r) =>
+  r.addEventListener("change", () => saveSetting({ film: r.value })));
 document.querySelectorAll("input[name=polarity]").forEach((r) =>
-  r.addEventListener("change", (e) => saveSetting({ polarity: e.target.value })));
-for (const id of ["name", "out_dir"]) {
-  $(id).addEventListener("change", (e) => saveSetting({ [id]: e.target.value }));
-}
+  r.addEventListener("change", () => saveSetting({ polarity: r.value })));
+$("name").addEventListener("change", (e) => saveSetting({ name: e.target.value }));
 for (const id of ["frames", "start"]) {
   $(id).addEventListener("change", (e) => saveSetting({ [id]: Number(e.target.value) }));
 }
 $("settings").addEventListener("submit", (e) => e.preventDefault());
-$("port").addEventListener("change", (e) => act("POST", "/api/port", { port: e.target.value }));
+$("setup").addEventListener("toggle", () => { $("setup").dataset.touched = "1"; });
+$("port").addEventListener("change", (e) => { if (e.target.value) act("POST", "/api/port", { port: e.target.value }); });
 $("refresh").addEventListener("click", () => act("POST", "/api/refresh"));
 $("open-folder").addEventListener("click", () => act("POST", "/api/open-folder"));
 
@@ -214,16 +260,16 @@ $("open-folder").addEventListener("click", () => act("POST", "/api/open-folder")
 $("transport-test").addEventListener("click", () => act("POST", "/api/transport-test"));
 $("test-shot").addEventListener("click", () => act("POST", "/api/test-shot"));
 $("calibrate").addEventListener("click", () => act("POST", "/api/calibrate"));
-$("scan").addEventListener("click", () => {
+$("scan").addEventListener("click", async () => {
   const cal = state && state.calibration;
   if (cal && cal.matches_selection === false) {
     const ok = confirm(`The scanner is calibrated for ${FORMAT_NAMES[cal.format] || cal.format}, `
       + `but you picked ${FORMAT_NAMES[state.settings.format]}. Frames may not center well.\n\n`
-      + "Scan anyway? (Cancel, then press Recalibrate, to fix it.)");
+      + "Scan anyway? (Cancel, then Calibrate again in Setup, to fix it.)");
     if (!ok) return;
   }
-  $("log").replaceChildren();
-  act("POST", "/api/scan/start");
+  const snap = await act("POST", "/api/scan/start");
+  if (snap) $("log").replaceChildren();
 });
 $("stop").addEventListener("click", () => act("POST", "/api/scan/stop"));
 $("pause-stop").addEventListener("click", () => act("POST", "/api/scan/stop"));
@@ -231,8 +277,18 @@ $("shoot").addEventListener("click", () => act("POST", "/api/scan/shoot"));
 document.querySelectorAll("[data-move]").forEach((b) => b.addEventListener("click", () =>
   act("POST", "/api/move", { size: b.dataset.move, direction: Number(b.dataset.dir) })));
 
+// arrow keys move the film when nothing else wants them
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input, select, textarea, dialog")) return;
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  const size = e.shiftKey ? "big" : "small";
+  const dir = e.key === "ArrowRight" ? "1" : "-1";
+  const btn = document.querySelector(`[data-move="${size}"][data-dir="${dir}"]`);
+  if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+});
+
 $("quit").addEventListener("click", async () => {
-  if (!confirm("Quit the scanner app? This releases the camera and the scanner.")) return;
+  if (!confirm("Quit Film Scanner? This releases the camera and the scanner.")) return;
   const res = await act("POST", "/api/quit");
   if (res) {
     if (events) events.close();       // lets the app shut down right away
@@ -246,16 +302,16 @@ let browsing = null;
 async function browse(path) {
   try {
     browsing = await api("GET", `/api/folders${path ? `?path=${encodeURIComponent(path)}` : ""}`);
-  } catch (e) { showProblem(e.message); return; }
-  $("folder-path").textContent = browsing.path;
+  } catch (e) { showStatus(e.message, true); return; }
+  $("dialog-path").textContent = browsing.path;
   const items = [];
-  if (browsing.parent) items.push(["⬑ Up one level", browsing.parent]);
-  for (const name of browsing.folders) items.push([name, `${browsing.path}/${name}`]);
-  $("folder-list").replaceChildren(...items.map(([label, target]) => {
+  if (browsing.parent) items.push(["up", "Up one level", browsing.parent]);
+  for (const name of browsing.folders) items.push(["folder", name, `${browsing.path}/${name}`]);
+  $("folder-list").replaceChildren(...items.map(([kind, label, target]) => {
     const li = document.createElement("li");
     const b = document.createElement("button");
     b.type = "button";
-    b.textContent = label;
+    b.append(icon(kind), Object.assign(document.createElement("span"), { textContent: label }));
     b.addEventListener("click", () => browse(target));
     li.append(b);
     return li;
@@ -263,17 +319,17 @@ async function browse(path) {
 }
 
 $("browse").addEventListener("click", async () => {
-  await browse($("out_dir").value);
+  await browse(state ? state.settings.out_dir : "");
   $("folders").showModal();
 });
 $("create-folder").addEventListener("click", async () => {
   const name = $("new-folder").value.trim();
   if (!name || !browsing) return;
   try {
-    browsing = await api("POST", "/api/folders", { path: browsing.path, name });
+    await api("POST", "/api/folders", { path: browsing.path, name });
     $("new-folder").value = "";
     await browse(`${browsing.path}/${name}`);
-  } catch (e) { showProblem(e.message); }
+  } catch (e) { showStatus(e.message, true); }
 });
 $("use-folder").addEventListener("click", async () => {
   if (browsing) await saveSetting({ out_dir: browsing.path });

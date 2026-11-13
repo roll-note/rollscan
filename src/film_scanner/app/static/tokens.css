@@ -1,0 +1,83 @@
+/* Hallmark · tokens · route: custom (tuned) · vibe: "soft, utilitarian, neutral darkroom grey"
+ * paper: oklch(24% 0.005 70) · accent: oklch(78% 0.13 70) safelight amber
+ * display + body: Geist · outlier: Geist Mono (frame counter, folder path)
+ * axes: dark / grotesk-sans / warm
+ */
+@font-face {
+  font-family: "Geist";
+  src: url("fonts/geist-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("fonts/geist-mono-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* neutral workspace: barely warm greys, so a photo's colours read true */
+  --color-viewer:     oklch(21% 0.004 70);
+  --color-paper:      oklch(24% 0.005 70);
+  --color-paper-2:    oklch(27.5% 0.005 70);
+  --color-paper-3:    oklch(31.5% 0.006 70);
+  --color-paper-4:    oklch(36% 0.007 70);
+  --color-rule:       oklch(38% 0.006 70);
+  --color-rule-2:     oklch(30.5% 0.005 70);
+  --color-ink:        oklch(93% 0.006 70);
+  --color-ink-2:      oklch(81% 0.008 70);
+  --color-muted:      oklch(70% 0.008 70);
+
+  /* one accent: safelight amber. Start scan, progress, focus. Nothing else. */
+  --color-accent:     oklch(78% 0.13 70);
+  --color-accent-hi:  oklch(83% 0.13 70);
+  --color-accent-ink: oklch(22% 0.012 70);
+  --color-focus:      oklch(82% 0.18 70);
+
+  /* states, always paired with an icon and words */
+  --color-ok:         oklch(76% 0.12 150);
+  --color-danger:     oklch(70% 0.15 27);
+  --color-danger-bg:  oklch(31% 0.05 27);
+  --color-warn:       oklch(83% 0.11 75);
+  --color-warn-bg:    oklch(32% 0.04 70);
+  --color-scrim:      oklch(12% 0.004 70 / 0.62);
+
+  --font-body: "Geist", ui-sans-serif, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, monospace;
+
+  --text-xs: 0.8125rem;   /* 13 px: only for the keyboard hint and the overlay legend */
+  --text-sm: 0.875rem;
+  --text-md: 0.9375rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 2rem;
+
+  --space-3xs: 0.25rem;
+  --space-2xs: 0.5rem;
+  --space-xs: 0.75rem;
+  --space-sm: 1rem;
+  --space-md: 1.5rem;
+  --space-lg: 2rem;
+  --space-xl: 3rem;
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  --control-h: 2.75rem;    /* 44 px touch target */
+  --panel-w: 18.5rem;
+  --scan-w: 20rem;
+  --bar-h: 3.5rem;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-short: 160ms;
+  --dur-mid: 280ms;
+
+  --shadow-raise: 0 1px 0 oklch(100% 0.005 70 / 0.04) inset, 0 8px 24px oklch(8% 0.004 70 / 0.45);
+}
