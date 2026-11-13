@@ -93,6 +93,8 @@ TOOTH_T, TOOTH_A, TOOTH_H = 1.1, 1.6, 0.9   # along the film, across it, height.
 TOOTH_TAPER = 0.4                    # each tooth narrows towards its tip so it lets go of the film
 LIP, LIP_GAP, LIP_LEN = 2.0, 0.8, 12.0   # hold-down lips beside the sprocket: they stop the film following the teeth
 DISC_HALF_W = 3.0
+DISC_OUTER = 1.3        # disc width on the outer side of the tooth row (keeps clear of the insert lips)
+DISC_DROP = 0.5         # disc radius reduction: clearance between disc and film bed
 CORE_R = 4.5
 ROLLER_Y0, ROLLER_Y1 = -31.0, 35.5   # roller body, back end takes the motor shaft
 STUB_R, STUB_Y0 = 2.5, -46.0         # front axle stub, runs in the front support
@@ -265,11 +267,16 @@ def roller(film):
     s = s.union(cyl_y(0, 0, STUB_R, STUB_Y0, ROLLER_Y0))
     if FILMS[film]["perforated"]:
         for row in (PERF_ROW_Y, -PERF_ROW_Y):
-            s = s.union(cyl_y(0, 0, HUB_R, row - DISC_HALF_W, row + DISC_HALF_W))
+            # The disc stops short of the insert's hold-down lips on its outer side and sits
+            # DISC_DROP above the film, so the insert slides under it without rubbing.
+            out = 1 if row > 0 else -1
+            ya, yb = sorted((row - out * DISC_HALF_W, row + out * DISC_OUTER))
+            s = s.union(cyl_y(0, 0, HUB_R - DISC_DROP, ya, yb))
             for i in range(TEETH):
-                t = (cq.Workplane("XY").box(TOOTH_T, TOOTH_A, TOOTH_H + 0.5)
+                th = TOOTH_H + DISC_DROP + 0.5
+                t = (cq.Workplane("XY").box(TOOTH_T, TOOTH_A, th)
                      .edges("|Y and >Z").chamfer(TOOTH_TAPER)
-                     .translate((0, row, HUB_R + (TOOTH_H + 0.5) / 2 - 0.5))
+                     .translate((0, row, HUB_R + TOOTH_H - th / 2))
                      .rotate((0, 0, 0), (0, 1, 0), 360.0 / TEETH * i))
                 s = s.union(t)
     else:
