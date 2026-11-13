@@ -165,6 +165,9 @@ As soon as it's powered, the Arduino moves the servo to its rest position.
    answers `OK`. `M1630` advances one 35mm frame. Close the monitor (Ctrl+C) when
    you're done: the scanner software needs the port to itself.
 
+Once the software is installed (step 7), the app's **Test motor & servo** button does
+the same check without a terminal, and works without the camera connected.
+
 If the frame lifts too little or too much, change `PLATE_UP` and `PLATE_DOWN` near the
 top of the sketch (servo angles in degrees) and upload again.
 
@@ -172,9 +175,13 @@ top of the sketch (servo angles in degrees) and upload again.
 
 ## 7. Install the software
 
-Follow **[installing the software](installation.md)** for your system: Linux (tested on Arch Linux),
-macOS or Windows through WSL2 (both untested). It ends with a quick check that the
-software runs and sees your camera.
+Download the project as a zip, unzip it, and run the installer for your system:
+`./install.sh` on Linux (tested on Arch Linux), `install.command` on macOS,
+`install-windows.bat` on Windows (both untested). See
+**[installing the software](installation.md)** for what they do and for the manual steps.
+
+Then open **Film Scanner** from your applications menu or your Desktop. The app opens in
+your browser and shows whether it found the camera and the scanner.
 
 ---
 
@@ -210,7 +217,12 @@ gphoto2 --auto-detect
 Calibration measures how far the picture moves for each motor step. Do it once, and
 again whenever you change the lens, the camera height or the magnification.
 
-Load a strip with a frame roughly centered, then:
+Load a strip with a frame roughly centered, choose your film and frame size in the
+app, and press **Calibrate**, then **Test shot** to see what the scanner sees. A
+calibration belongs to one format: the app tells you when the format you picked needs a
+new one.
+
+From the command line, the same thing is:
 
 ```bash
 uv run film-scanner calibrate
@@ -229,7 +241,12 @@ If `preview` doesn't find the frame, look at
 
 ## 10. Scan a roll
 
-Line up the first frame with the FWD and BACK buttons, then:
+Line up the first frame with the FWD and BACK buttons (or the app's arrows), set the
+roll name, folder and number of frames in the app, and press **Start scan**. The app
+shows each frame as it's kept; if one can't be found, it pauses and asks you to line it
+up, then **Shoot it**.
+
+From the command line:
 
 ```bash
 uv run film-scanner scan 35mm 36 --name roll42 --out ~/scans/roll42

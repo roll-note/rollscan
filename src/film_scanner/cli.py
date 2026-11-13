@@ -2,19 +2,16 @@
 import argparse
 from pathlib import Path
 
-import numpy as np
 import serial
-from PIL import Image, ImageDraw
 
 from film_scanner.arduino import ArduinoError
 from film_scanner.camera import CameraError
-
 from film_scanner.centering import Calibration, scan_strip
-from film_scanner.detect import detect_frame, measure_shift
 from film_scanner.formats import FORMATS
+from film_scanner.operations import (CalibrationError, annotate, calibrate, existing_files,
+                                     test_shot)
 
 DEFAULT_CAL = Path.home() / ".config" / "film-scanner" / "calibration.json"
-MIN_CAL_SHIFT_PX = 10
 
 
 def default_camera():
@@ -29,25 +26,12 @@ def default_make_rig(port: str):
     return default_camera(), Arduino(port)
 
 
-def _existing(out: Path, name: str, start: int, frames: int) -> list[Path]:
-    return sorted(p for n in range(start, start + frames) for p in out.glob(f"{name}_{n:02d}.*"))
-
-
 def _calibrate(camera, arduino, args, cal_path: Path) -> int:
-    a = camera.preview()
-    arduino.move_settled(args.steps, args.backlash)
-    b = camera.preview()
-    da, db = detect_frame(a, args.polarity), detect_frame(b, args.polarity)
-    if da.status == "ok" and db.status == "ok":
-        shift = db.offset_px - da.offset_px      # frame edges: not fooled by uneven backlight
-    else:
-        shift = measure_shift(a, b)
-    if abs(shift) < MIN_CAL_SHIFT_PX:
-        print(f"The picture only moved {shift:.1f} px for {args.steps} steps. "
-              "Is film loaded and the motor turning? Calibration not saved.")
+    try:
+        cal = calibrate(camera, arduino, args.polarity, args.format, args.steps, args.backlash)
+    except CalibrationError as e:
+        print(e)
         return 1
-    cal = Calibration(px_per_step=shift / args.steps,
-                      frame_width_px=da.frame_width_px if da.status == "ok" else None)
     cal.save(cal_path)
     print(f"Saved {cal_path}: {cal.px_per_step:.4f} px/step, "
           f"frame width {cal.frame_width_px or 'unknown'} px")
@@ -55,19 +39,9 @@ def _calibrate(camera, arduino, args, cal_path: Path) -> int:
 
 
 def _preview(camera, args, cal_path: Path) -> int:
-    width = Calibration.load(cal_path).frame_width_px if cal_path.exists() else None
-    img = camera.preview()
-    d = detect_frame(img, args.polarity, width)
-    rgb = Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8)).convert("RGB")
-    draw = ImageDraw.Draw(rgb)
-    h, w = img.shape
-    for x0, x1 in d.gaps:
-        draw.rectangle([x0, 0, x1 - 1, h - 1], outline=(255, 0, 0), width=2)
-    draw.line([w / 2, 0, w / 2, h], fill=(255, 255, 255), width=1)
-    if d.offset_px is not None:
-        x = w / 2 + d.offset_px
-        draw.line([x, 0, x, h], fill=(0, 255, 0), width=2)
-    rgb.save(args.out)
+    cal = Calibration.load(cal_path) if cal_path.exists() else None
+    img, d = test_shot(camera, args.polarity, cal)
+    annotate(img, d).save(args.out)
     offset = f"{d.offset_px:+.1f} px" if d.offset_px is not None else "-"
     print(f"{d.status}: frame offset {offset}, gaps {d.gaps} -> {args.out}")
     return 0
@@ -97,6 +71,8 @@ def main(argv: list[str] | None = None, make_rig=default_make_rig,
 
     c = sub.add_parser("calibrate", help="measure how far the picture moves per motor step")
     c.add_argument("--steps", type=int, default=200)
+    c.add_argument("--format", choices=sorted(FORMATS),
+                   help="the format this calibration is for (recorded in the file)")
 
     p = sub.add_parser("preview", help="take a test shot and save it with the detected frame drawn on it")
     p.add_argument("--out", default="preview.png")
@@ -109,8 +85,17 @@ def main(argv: list[str] | None = None, make_rig=default_make_rig,
     s.add_argument("--start", type=int, default=1,
                    help="number of the first file, to continue a roll scanned in several strips")
 
+    a = sub.add_parser("app", help="open the scanner app in your browser")
+    a.add_argument("--no-browser", action="store_true", help="don't open the browser")
+    a.add_argument("--listen-port", type=int, default=8765, help="local port for the app")
+
     args = ap.parse_args(argv)
     cal_path = Path(cal_path)
+
+    if args.command == "app":
+        from film_scanner.app import server
+        return server.run(port=args.listen_port, open_browser=not args.no_browser,
+                          log_path=server.default_log_path())
 
     cal = None
     if args.command == "scan":
@@ -118,7 +103,7 @@ def main(argv: list[str] | None = None, make_rig=default_make_rig,
             print(f"No calibration at {cal_path}: run film-scanner calibrate first.")
             return 1
         cal = Calibration.load(cal_path)
-        clash = _existing(Path(args.out), args.name, args.start, args.frames)
+        clash = existing_files(Path(args.out), args.name, args.start, args.frames)
         if clash:
             print(f"{clash[0]} already exists: pick another --name, or --start after "
                   "the last frame you scanned.")

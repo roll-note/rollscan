@@ -1,9 +1,11 @@
 """Center each frame from the camera preview, and learn the camera's frame spacing."""
 import json
 import statistics
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Callable, Literal
+
+import numpy as np
 
 from film_scanner.detect import Detection, detect_frame
 from film_scanner.formats import Format
@@ -13,6 +15,7 @@ from film_scanner.formats import Format
 class Calibration:
     px_per_step: float                    # preview pixels the strip moves per motor step (signed)
     frame_width_px: float | None = None   # frame width in the preview, for half-visible frames
+    format: str | None = None             # the format it was made for (35mm, 6x7...)
 
     def save(self, path: Path) -> None:
         path = Path(path)
@@ -21,7 +24,9 @@ class Calibration:
 
     @classmethod
     def load(cls, path: Path) -> "Calibration":
-        return cls(**json.loads(Path(path).read_text()))
+        data = json.loads(Path(path).read_text())
+        known = {f.name for f in fields(cls)}
+        return cls(**{k: v for k, v in data.items() if k in known})
 
 
 @dataclass
@@ -29,6 +34,7 @@ class CenterResult:
     status: Literal["centered", "uncertain", "empty", "failed"]
     detection: Detection
     corrections: int
+    image: np.ndarray | None = None       # the last preview analysed
 
 
 MAX_OFFSET_PX = 4.0       # centering tolerance
@@ -39,15 +45,16 @@ def center_frame(camera, arduino, cal: Calibration, polarity: str,
                  max_iter: int = 4, backlash: int = 30) -> CenterResult:
     corrections = 0
     while True:
-        d = detect_frame(camera.preview(), polarity, cal.frame_width_px)
+        img = camera.preview()
+        d = detect_frame(img, polarity, cal.frame_width_px)
         if d.status == "empty":
-            return CenterResult("empty", d, corrections)
+            return CenterResult("empty", d, corrections, img)
         if d.status == "none":
-            return CenterResult("failed", d, corrections)
+            return CenterResult("failed", d, corrections, img)
         if abs(d.offset_px) <= tolerance_px:
-            return CenterResult("centered" if d.status == "ok" else "uncertain", d, corrections)
+            return CenterResult("centered" if d.status == "ok" else "uncertain", d, corrections, img)
         if corrections == max_iter:
-            return CenterResult("uncertain", d, corrections)
+            return CenterResult("uncertain", d, corrections, img)
         arduino.move_settled(round(-d.offset_px / cal.px_per_step), backlash)
         corrections += 1
 
@@ -71,7 +78,10 @@ class PitchTracker:
 def scan_strip(camera, arduino, cal: Calibration, fmt: Format, frames: int, out_dir: Path,
                name: str, polarity: str, ask_manual: Callable[[int], bool],
                log: Callable[[str], None] = print, backlash: int = 30,
-               tracker: PitchTracker | None = None, start: int = 1) -> list[Path]:
+               tracker: PitchTracker | None = None, start: int = 1,
+               should_stop: Callable[[], bool] | None = None,
+               on_frame: Callable[[int, list[Path], "CenterResult"], None] | None = None,
+               ) -> list[Path]:
     """Center, capture, advance, until `frames` frames are saved or the strip ends.
     Files are numbered from `start`. `ask_manual(n)` is called when frame n can't be found
     or won't center: the user lines it up with the buttons and returns True to shoot it,
@@ -86,8 +96,13 @@ def scan_strip(camera, arduino, cal: Calibration, fmt: Format, frames: int, out_
     skipped = 0                        # frame positions with nothing on them since the last capture
     clicks = arduino.clicks
 
+    stop_requested = should_stop or (lambda: False)
+
     while captured < frames:
         n = start + captured
+        if stop_requested():
+            log("stopped")
+            break
         if last_pos is not None:
             target = last_pos + tracker.next_steps * (1 + skipped)
             arduino.move_settled(target - arduino.position, backlash)
@@ -109,7 +124,7 @@ def scan_strip(camera, arduino, cal: Calibration, fmt: Format, frames: int, out_
 
         if result.status == "failed":
             log(f"frame {n}: frame not found")
-            if not ask_manual(n):
+            if not ask_manual(n) or stop_requested():
                 log("stopped")
                 break
             camera.preview()           # the film was moved by hand: the last shot is stale
@@ -117,7 +132,7 @@ def scan_strip(camera, arduino, cal: Calibration, fmt: Format, frames: int, out_
             off = result.detection.offset_px
             if abs(off) > 4 * MAX_OFFSET_PX:
                 log(f"frame {n}: won't center ({off:+.0f} px off); calibration may be stale")
-                if not ask_manual(n):
+                if not ask_manual(n) or stop_requested():
                     log("stopped")
                     break
                 camera.preview()       # the film was moved by hand: the last shot is stale
@@ -131,6 +146,8 @@ def scan_strip(camera, arduino, cal: Calibration, fmt: Format, frames: int, out_
         saved += files
         captured += 1
         log(f"frame {n}: saved {', '.join(f.name for f in files)}")
+        if on_frame:
+            on_frame(n, files, result)
         last_pos, last_centered = arduino.position, centered
 
     return saved
