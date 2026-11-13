@@ -19,6 +19,8 @@ def list_ports(lister=_list_ports.comports) -> list[Port]:
     """Serial ports, Arduino-looking ones first."""
     ports = []
     for p in lister():
+        if getattr(p, "vid", None) is None and (p.description or "n/a") == "n/a":
+            continue          # built-in serial ports Linux always lists (/dev/ttyS0...)
         arduino = (getattr(p, "vid", None) in ARDUINO_VIDS
                    or "ttyACM" in p.device or "usbmodem" in p.device)
         ports.append(Port(p.device, p.description or "", arduino))

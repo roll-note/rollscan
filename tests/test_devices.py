@@ -10,7 +10,7 @@ Fuji Fujifilm X-T5             usb:008,018
 
 
 def test_arduino_ports_listed_first():
-    fake = [NS(device="/dev/ttyS0", description="n/a", vid=None),
+    fake = [NS(device="/dev/ttyUSB1", description="FTDI USB serial", vid=0x0403),
             NS(device="/dev/ttyUSB0", description="USB Serial", vid=0x1A86),
             NS(device="/dev/ttyACM0", description="Arduino Uno", vid=0x2341)]
     ports = list_ports(lister=lambda: fake)
@@ -33,3 +33,9 @@ def test_detect_camera_none_when_gphoto2_missing():
     def run(argv, **kw):
         raise FileNotFoundError("gphoto2")
     assert detect_camera(runner=run) is None
+
+
+def test_legacy_serial_ports_hidden():
+    fake = [NS(device=f"/dev/ttyS{i}", description="n/a", vid=None) for i in range(32)]
+    fake.append(NS(device="/dev/ttyACM0", description="ttyACM0", vid=None))
+    assert [p.device for p in list_ports(lister=lambda: fake)] == ["/dev/ttyACM0"]

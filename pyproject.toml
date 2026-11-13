@@ -8,7 +8,13 @@ license-files = ["LICENSE"]
 authors = [{ name = "Eliott BIDAULT-HERVOUET" }]
 requires-python = ">=3.12"
 keywords = ["film scanning", "camera scanning", "negative", "arduino", "gphoto2", "3d printing"]
-dependencies = ["numpy", "pillow", "pyserial"]
+dependencies = [
+    "fastapi>=0.162.6",
+    "numpy",
+    "pillow",
+    "pyserial",
+    "uvicorn>=0.54.0",
+]
 
 [project.urls]
 Repository = "https://forgejo.eliottbidault.fr/eliott/film-scanner"
@@ -17,7 +23,10 @@ Repository = "https://forgejo.eliottbidault.fr/eliott/film-scanner"
 film-scanner = "film_scanner.cli:main"
 
 [dependency-groups]
-dev = ["pytest"]
+dev = [
+    "httpx>=0.28.1",
+    "pytest",
+]
 
 [build-system]
 requires = ["hatchling"]

@@ -103,3 +103,11 @@ def test_cli_calibrate_format_flag(tmp_path):
     assert main(["calibrate", "--format", "6x6"], make_rig=rig_factory(Rig(px_per_step=0.5)),
                 cal_path=cal) == 0
     assert Calibration.load(cal).format == "6x6"
+
+
+def test_app_subcommand_starts_the_server(monkeypatch):
+    import film_scanner.app.server as server
+    calls = []
+    monkeypatch.setattr(server, "run", lambda **kw: calls.append(kw) or 0)
+    assert main(["app", "--no-browser", "--listen-port", "9999"]) == 0
+    assert calls[0]["port"] == 9999 and calls[0]["open_browser"] is False

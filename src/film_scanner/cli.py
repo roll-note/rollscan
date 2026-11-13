@@ -85,8 +85,17 @@ def main(argv: list[str] | None = None, make_rig=default_make_rig,
     s.add_argument("--start", type=int, default=1,
                    help="number of the first file, to continue a roll scanned in several strips")
 
+    a = sub.add_parser("app", help="open the scanner app in your browser")
+    a.add_argument("--no-browser", action="store_true", help="don't open the browser")
+    a.add_argument("--listen-port", type=int, default=8765, help="local port for the app")
+
     args = ap.parse_args(argv)
     cal_path = Path(cal_path)
+
+    if args.command == "app":
+        from film_scanner.app import server
+        return server.run(port=args.listen_port, open_browser=not args.no_browser,
+                          log_path=server.default_log_path())
 
     cal = None
     if args.command == "scan":
