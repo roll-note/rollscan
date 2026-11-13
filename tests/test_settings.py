@@ -66,3 +66,22 @@ def test_saved_120_frame_reloads(tmp_path):
     store.update(film="120", frame="6x7")
     s = SettingsStore(tmp_path / "settings.json").load()
     assert (s.film, s.frame, s.format) == ("120", "6x7", "6x7")
+
+
+def test_changing_format_sets_its_usual_frame_count(tmp_path):
+    store = SettingsStore(tmp_path / "settings.json")
+    assert store.update(film="120").frames == 15          # 6x4.5, the first 120 size
+    assert store.update(frame="6x9").frames == 8
+    assert store.update(film="35mm", frame="panoramic").frames == 21
+    assert store.update(frame="standard").frames == 36
+
+
+def test_a_frame_count_you_typed_is_kept(tmp_path):
+    store = SettingsStore(tmp_path / "settings.json")
+    store.update(frames=20)
+    assert store.update(film="120", frame="6x6").frames == 20
+
+
+def test_frames_given_with_the_format_change_win(tmp_path):
+    store = SettingsStore(tmp_path / "settings.json")
+    assert store.update(film="120", frame="6x7", frames=5).frames == 5

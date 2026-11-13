@@ -15,6 +15,10 @@ FILMS: dict[str, list[str]] = {
 _KEYS = {("35mm", "standard"): "35mm", ("35mm", "panoramic"): "pano"}
 POLARITIES = ("negative", "positive")
 
+# frames on a typical roll, used as the starting frame count for each format.
+# Panoramic depends on the camera: 21 is an XPan on a 36-exposure roll.
+USUAL_FRAMES = {"35mm": 36, "pano": 21, "6x45": 15, "6x6": 12, "6x7": 10, "6x9": 8}
+
 
 def format_key(film: str, frame: str) -> str:
     """The format name used by formats.FORMATS and the CLI."""
@@ -131,5 +135,11 @@ class SettingsStore:
         if "film" in changes and "frame" not in changes and new.film in FILMS \
                 and new.frame not in FILMS[new.film]:
             new.frame = FILMS[new.film][0]
+        # follow the format's usual frame count, unless the user typed their own number
+        format_changed = (new.film, new.frame) != (current.film, current.frame)
+        if format_changed and "frames" not in changes \
+                and current.frames == USUAL_FRAMES.get(current.format):
+            _validate(new)
+            new.frames = USUAL_FRAMES[new.format]
         self.save(new)
         return new

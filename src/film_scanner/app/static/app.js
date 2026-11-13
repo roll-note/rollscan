@@ -159,6 +159,11 @@ function renderDevices(snap) {
   port.disabled = !snap.ports.length || !IDLE_STATES.includes(snap.state);
 }
 
+function lastScanText(progress) {
+  if (!progress) return "";
+  return `Last scan: ${progress.n} of ${progress.of} frame${progress.of === 1 ? "" : "s"} saved.`;
+}
+
 function calibrationInfo(snap) {
   const cal = snap.calibration;
   const picked = FORMAT_NAMES[snap.settings.format];
@@ -218,21 +223,22 @@ function render(snap) {
   if (snap.state === "error") showStatus(snap.message, true);
   else if (BUSY[snap.state]) showStatus(BUSY[snap.state]);
   else if (snap.state === "waiting_for_user") showStatus("Waiting for you to line up the frame.");
-  else if (snap.state === "idle") showStatus(snap.message || (snap.progress ? "Done." : ""));
+  else if (snap.state === "idle") showStatus(snap.message || lastScanText(snap.progress));
 
   $("pause").hidden = !snap.waiting;
   if (snap.waiting) {
     $("pause-text").textContent = `Frame ${snap.waiting.n} wasn't found. Line it up with the arrows below, then shoot it.`;
   }
 
-  // while scanning: this roll's progress. Afterwards: what the last scan saved, said as such.
-  const p = snap.progress || { n: 0, of: snap.settings.frames };
-  $("counter-now").textContent = p.n;
-  $("counter-of").textContent = snap.progress && !scanning
-    ? `of ${p.of} saved in the last scan`
-    : `of ${p.of} frame${p.of === 1 ? "" : "s"}`;
-  $("fill").style.transform = `scaleX(${p.of ? p.n / p.of : 0})`;
-  document.title = scanning ? `${p.n} / ${p.of} · Film Scanner` : "Film Scanner";
+  // before a scan: the plan, which follows the settings. During a scan: its progress.
+  // (what the last scan saved is in the status line)
+  const frames = snap.settings.frames;
+  const p = scanning && snap.progress ? snap.progress : null;
+  $("counter-now").textContent = p ? p.n : frames;
+  $("counter-of").textContent = p ? `of ${p.of} frame${p.of === 1 ? "" : "s"}`
+    : `frame${frames === 1 ? "" : "s"} to scan`;
+  $("fill").style.transform = `scaleX(${p && p.of ? p.n / p.of : 0})`;
+  document.title = p ? `${p.n} / ${p.of} · Film Scanner` : "Film Scanner";
 
   if (snap.image_version && $("shot").hidden) showImage(snap.image_version);
 }
