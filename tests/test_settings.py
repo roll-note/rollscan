@@ -85,3 +85,10 @@ def test_a_frame_count_you_typed_is_kept(tmp_path):
 def test_frames_given_with_the_format_change_win(tmp_path):
     store = SettingsStore(tmp_path / "settings.json")
     assert store.update(film="120", frame="6x7", frames=5).frames == 5
+
+
+def test_a_usual_count_from_another_format_still_follows(tmp_path):
+    # settings saved before counts followed the format: panoramic with 35mm's 36
+    p = tmp_path / "settings.json"
+    p.write_text(json.dumps({"film": "35mm", "frame": "panoramic", "frames": 36}))
+    assert SettingsStore(p).update(film="120").frames == 15

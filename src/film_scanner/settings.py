@@ -136,9 +136,10 @@ class SettingsStore:
                 and new.frame not in FILMS[new.film]:
             new.frame = FILMS[new.film][0]
         # follow the format's usual frame count, unless the user typed their own number
+        # (any format's usual count counts as "not typed", e.g. 36 left over on panoramic)
         format_changed = (new.film, new.frame) != (current.film, current.frame)
         if format_changed and "frames" not in changes \
-                and current.frames == USUAL_FRAMES.get(current.format):
+                and current.frames in USUAL_FRAMES.values():
             _validate(new)
             new.frames = USUAL_FRAMES[new.format]
         self.save(new)
