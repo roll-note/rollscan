@@ -235,3 +235,6 @@ Tasks 1–5 are hardware-free and proceed regardless.
 ## Hardware notes
 
 (filled in during Task 0)
+
+- 2026-11-13, X-T5 on gphoto2 2.5.32: detected as `Fuji Fujifilm X-T5`. `liveviewsize` choices XGA/VGA/QVGA, current XGA; **setting it is refused (0xa002)** even to the current value, so `setup()` only reads it. Preview = 1024x768 JPEG with black letterbox bars (~44 px top/bottom), 0.3–0.6 s each. `--capture-preview` saves as `thumb_<name>`. Capture RAW+JPEG (~82 MB .raf + ~16 MB .jpg, lowercase extensions) in 3.8–6.3 s; without `--keep` gphoto2 fails to delete from the card, so captures use `--keep`.
+- **Open issue:** after any capture, `--capture-preview` fails (PriorityMode set refused, 0xa002; next process sees "PTP Session Already Opened") until the camera is unplugged. Same inside one `gphoto2 --shell` session, so it is not the per-command sessions. Next: test half-press of the shutter, IMAGE DISP = OFF, tether mode FIXED vs AUTO.

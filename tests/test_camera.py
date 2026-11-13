@@ -11,17 +11,20 @@ from film_scanner.camera import CameraError, Gphoto2Camera
 class FakeRunner:
     """Stands in for subprocess.run: records argv, writes what gphoto2 would write."""
 
-    def __init__(self, returncode=0, stderr="", outputs=(".jpg",)):
+    def __init__(self, returncode=0, stderr="", outputs=(".jpg",), stdout=""):
         self.calls, self.returncode, self.stderr, self.outputs = [], returncode, stderr, outputs
+        self.stdout = stdout
 
     def __call__(self, argv, **kw):
         self.calls.append(argv)
         if self.returncode == 0 and "--filename" in argv:
-            name = argv[argv.index("--filename") + 1]
+            name = Path(argv[argv.index("--filename") + 1])
+            if "--capture-preview" in argv:      # real gphoto2 adds a thumb_ prefix to previews
+                name = name.with_name("thumb_" + name.name)
             for ext in self.outputs:
-                path = Path(name.replace(".%C", ext))
+                path = Path(str(name).replace(".%C", ext))
                 Image.fromarray(np.full((768, 1024), 200, np.uint8)).save(path, "JPEG")
-        return subprocess.CompletedProcess(argv, self.returncode, "", self.stderr)
+        return subprocess.CompletedProcess(argv, self.returncode, self.stdout, self.stderr)
 
 
 def test_preview_command_and_image(tmp_path):
@@ -46,3 +49,47 @@ def test_gphoto2_failure_raises_with_stderr(tmp_path):
     run = FakeRunner(returncode=1, stderr="*** Error: No camera found. ***")
     with pytest.raises(CameraError, match="No camera found"):
         Gphoto2Camera(runner=run, tmp_dir=tmp_path).preview()
+
+
+def test_preview_never_reads_a_stale_image(tmp_path):
+    cam = Gphoto2Camera(runner=FakeRunner(), tmp_dir=tmp_path)
+    cam.preview()
+    cam._run_proc = FakeRunner(outputs=())          # gphoto2 succeeds but writes nothing
+    with pytest.raises(CameraError, match="no preview"):
+        cam.preview()
+
+
+def test_capture_keeps_files_on_the_card(tmp_path):
+    run = FakeRunner(outputs=(".raf", ".jpg"))
+    Gphoto2Camera(runner=run, tmp_dir=tmp_path).capture(tmp_path / "roll_01")
+    assert "--keep" in run.calls[-1]
+
+
+def test_capture_without_files_raises(tmp_path):
+    run = FakeRunner(outputs=())
+    with pytest.raises(CameraError, match="no file"):
+        Gphoto2Camera(runner=run, tmp_dir=tmp_path).capture(tmp_path / "roll_01")
+
+
+GET_CONFIG = """Label: Live View Size
+Readonly: 0
+Type: RADIO
+Current: {}
+Choice: 0 XGA
+Choice: 1 VGA
+Choice: 2 QVGA
+END
+"""
+
+
+def test_setup_leaves_live_view_size_alone_when_already_set(tmp_path):
+    # The X-T5 refuses to set liveviewsize (0xa002) even to its current value.
+    run = FakeRunner(stdout=GET_CONFIG.format("XGA"))
+    Gphoto2Camera(runner=run, tmp_dir=tmp_path).setup()
+    assert run.calls == [["gphoto2", "--get-config", "liveviewsize"]]
+
+
+def test_setup_changes_live_view_size_when_different(tmp_path):
+    run = FakeRunner(stdout=GET_CONFIG.format("VGA"))
+    Gphoto2Camera(runner=run, tmp_dir=tmp_path).setup()
+    assert run.calls[-1] == ["gphoto2", "--set-config-value", "liveviewsize=XGA"]
