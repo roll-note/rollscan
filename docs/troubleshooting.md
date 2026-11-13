@@ -50,6 +50,18 @@ terminal. Close it (Ctrl+C) and try again. Only one program can use the port at 
 - A desktop file manager may have grabbed the camera as a storage device: close it, or
   unplug and replug the camera.
 
+### macOS: "Could not claim the USB device"
+
+macOS has taken control of the camera. Run `killall PTPCamera ptpcamerad`, quit Photos
+and Image Capture, and try again (see [installation on macOS](installation.md#macos);
+untested).
+
+### Windows (WSL2): the camera or the Arduino isn't visible
+
+Each device has to be attached to WSL2 with `usbipd attach --wsl` again after it's
+unplugged, unless you used `--auto-attach` (see
+[installation on Windows](installation.md#windows-through-wsl2); untested).
+
 ### The camera stops responding to gphoto2
 
 Unplug the USB cable, wait a few seconds and plug it back in. On the X-T5, switching the

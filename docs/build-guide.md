@@ -48,8 +48,8 @@ jumper wires.
 
 ### Computer
 
-Linux or macOS, with [uv](https://docs.astral.sh/uv/getting-started/installation/) and
-[gphoto2](http://www.gphoto.org/). Windows is not supported: gphoto2 doesn't run there.
+Linux (tested), macOS (untested) or Windows through WSL2 (untested). See
+[installing the software](installation.md).
 
 ---
 
@@ -165,20 +165,9 @@ top of the sketch (servo angles in degrees) and upload again.
 
 ## 7. Install the software
 
-```bash
-# gphoto2 drives the camera
-sudo pacman -S gphoto2          # Arch
-sudo apt install gphoto2        # Debian / Ubuntu
-brew install gphoto2            # macOS
-
-git clone https://forgejo.eliottbidault.fr/eliott/film-scanner.git
-cd film-scanner
-uv sync
-uv run film-scanner --help
-```
-
-On Linux your user needs access to the serial port: add yourself to the `uucp` group
-(Arch) or `dialout` (Debian / Ubuntu), then log out and back in.
+Follow **[installing the software](installation.md)** for your system: Linux (tested),
+macOS or Windows through WSL2 (both untested). It ends with a quick check that the
+software runs and sees your camera.
 
 ---
 

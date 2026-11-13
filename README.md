@@ -66,6 +66,7 @@ In short:
 3. Install the software and scan:
 
 ```bash
+# after installing uv and gphoto2: see docs/installation.md
 git clone https://forgejo.eliottbidault.fr/eliott/film-scanner.git
 cd film-scanner
 uv sync                                   # installs the scanner software
@@ -82,7 +83,8 @@ Something not working? See [troubleshooting](docs/troubleshooting.md).
   Developed with a **Fujifilm X-T5**; other gphoto2 cameras should work but are untested.
 - A flat LED light panel for backlighting (the legs are sized for a 20 mm thick panel;
   change one parameter for yours).
-- Linux or macOS with Python 3.12+ and [uv](https://docs.astral.sh/uv/).
+- A computer running Linux (tested), macOS or Windows through WSL2 (both untested):
+  see [installing the software](docs/installation.md).
 
 ## Repository layout
 
@@ -92,7 +94,7 @@ Something not working? See [troubleshooting](docs/troubleshooting.md).
 | [`firmware/`](firmware/) | Arduino sketch |
 | [`src/film_scanner/`](src/film_scanner/) | The scanner software (Python) |
 | [`tests/`](tests/) | Tests, run against a simulated scanner |
-| [`docs/`](docs/) | Build guide, how it works, troubleshooting |
+| [`docs/`](docs/) | Build guide, installation, how it works, troubleshooting |
 
 ## License
 
