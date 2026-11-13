@@ -103,6 +103,25 @@ found, the green line is the frame center.
 The corrections aren't converging: the calibration doesn't match the setup any more.
 Re-run `calibrate`.
 
+## The app
+
+### Film Scanner doesn't open
+
+Look at the app's log: `~/.local/state/film-scanner/app.log` on Linux and inside WSL2,
+`~/Library/Logs/film-scanner.log` on macOS. The most common cause is the port: another
+copy of the app, or another program, already uses port 8765. Opening Film Scanner a
+second time just shows the copy that's already running.
+
+### "Port busy" when using the command line or uploading to the Arduino
+
+The app holds the camera and the scanner while it runs, even with its tab closed. Press
+**Quit** in the app first.
+
+### The app says "No scanner found" or "No camera found"
+
+Plug it in, then press **Refresh**. For the scanner, pick the right port in the list next
+to it if there are several.
+
 ## Software
 
 ### `scan` says a file already exists

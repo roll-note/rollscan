@@ -18,6 +18,57 @@ or the **[Arduino IDE](https://www.arduino.cc/en/software)**.
 
 ---
 
+## With the installer (recommended)
+
+Download this project as a zip (on Forgejo: the **⋯ / Download ZIP** button), unzip it,
+then:
+
+### Linux (tested on Arch Linux)
+
+```bash
+cd film-scanner      # the unzipped folder
+./install.sh         # or ./install.sh --dry-run to see what it would do first
+```
+
+It installs gphoto2 (through pacman, apt or dnf) and uv if they're missing, copies the
+scanner to `~/.local/share/film-scanner`, gives you access to the Arduino's serial port,
+and adds **Film Scanner** to your applications menu. Every step that needs your password
+says so first. If it added you to the serial-port group, log out and back in once.
+
+### macOS (untested)
+
+> ⚠️ **Untested.** I haven't been able to try the installer on a Mac.
+
+Double-click **`install.command`**. If macOS refuses to open it ("unidentified
+developer"), right-click it → **Open**. It installs Homebrew if you agree, then gphoto2
+and uv, copies the scanner to `~/Library/Application Support/film-scanner`, and puts a
+**Film Scanner** launcher on your Desktop. Starting the launcher opens a Terminal window
+for a moment: the app keeps running after you close it.
+
+### Windows (untested)
+
+> ⚠️ **Untested.** I haven't been able to try any of this on Windows.
+
+Double-click **`install-windows.bat`** and accept the administrator prompt. It installs
+WSL2 with Ubuntu (then asks you to restart, open Ubuntu once to create your Linux user,
+and run it again), installs usbipd-win, installs the scanner inside Ubuntu, and puts a
+**Film Scanner** shortcut on your Desktop.
+
+The shortcut shares the camera and the Arduino with WSL2 (Windows asks for administrator
+rights the first time), starts the app and opens your browser. When you press **Quit**
+in the app, the devices are given back to Windows.
+
+### Updating
+
+Download the newer zip and run the installer again. Your settings and calibration are
+kept.
+
+---
+
+## By hand
+
+If an installer doesn't work on your system, these are the steps it automates.
+
 ## Linux
 
 ```bash
