@@ -162,3 +162,18 @@ def test_start_sets_file_numbering(tmp_path):
     paths = scan_strip(rig.camera, rig.arduino, CAL, FORMATS["35mm"], 2, tmp_path, "roll",
                        "negative", lambda i: True, log=lambda m: None, start=7)
     assert [p.name for p in paths] == ["roll_07.RAF", "roll_08.RAF"]
+
+
+
+def test_manual_alignment_is_reshot_before_keeping(tmp_path):
+    # After the user jogs the film by hand, the last centering shot is stale:
+    # a fresh one must be taken before the frame is kept.
+    rig = Rig(pitch_steps=1660, n_frames=3, undetectable={1})
+    events = []
+    preview, capture = rig.camera.preview, rig.camera.capture
+    rig.camera.preview = lambda: (events.append("preview"), preview())[1]
+    rig.camera.capture = lambda stem: (events.append("capture"), capture(stem))[1]
+    scan_strip(rig.camera, rig.arduino, CAL, FORMATS["35mm"], 3, tmp_path, "roll", "negative",
+               lambda i: events.append("ask") or True, log=lambda m: None)
+    i = events.index("ask")
+    assert events[i:i + 3] == ["ask", "preview", "capture"]

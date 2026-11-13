@@ -38,6 +38,9 @@ class FakeCamera:
     def setup(self):
         pass
 
+    def close(self):
+        pass
+
     def preview(self):
         return self.rig.render()
 

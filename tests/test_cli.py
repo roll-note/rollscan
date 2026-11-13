@@ -81,3 +81,18 @@ def test_hardware_error_is_reported_not_raised(tmp_path, capsys):
                 cal_path=cal)
     assert code == 1
     assert "no answer from the Arduino" in capsys.readouterr().out
+
+
+def test_camera_is_closed_after_a_command(tmp_path):
+    rig = Rig()
+    closed = []
+    rig.camera.close = lambda: closed.append(True)
+    main(["preview", "--out", str(tmp_path / "p.png")], make_rig=rig_factory(rig),
+         cal_path=tmp_path / "missing.json")
+    assert closed == [True]
+
+
+def test_default_camera_centers_from_shots():
+    from film_scanner.camera import Gphoto2ShotCamera
+    from film_scanner.cli import default_camera
+    assert isinstance(default_camera(), Gphoto2ShotCamera)

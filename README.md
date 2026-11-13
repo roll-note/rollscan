@@ -33,6 +33,9 @@ The buttons still work on their own: hold FWD/BACK to jog, FRAME to advance one 
 - `sudo pacman -S gphoto2`
 - Set the USB connection mode to tethered shooting (*USB TETHER SHOOTING AUTO*).
 - Manual focus (focus once on the grain), manual exposure, so every frame matches.
+- Image quality RAW+JPEG (or JPEG): the JPEG is what the scanner looks at.
+- Electronic shutter: frames are centered from real shots, and a frame that needs a
+  nudge is shot again, so this spares the mechanical shutter.
 - Frame the strip so a little of the gap on **both** sides of the frame is visible;
   that gap is what the scanner centers on.
 - `gphoto2 --auto-detect` should list the X-T5.
@@ -68,7 +71,13 @@ uv run film-scanner scan 35mm 6 --name roll42 --start 7 --out ~/scans/roll42
 
 ## How it works
 
-`detect.py` looks at the middle rows of the live-view preview. Between frames the film
+The X-T5's live view over USB stops working after the first capture (until the camera
+is unplugged), so the scanner doesn't use it. It takes a real shot, finds the frame in the
+JPEG, and if the frame is off-center, nudges the film, shoots again and deletes the
+off-center attempt. Once the advance has learned your camera's frame spacing, most frames
+are kept on the first shot (about 4–6 s each).
+
+`detect.py` looks at the middle rows of that shot, scaled to 1024 px wide. Between frames the film
 is unexposed, so on a negative those columns are the brightest and evenly bright from
 top to bottom (a thin shadow inside a picture is bright but not even). The two gaps give
 the frame's position; the offset from the image center, divided by the calibrated

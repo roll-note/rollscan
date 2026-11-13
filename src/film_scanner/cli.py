@@ -17,10 +17,16 @@ DEFAULT_CAL = Path.home() / ".config" / "film-scanner" / "calibration.json"
 MIN_CAL_SHIFT_PX = 10
 
 
+def default_camera():
+    # The X-T5's USB live view stops after the first capture, so frames are centered
+    # from real shots (see Gphoto2ShotCamera).
+    from film_scanner.camera import Gphoto2ShotCamera
+    return Gphoto2ShotCamera()
+
+
 def default_make_rig(port: str):
     from film_scanner.arduino import Arduino
-    from film_scanner.camera import Gphoto2Camera
-    return Gphoto2Camera(), Arduino(port)
+    return default_camera(), Arduino(port)
 
 
 def _existing(out: Path, name: str, start: int, frames: int) -> list[Path]:
@@ -92,7 +98,7 @@ def main(argv: list[str] | None = None, make_rig=default_make_rig,
     c = sub.add_parser("calibrate", help="measure how far the picture moves per motor step")
     c.add_argument("--steps", type=int, default=200)
 
-    p = sub.add_parser("preview", help="save a preview with the detected frame drawn on it")
+    p = sub.add_parser("preview", help="take a test shot and save it with the detected frame drawn on it")
     p.add_argument("--out", default="preview.png")
 
     s = sub.add_parser("scan", help="center, shoot and advance, frame after frame")
@@ -118,7 +124,7 @@ def main(argv: list[str] | None = None, make_rig=default_make_rig,
                   "the last frame you scanned.")
             return 1
 
-    arduino = None
+    camera = arduino = None
     try:
         camera, arduino = make_rig(args.port)
         camera.setup()
@@ -131,6 +137,8 @@ def main(argv: list[str] | None = None, make_rig=default_make_rig,
         print(f"Stopped: {e}")
         return 1
     finally:
+        if camera is not None:
+            camera.close()
         if arduino is not None:
             arduino.close()
 

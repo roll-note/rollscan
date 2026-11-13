@@ -5,15 +5,15 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from film_scanner.camera import CameraError, Gphoto2Camera
+from film_scanner.camera import CameraError, Gphoto2Camera, Gphoto2ShotCamera
 
 
 class FakeRunner:
     """Stands in for subprocess.run: records argv, writes what gphoto2 would write."""
 
-    def __init__(self, returncode=0, stderr="", outputs=(".jpg",), stdout=""):
+    def __init__(self, returncode=0, stderr="", outputs=(".jpg",), stdout="", size=(1024, 768)):
         self.calls, self.returncode, self.stderr, self.outputs = [], returncode, stderr, outputs
-        self.stdout = stdout
+        self.stdout, self.size = stdout, size
 
     def __call__(self, argv, **kw):
         self.calls.append(argv)
@@ -23,7 +23,8 @@ class FakeRunner:
                 name = name.with_name("thumb_" + name.name)
             for ext in self.outputs:
                 path = Path(str(name).replace(".%C", ext))
-                Image.fromarray(np.full((768, 1024), 200, np.uint8)).save(path, "JPEG")
+                w, h = self.size
+                Image.fromarray(np.full((h, w), 200, np.uint8)).save(path, "JPEG")
         return subprocess.CompletedProcess(argv, self.returncode, self.stdout, self.stderr)
 
 
@@ -93,3 +94,55 @@ def test_setup_changes_live_view_size_when_different(tmp_path):
     run = FakeRunner(stdout=GET_CONFIG.format("VGA"))
     Gphoto2Camera(runner=run, tmp_dir=tmp_path).setup()
     assert run.calls[-1] == ["gphoto2", "--set-config-value", "liveviewsize=XGA"]
+
+
+# --- shot camera: centers from real photos (X-T5 live view dies after a capture) ---
+
+def shot_camera(tmp_path, **kw):
+    run = FakeRunner(outputs=(".raf", ".jpg"), size=(2048, 1365), **kw)
+    return Gphoto2ShotCamera(runner=run, tmp_dir=tmp_path / "shots"), run
+
+
+def test_shot_preview_returns_downscaled_jpeg(tmp_path):
+    cam, run = shot_camera(tmp_path)
+    img = cam.preview()
+    assert run.calls[-1][:2] == ["gphoto2", "--capture-image-and-download"]
+    assert img.shape[1] == 1024
+    assert abs(img.shape[0] - 683) <= 1
+
+
+def test_capture_keeps_the_last_shot(tmp_path):
+    cam, run = shot_camera(tmp_path)
+    cam.preview()
+    files = cam.capture(tmp_path / "roll_01")
+    assert len(run.calls) == 1                       # no second exposure
+    assert sorted(f.name for f in files) == ["roll_01.jpg", "roll_01.raf"]
+    assert all(f.exists() for f in files)
+    assert list((tmp_path / "shots").glob("*")) == []
+
+
+def test_new_shot_discards_the_unkept_one(tmp_path):
+    cam, _ = shot_camera(tmp_path)
+    cam.preview()
+    cam.preview()
+    assert len(list((tmp_path / "shots").glob("*"))) == 2     # one shot: .raf + .jpg
+
+
+def test_capture_without_shot_takes_one(tmp_path):
+    cam, run = shot_camera(tmp_path)
+    files = cam.capture(tmp_path / "roll_01")
+    assert len(run.calls) == 1
+    assert sorted(f.name for f in files) == ["roll_01.jpg", "roll_01.raf"]
+
+
+def test_shot_without_jpeg_raises(tmp_path):
+    cam = Gphoto2ShotCamera(runner=FakeRunner(outputs=(".raf",)), tmp_dir=tmp_path / "shots")
+    with pytest.raises(CameraError, match="JPEG"):
+        cam.preview()
+
+
+def test_close_removes_the_unkept_shot(tmp_path):
+    cam, _ = shot_camera(tmp_path)
+    cam.preview()
+    cam.close()
+    assert list((tmp_path / "shots").glob("*")) == []

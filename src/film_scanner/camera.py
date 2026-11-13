@@ -2,11 +2,13 @@
 
 Camera setup: USB tether shooting mode, manual focus, manual exposure.
 """
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 from film_scanner.detect import load_gray
 
@@ -59,3 +61,63 @@ class Gphoto2Camera:
         if not files:
             raise CameraError(f"gphoto2 reported success but no file was saved for {stem.name}")
         return files
+
+    def close(self) -> None:
+        pass
+
+
+class Gphoto2ShotCamera(Gphoto2Camera):
+    """Centers from real photos instead of live view.
+
+    On the X-T5, live view over USB stops working after the first capture until the
+    camera is unplugged, but captures keep working. So `preview()` takes a real shot and
+    returns its JPEG (scaled to `analysis_width`), and `capture()` keeps that last shot,
+    with no second exposure. A shot that isn't kept is deleted when the next one is taken.
+    Needs RAW+JPEG or JPEG; use the electronic shutter to spare the mechanical one.
+    """
+
+    def __init__(self, runner=subprocess.run, tmp_dir: Path | None = None,
+                 analysis_width: int = 1024):
+        super().__init__(runner=runner, tmp_dir=tmp_dir)
+        self._tmp.mkdir(parents=True, exist_ok=True)
+        self.analysis_width = analysis_width
+        self._shot: list[Path] = []          # files of the last shot, not kept yet
+        self._count = 0
+
+    def setup(self) -> None:
+        pass                                 # live-view size is irrelevant: shots are analysed
+
+    def _discard(self) -> None:
+        for f in self._shot:
+            f.unlink(missing_ok=True)
+        self._shot = []
+
+    def preview(self) -> np.ndarray:
+        self._discard()
+        self._count += 1
+        self._shot = Gphoto2Camera.capture(self, self._tmp / f"shot_{self._count:04d}")
+        jpeg = next((f for f in self._shot if f.suffix.lower() in (".jpg", ".jpeg")), None)
+        if jpeg is None:
+            raise CameraError("the camera saved no JPEG: set image quality to RAW+JPEG (or JPEG)")
+        with Image.open(jpeg) as im:
+            im.draft("L", (self.analysis_width, self.analysis_width))   # fast scaled JPEG decode
+            im = im.convert("L")
+            if im.width > self.analysis_width:
+                im = im.resize((self.analysis_width,
+                                round(im.height * self.analysis_width / im.width)))
+            return np.asarray(im, dtype=np.float32) / 255.0
+
+    def capture(self, stem: Path) -> list[Path]:
+        if not self._shot:
+            self.preview()
+        stem = Path(stem)
+        kept = []
+        for f in self._shot:
+            dest = stem.with_name(stem.name + f.suffix)
+            shutil.move(f, dest)
+            kept.append(dest)
+        self._shot = []
+        return sorted(kept)
+
+    def close(self) -> None:
+        self._discard()

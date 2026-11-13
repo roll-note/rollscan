@@ -112,6 +112,7 @@ def scan_strip(camera, arduino, cal: Calibration, fmt: Format, frames: int, out_
             if not ask_manual(n):
                 log("stopped")
                 break
+            camera.preview()           # the film was moved by hand: the last shot is stale
         elif result.status == "uncertain":
             off = result.detection.offset_px
             if abs(off) > 4 * MAX_OFFSET_PX:
@@ -119,6 +120,7 @@ def scan_strip(camera, arduino, cal: Calibration, fmt: Format, frames: int, out_
                 if not ask_manual(n):
                     log("stopped")
                     break
+                camera.preview()       # the film was moved by hand: the last shot is stale
             else:
                 log(f"frame {n}: only roughly centered ({off:+.0f} px)")
 
