@@ -1,1 +1,129 @@
-<!doctype html><title>Film Scanner</title><p>Loading…</p>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Film Scanner</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <h1>Film Scanner</h1>
+  <div class="devices">
+    <span class="device" id="camera-status"><span class="dot"></span><span class="label">Camera</span></span>
+    <span class="device" id="scanner-status"><span class="dot"></span><span class="label">Scanner</span>
+      <select id="port" aria-label="Scanner port"></select>
+    </span>
+    <button type="button" id="refresh" class="quiet">Refresh</button>
+  </div>
+  <button type="button" id="quit" class="quiet" title="Closing the tab doesn't stop the app: use Quit to release the camera and the scanner.">Quit</button>
+</header>
+
+<main class="layout">
+  <form class="settings" id="settings" autocomplete="off">
+    <h2>What you're scanning</h2>
+    <label>Film
+      <select name="film" id="film">
+        <option value="35mm">35mm</option>
+        <option value="120">120 (medium format)</option>
+      </select>
+    </label>
+    <label>Frame size
+      <select name="frame" id="frame"></select>
+    </label>
+    <fieldset>
+      <legend>Film type</legend>
+      <label class="inline"><input type="radio" name="polarity" value="negative"> Negative</label>
+      <label class="inline"><input type="radio" name="polarity" value="positive"> Slide</label>
+    </fieldset>
+
+    <h2>Where it goes</h2>
+    <label>Roll name
+      <input name="name" id="name" required>
+    </label>
+    <label>Folder
+      <span class="folder-row">
+        <input name="out_dir" id="out_dir" required>
+        <button type="button" id="browse" class="quiet">Browse</button>
+      </span>
+    </label>
+    <button type="button" id="open-folder" class="link">Open the scans folder</button>
+    <div class="pair">
+      <label>Frames
+        <input name="frames" id="frames" type="number" min="1" max="99" required>
+      </label>
+      <label>First number
+        <input name="start" id="start" type="number" min="1" required>
+      </label>
+    </div>
+    <p class="hint" id="file-example"></p>
+  </form>
+
+  <section class="work">
+    <div class="lightbox" id="lightbox">
+      <div class="film">
+        <img id="shot" alt="The latest shot, with the detected frame drawn on it" hidden>
+        <p class="empty" id="empty">No picture yet. Take a test shot to see what the camera sees.</p>
+        <span class="counter" id="counter" hidden></span>
+      </div>
+    </div>
+    <p class="legend">Red: gaps between frames. Green: the frame's center. White: the middle of the picture.</p>
+
+    <div class="pause" id="pause" hidden role="alert">
+      <p id="pause-text"></p>
+      <div class="row">
+        <button type="button" id="shoot" class="go">Shoot it</button>
+        <button type="button" id="pause-stop" class="stop">Stop</button>
+      </div>
+    </div>
+
+    <div class="controls">
+      <div class="transport" role="group" aria-label="Move the film">
+        <span class="group-label">Move film</span>
+        <button type="button" data-move="big" data-dir="-1" title="Back a fifth of a frame">◀◀</button>
+        <button type="button" data-move="small" data-dir="-1" title="Back a little (about 0.5 mm)">◀</button>
+        <button type="button" data-move="small" data-dir="1" title="Forward a little (about 0.5 mm)">▶</button>
+        <button type="button" data-move="big" data-dir="1" title="Forward a fifth of a frame">▶▶</button>
+      </div>
+      <div class="actions">
+        <button type="button" id="transport-test">Test motor &amp; servo</button>
+        <button type="button" id="test-shot">Test shot</button>
+        <button type="button" id="calibrate">Calibrate</button>
+        <button type="button" id="scan" class="go">Start scan</button>
+        <button type="button" id="stop" class="stop" hidden>Stop</button>
+      </div>
+      <p class="calibration" id="calibration"></p>
+      <p class="why" id="why"></p>
+    </div>
+
+    <div class="progress" id="progress" hidden>
+      <div class="track"><div class="fill" id="fill"></div></div>
+      <span id="progress-text"></span>
+    </div>
+    <ol class="log" id="log" aria-live="polite"></ol>
+  </section>
+</main>
+
+<dialog id="folders">
+  <form method="dialog" class="folder-dialog">
+    <h2>Choose the scans folder</h2>
+    <p class="path" id="folder-path"></p>
+    <ul id="folder-list"></ul>
+    <div class="row">
+      <input id="new-folder" placeholder="New folder name" aria-label="New folder name">
+      <button type="button" id="create-folder" class="quiet">Create</button>
+    </div>
+    <div class="row end">
+      <button value="cancel" class="quiet">Cancel</button>
+      <button type="button" id="use-folder" class="go">Use this folder</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="stopped" id="stopped" hidden>
+  <p>The app has stopped and released the camera and the scanner. You can close this tab.</p>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
