@@ -124,3 +124,41 @@ def test_large_correction_not_recorded_in_pitch(tmp_path):
     _, _, tracker = run_scan(rig, 5, tmp_path)
     assert all(abs(off) <= 4 for _, off in rig.camera.captured)
     assert abs(tracker.next_steps - 1660) <= 4
+
+
+def test_blank_frame_mid_strip_is_skipped(tmp_path):
+    # Framed tight enough that a blank frame fills the whole view: detection says "empty".
+    cal = Calibration(px_per_step=0.6, frame_width_px=900)
+    rig = Rig(px_per_step=0.6, pitch_steps=1660, frame_px=900, n_frames=5, blank={2})
+    _, asked, _ = run_scan(rig, 5, tmp_path, cal=cal)
+    assert len(rig.camera.captured) == 4
+    assert all(abs(off) <= 4 for _, off in rig.camera.captured)
+    assert asked == []
+
+
+def test_unconverged_frame_asks_user(tmp_path):
+    # Stale calibration: corrections are a quarter of what's needed, never converges.
+    rig = Rig(pitch_steps=1660, n_frames=1, start_offset_px=100)
+    _, asked, _ = run_scan(rig, 1, tmp_path, cal=Calibration(px_per_step=2.0, frame_width_px=772))
+    assert asked == [1]
+
+
+def test_frame_button_press_is_warned(tmp_path):
+    rig = Rig(pitch_steps=1660, n_frames=3)
+    logs = []
+
+    def press(n):
+        if n == 1:
+            rig.arduino.clicks += 1
+    rig.on_capture = press
+    tracker = PitchTracker(1630)
+    scan_strip(rig.camera, rig.arduino, CAL, FORMATS["35mm"], 3, tmp_path, "roll", "negative",
+               lambda i: True, log=logs.append, tracker=tracker)
+    assert any("FRAME" in m for m in logs)
+
+
+def test_start_sets_file_numbering(tmp_path):
+    rig = Rig(pitch_steps=1660, n_frames=2)
+    paths = scan_strip(rig.camera, rig.arduino, CAL, FORMATS["35mm"], 2, tmp_path, "roll",
+                       "negative", lambda i: True, log=lambda m: None, start=7)
+    assert [p.name for p in paths] == ["roll_07.RAF", "roll_08.RAF"]

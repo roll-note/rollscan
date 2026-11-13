@@ -53,3 +53,31 @@ def test_preview_writes_annotated_png(tmp_path, capsys):
                 cal_path=tmp_path / "missing.json") == 0
     assert out.exists()
     assert "ok" in capsys.readouterr().out
+
+
+def test_scan_refuses_to_overwrite(tmp_path, capsys):
+    cal = tmp_path / "c.json"
+    Calibration(0.5, 772).save(cal)
+    (tmp_path / "roll_02.RAF").write_bytes(b"earlier scan")
+    rig = Rig(n_frames=3)
+    code = main(["scan", "35mm", "3", "--out", str(tmp_path)], make_rig=rig_factory(rig),
+                cal_path=cal)
+    assert code == 1
+    assert "--start" in capsys.readouterr().out
+    assert rig.camera.captured == []
+    assert (tmp_path / "roll_02.RAF").read_bytes() == b"earlier scan"
+
+
+def test_hardware_error_is_reported_not_raised(tmp_path, capsys):
+    from film_scanner.arduino import ArduinoError
+    cal = tmp_path / "c.json"
+    Calibration(0.5, 772).save(cal)
+    rig = Rig(n_frames=3)
+
+    def fail(steps):
+        raise ArduinoError("no answer from the Arduino after M1630")
+    rig.arduino.move = fail
+    code = main(["scan", "35mm", "3", "--out", str(tmp_path)], make_rig=rig_factory(rig),
+                cal_path=cal)
+    assert code == 1
+    assert "no answer from the Arduino" in capsys.readouterr().out

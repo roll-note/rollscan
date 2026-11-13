@@ -18,6 +18,7 @@ BASE_MARGIN = 0.08       # a gap column is within this of the bare-base level...
 GAP_MAX_STD = 0.04       # ...and this uniform along the column
 MIN_FRAME_FRACTION = 0.3  # a frame is at least this share of the image width
 EMPTY_FRACTION = 0.9     # this share of gap columns = no film in view
+WIDTH_TOLERANCE = 0.1    # a frame is within this of the calibrated width
 
 
 @dataclass
@@ -65,8 +66,13 @@ def detect_frame(img: np.ndarray, polarity: Literal["negative", "positive"] = "n
     gaps = _runs(gap_cols, min_width=max(4, int(0.01 * w)))
     center = w / 2
 
-    frames = [(a_end, b_start) for (_, a_end), (b_start, _) in zip(gaps, gaps[1:])
-              if b_start - a_end >= MIN_FRAME_FRACTION * w]
+    if expected_width_px:
+        # Any two gaps the right distance apart: a false gap inside the picture is skipped over.
+        frames = [(a[1], b[0]) for i, a in enumerate(gaps) for b in gaps[i + 1:]
+                  if abs((b[0] - a[1]) - expected_width_px) <= WIDTH_TOLERANCE * expected_width_px]
+    else:
+        frames = [(a_end, b_start) for (_, a_end), (b_start, _) in zip(gaps, gaps[1:])
+                  if b_start - a_end >= MIN_FRAME_FRACTION * w]
     if frames:
         x0, x1 = min(frames, key=lambda f: abs((f[0] + f[1]) / 2 - center))
         return Detection("ok", (x0 + x1) / 2 - center, float(x1 - x0), gaps)

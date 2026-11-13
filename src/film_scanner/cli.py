@@ -3,7 +3,11 @@ import argparse
 from pathlib import Path
 
 import numpy as np
+import serial
 from PIL import Image, ImageDraw
+
+from film_scanner.arduino import ArduinoError
+from film_scanner.camera import CameraError
 
 from film_scanner.centering import Calibration, scan_strip
 from film_scanner.detect import detect_frame, measure_shift
@@ -17,6 +21,10 @@ def default_make_rig(port: str):
     from film_scanner.arduino import Arduino
     from film_scanner.camera import Gphoto2Camera
     return Gphoto2Camera(), Arduino(port)
+
+
+def _existing(out: Path, name: str, start: int, frames: int) -> list[Path]:
+    return sorted(p for n in range(start, start + frames) for p in out.glob(f"{name}_{n:02d}.*"))
 
 
 def _calibrate(camera, arduino, args, cal_path: Path) -> int:
@@ -66,7 +74,8 @@ def _scan(camera, arduino, args, cal: Calibration) -> int:
         return answer.strip().lower() != "q"
 
     files = scan_strip(camera, arduino, cal, FORMATS[args.format], args.frames, Path(args.out),
-                       args.name, args.polarity, ask_manual, backlash=args.backlash)
+                       args.name, args.polarity, ask_manual, backlash=args.backlash,
+                       start=args.start)
     print(f"{len(files)} file(s) saved in {args.out}")
     return 0
 
@@ -91,6 +100,8 @@ def main(argv: list[str] | None = None, make_rig=default_make_rig,
     s.add_argument("frames", type=int)
     s.add_argument("--name", default="roll")
     s.add_argument("--out", default=".")
+    s.add_argument("--start", type=int, default=1,
+                   help="number of the first file, to continue a roll scanned in several strips")
 
     args = ap.parse_args(argv)
     cal_path = Path(cal_path)
@@ -101,17 +112,27 @@ def main(argv: list[str] | None = None, make_rig=default_make_rig,
             print(f"No calibration at {cal_path}: run film-scanner calibrate first.")
             return 1
         cal = Calibration.load(cal_path)
+        clash = _existing(Path(args.out), args.name, args.start, args.frames)
+        if clash:
+            print(f"{clash[0]} already exists: pick another --name, or --start after "
+                  "the last frame you scanned.")
+            return 1
 
-    camera, arduino = make_rig(args.port)
+    arduino = None
     try:
+        camera, arduino = make_rig(args.port)
         camera.setup()
         if args.command == "calibrate":
             return _calibrate(camera, arduino, args, cal_path)
         if args.command == "preview":
             return _preview(camera, args, cal_path)
         return _scan(camera, arduino, args, cal)
+    except (ArduinoError, CameraError, serial.SerialException) as e:
+        print(f"Stopped: {e}")
+        return 1
     finally:
-        arduino.close()
+        if arduino is not None:
+            arduino.close()
 
 
 if __name__ == "__main__":

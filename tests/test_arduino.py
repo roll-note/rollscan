@@ -61,3 +61,9 @@ def test_zero_move_sends_nothing():
     a.move_settled(0, backlash=30)
     assert s.written == []
     assert a.position == 0
+
+
+def test_move_counts_click_lines():
+    a, _ = link([b"CLICK\r\n", b"OK\r\n"])
+    a.move(20)
+    assert a.clicks == 1

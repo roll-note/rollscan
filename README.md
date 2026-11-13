@@ -54,9 +54,17 @@ Recalibrate whenever the camera, lens or magnification changes.
 During a scan:
 - a frame that can't be found pauses the scan: line it up with FWD/BACK, press Enter
   (or `q` to stop);
-- the scan stops by itself at the end of the strip;
-- don't press FRAME: the Arduino would advance a whole frame on its own and that frame
-  would be skipped without warning.
+- a frame that won't center (stale calibration, slipping roller) pauses the same way;
+- a blank frame is skipped; two empty positions in a row end the scan (end of strip);
+- don't press FRAME: the Arduino advances a whole frame on its own. The scan warns that
+  a frame may have been skipped.
+
+Existing files are never overwritten: a scan refuses to start if `roll42_01.*` (etc.)
+already exists. To continue a roll cut into strips, number on from the last frame:
+
+```bash
+uv run film-scanner scan 35mm 6 --name roll42 --start 7 --out ~/scans/roll42
+```
 
 ## How it works
 

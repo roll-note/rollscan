@@ -56,3 +56,14 @@ def test_measure_shift(shift):
     a = strip(gaps=[(0, 80), (944, 1024)])
     b = np.roll(a, shift, axis=1)
     assert measure_shift(a, b) == pytest.approx(shift, abs=0.5)
+
+
+def test_full_height_thin_band_rejected_with_expected_width():
+    # A near-base stripe inside the picture (dark doorway, night sky) spanning the rows
+    # the detector looks at: bright and even, so it looks like a gap.
+    img = strip(gaps=[(0, 80), (944, 1024)])
+    img[:, 300:320] = 0.9
+    d = detect_frame(img, expected_width_px=864)
+    assert d.status == "ok"
+    assert abs(d.offset_px) < 2
+    assert abs(d.frame_width_px - 864) < 4

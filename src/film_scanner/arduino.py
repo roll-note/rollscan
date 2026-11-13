@@ -14,6 +14,7 @@ class Arduino:
         self._serial = serial_factory(port, 9600, timeout=30)
         time.sleep(boot_wait)          # opening the port restarts the Uno
         self.position = 0              # total steps moved since connecting
+        self.clicks = 0                # FRAME button presses seen (each advances a frame by itself)
 
     def move(self, steps: int) -> None:
         """Lift the plate, move `steps` (negative = backwards), lower it; wait for OK."""
@@ -26,7 +27,9 @@ class Arduino:
                 raise ArduinoError(f"no answer from the Arduino after M{steps}")
             if line.strip() == b"OK":
                 break
-            # anything else (CLICK from the frame button, noise) is not ours: skip it
+            if line.strip() == b"CLICK":
+                self.clicks += 1
+            # anything else is noise: skip it
         self.position += steps
 
     def move_settled(self, steps: int, backlash: int) -> None:

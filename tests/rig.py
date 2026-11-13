@@ -11,6 +11,7 @@ class FakeArduino(Arduino):
 
     def __init__(self, rig):
         self.position = 0
+        self.clicks = 0
         self.rig = rig
         self.moves = []
         self._last_dir = 0
@@ -49,10 +50,11 @@ class FakeCamera:
 
 class Rig:
     def __init__(self, px_per_step=0.5, pitch_steps=1630, frame_px=772, n_frames=3,
-                 start_offset_px=0.0, slop=6, width=1024, height=768, undetectable=()):
+                 start_offset_px=0.0, slop=6, width=1024, height=768, undetectable=(), blank=()):
         self.px_per_step, self.pitch, self.frame_px = px_per_step, pitch_steps, frame_px
         self.n_frames, self.slop, self.w, self.h = n_frames, slop, width, height
         self.undetectable = set(undetectable)
+        self.blank = set(blank)          # unexposed frames: bare base, like a gap
         # frame 0 starts start_offset_px right of center (px_per_step=0: a motor that does nothing)
         self.film_pos = start_offset_px / px_per_step if px_per_step else 0.0
         self.on_capture = None
@@ -70,7 +72,7 @@ class Rig:
 
     def render(self):
         frames = [(self.frame_x(k) - self.frame_px / 2, self.frame_x(k) + self.frame_px / 2)
-                  for k in range(self.n_frames)]
+                  for k in range(self.n_frames) if k not in self.blank]
         visible = [f for f in frames if f[1] > 0 and f[0] < self.w]
         if not visible:
             return strip(self.w, self.h, gaps=[(0, self.w)])           # past the end of the strip
