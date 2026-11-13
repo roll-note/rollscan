@@ -50,3 +50,9 @@ def test_annotate_returns_rgb_image_of_same_size():
     img = rig.camera.preview()
     out = annotate(img, detect_frame(img))
     assert out.mode == "RGB" and out.size == (img.shape[1], img.shape[0])
+
+
+def test_existing_files_with_brackets_in_the_name(tmp_path):
+    from film_scanner.operations import existing_files
+    (tmp_path / "Paris [2024]_01.RAF").write_bytes(b"x")
+    assert existing_files(tmp_path, "Paris [2024]", 1, 3) == [tmp_path / "Paris [2024]_01.RAF"]

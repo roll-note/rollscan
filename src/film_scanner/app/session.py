@@ -123,8 +123,10 @@ class Session:
             self.message = f"Couldn't connect to the scanner on {port}: {e}"
 
     def set_port(self, port: str) -> None:
-        self.store.update(port=port)
         with self._lock:
+            if self.state not in ("idle", "error"):
+                raise Busy("Wait for the current operation to finish")
+            self.store.update(port=port)
             self._close_arduino()
         self.refresh()
 
@@ -223,14 +225,22 @@ class Session:
             self._set_state("idle", str(e))
             return
         except HARDWARE_ERRORS as e:
-            with self._lock:
-                self.close()
-            self._log(f"Stopped: {e}")
-            self._set_state("error", f"{e}. Check the connections, then press Refresh.")
+            self._fail(f"{e}. Check the connections, then press Refresh.")
+            return
+        except Exception as e:          # never leave the app stuck in a busy state
+            self._fail(f"Something went wrong: {e}. Press Refresh to try again.")
             return
         finally:
             self._pause = None
-        self._set_state("idle")
+        if self.state != "error":
+            self._set_state("idle")
+
+    def _fail(self, message: str) -> None:
+        with self._lock:
+            self._stop.set()
+            self.close()
+        self._log(f"Stopped: {message}")
+        self._set_state("error", message)
 
     def _op_transport_test(self) -> None:
         operations.transport_test(self.arduino)
@@ -288,24 +298,27 @@ class Session:
                 pause["answer"] = "stop"
                 break
         self._pause = None
-        self._set_state("scanning")
+        if self.state == "waiting_for_user":
+            self._set_state("scanning")
         return pause["answer"] == "shoot"
 
     def shoot(self) -> None:
-        pause = self._pause
-        if self.state != "waiting_for_user" or pause is None:
-            raise NotAvailable("The scan isn't waiting for you")
-        pause["answer"] = "shoot"
-        pause["event"].set()
+        with self._lock:                # waits for a nudge still moving the film
+            pause = self._pause
+            if self.state != "waiting_for_user" or pause is None:
+                raise NotAvailable("The scan isn't waiting for you")
+            pause["answer"] = "shoot"
+            pause["event"].set()
 
     def stop(self) -> None:
-        if self.state not in ("scanning", "waiting_for_user"):
-            raise NotAvailable("No scan is running")
-        self._stop.set()
-        pause = self._pause
-        if pause is not None:
-            pause["answer"] = "stop"
-            pause["event"].set()
+        with self._lock:
+            if self.state not in ("scanning", "waiting_for_user"):
+                raise NotAvailable("No scan is running")
+            self._stop.set()
+            pause = self._pause
+            if pause is not None:
+                pause["answer"] = "stop"
+                pause["event"].set()
         self._log("Stopping after the current frame…")
 
     # ------------------------------------------------------------------ moving the film
@@ -324,6 +337,11 @@ class Session:
             try:
                 self.arduino.move(steps * direction)
             except HARDWARE_ERRORS as e:
+                self._stop.set()
+                pause = self._pause
+                if pause is not None:
+                    pause["answer"] = "stop"
+                    pause["event"].set()
                 self.close()
                 self._set_state("error", f"{e}. Check the connections, then press Refresh.")
                 return

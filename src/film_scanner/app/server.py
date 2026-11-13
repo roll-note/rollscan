@@ -13,7 +13,9 @@ from pathlib import Path
 from typing import Callable
 
 import uvicorn
-from fastapi import Body, FastAPI, Query
+from urllib.parse import urlsplit
+
+from fastapi import Body, FastAPI, Query, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -23,6 +25,7 @@ from film_scanner.settings import is_wsl
 
 STATIC = Path(__file__).with_name("static")
 HOST = "127.0.0.1"
+ALLOWED_HOSTS = ("127.0.0.1", "localhost")
 DEFAULT_PORT = 8765
 log = logging.getLogger("film_scanner.app")
 
@@ -35,9 +38,25 @@ def _error(status: int, message: str) -> JSONResponse:
     return JSONResponse({"error": message}, status_code=status)
 
 
-def create_app(session: Session, on_quit: Callable[[], None]) -> FastAPI:
+def _hostname(value: str) -> str:
+    return (urlsplit(value if "//" in value else f"//{value}").hostname or "").lower()
+
+
+def create_app(session: Session, on_quit: Callable[[], None],
+               allowed_hosts: tuple[str, ...] = ALLOWED_HOSTS) -> FastAPI:
     app = FastAPI(title="Film Scanner", docs_url=None, redoc_url=None, openapi_url=None)
     wsl = is_wsl()
+
+    @app.middleware("http")
+    async def same_machine_only(request: Request, call_next):
+        # Listening on 127.0.0.1 keeps other computers out, but any web page open in the
+        # browser could still send requests here (or reach it through DNS rebinding).
+        # Only the app's own page, served from this machine, may use it.
+        host = _hostname(request.headers.get("host", ""))
+        origin = request.headers.get("origin")
+        if host not in allowed_hosts or (origin is not None and _hostname(origin) not in allowed_hosts):
+            return _error(403, "Requests from other sites are not allowed")
+        return await call_next(request)
 
     @app.exception_handler(Busy)
     async def _busy(request, exc):
@@ -159,7 +178,9 @@ def create_app(session: Session, on_quit: Callable[[], None]) -> FastAPI:
 
 # ---------------------------------------------------------------------- running it
 def build_config(app: FastAPI, port: int) -> uvicorn.Config:
-    return uvicorn.Config(app, host=HOST, port=port, log_config=None, access_log=False)
+    # timeout_graceful_shutdown: Quit must not wait for open tabs' live-update connections
+    return uvicorn.Config(app, host=HOST, port=port, log_config=None, access_log=False,
+                          timeout_graceful_shutdown=2)
 
 
 def is_running(port: int) -> bool:

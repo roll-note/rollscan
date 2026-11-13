@@ -28,7 +28,7 @@ run() {
 }
 die() { printf '\nError: %s\n' "$*" >&2; exit 1; }
 
-is_wsl() { grep -qi microsoft /proc/version 2>/dev/null; }
+is_wsl() { [[ -n "${FILM_SCANNER_ASSUME_WSL:-}" ]] || grep -qi microsoft /proc/version 2>/dev/null; }
 
 case "$DEST" in
     "" | "/" | "$HOME" | "$HOME/") die "refusing to install into '$DEST': set FILM_SCANNER_HOME to a folder of its own" ;;
@@ -102,6 +102,32 @@ else
     note "Adding you to the '$SERIAL_GROUP' group. This needs your password (sudo)."
     note "Log out and back in afterwards, or the app won't be able to open the port."
     run sudo usermod -aG "$SERIAL_GROUP" "$USER"
+fi
+
+# ----------------------------------------------------------------- camera access inside WSL2
+if is_wsl; then
+    # USB devices passed through from Windows (usbipd) are only usable by root unless a
+    # udev rule says otherwise, so gphoto2 couldn't open the camera.
+    RULE="/etc/udev/rules.d/60-film-scanner-cameras.rules"
+    say "Camera access inside WSL2: $RULE"
+    if [[ -f "$RULE" ]]; then
+        note "already set up"
+    else
+        note "Letting your user open USB cameras. This needs your password (sudo)."
+        note "Camera makers covered (USB vendor IDs): Fujifilm 04cb, Canon 04a9, Nikon 04b0,"
+        note "Sony 054c, Panasonic 04da, OM System 07b4, Ricoh/Pentax 25fb, Leica 1a98."
+        RULES=""
+        for vid in 04cb 04a9 04b0 054c 04da 07b4 25fb 1a98; do
+            RULES+="SUBSYSTEM==\"usb\", ATTR{idVendor}==\"$vid\", MODE=\"0666\""$'\n'
+        done
+        if ((DRY)); then
+            note "would write $RULE (udev rule) and reload udev"
+        else
+            printf '%s' "$RULES" | sudo tee "$RULE" >/dev/null
+            sudo udevadm control --reload-rules 2>/dev/null || true
+            sudo udevadm trigger 2>/dev/null || true
+        fi
+    fi
 fi
 
 # ----------------------------------------------------------------- launcher

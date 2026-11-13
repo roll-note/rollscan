@@ -14,7 +14,8 @@ def setup(tmp_path):
         rig = rig or Rig()
         session = make_session(tmp_path, rig, **kw)
         quits = []
-        client = TestClient(create_app(session, on_quit=lambda: quits.append(True)))
+        client = TestClient(create_app(session, on_quit=lambda: quits.append(True)),
+                            base_url="http://127.0.0.1:8765")
         return client, session, rig, quits
     return make
 
@@ -118,3 +119,26 @@ def test_second_launch_opens_browser_instead_of_starting(tmp_path):
                is_running_fn=lambda port: True, open_url=opened.append,
                serve=lambda config: served.append(config), make_session=lambda: None)
     assert code == 0 and opened == ["http://127.0.0.1:8765/"] and served == []
+
+
+def test_foreign_origin_refused(setup):
+    client, session, rig, _ = setup()
+    r = client.post("/api/transport-test", headers={"Origin": "http://evil.example"})
+    assert r.status_code == 403 and rig.arduino.moves == []
+
+
+def test_foreign_host_refused(setup):
+    client, *_ = setup()
+    assert client.get("/api/state", headers={"Host": "evil.example:8765"}).status_code == 403
+
+
+def test_page_origin_allowed(setup):
+    client, session, *_ = setup()
+    r = client.post("/api/transport-test", headers={"Origin": "http://localhost:8765"})
+    assert r.status_code == 200
+    wait_for_state(session, "idle")
+
+
+def test_quit_does_not_wait_for_open_tabs(setup):
+    client, session, *_ = setup()
+    assert build_config(create_app(session, on_quit=lambda: None), 8765).timeout_graceful_shutdown <= 3

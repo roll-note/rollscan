@@ -15,6 +15,7 @@ const $ = (id) => document.getElementById(id);
 let state = null;
 let lastEventId = 0;
 let refreshTimer = null;
+let events = null;
 
 // ------------------------------------------------------------------ talking to the app
 async function api(method, path, body) {
@@ -56,7 +57,7 @@ function scheduleReload() {
 }
 
 function listen() {
-  const events = new EventSource(`/api/events?after=${lastEventId}`);
+  events = new EventSource(`/api/events?after=${lastEventId}`);
   events.onmessage = (msg) => {
     const e = JSON.parse(msg.data);
     lastEventId = e.id;
@@ -113,7 +114,7 @@ function renderDevices(snap) {
   const options = snap.ports.map((p) => new Option(p.device, p.device, false, p.device === snap.arduino));
   if (!snap.ports.length) options.push(new Option("no ports", "", true, true));
   port.replaceChildren(...options);
-  port.disabled = !snap.ports.length;
+  port.disabled = !snap.ports.length || !["idle", "error"].includes(snap.state);
 }
 
 function calibrationText(snap) {
@@ -233,7 +234,10 @@ document.querySelectorAll("[data-move]").forEach((b) => b.addEventListener("clic
 $("quit").addEventListener("click", async () => {
   if (!confirm("Quit the scanner app? This releases the camera and the scanner.")) return;
   const res = await act("POST", "/api/quit");
-  if (res) $("stopped").hidden = false;
+  if (res) {
+    if (events) events.close();       // lets the app shut down right away
+    $("stopped").hidden = false;
+  }
 });
 
 // ------------------------------------------------------------------ folder browser

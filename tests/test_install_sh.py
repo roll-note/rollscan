@@ -32,3 +32,11 @@ def test_shellcheck_clean():
     r = subprocess.run(["uvx", "--from", "shellcheck-py", "shellcheck", str(ROOT / "install.sh")],
                        capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_dry_run_under_wsl_adds_camera_access(tmp_path):
+    env = {**os.environ, "HOME": str(tmp_path), "FILM_SCANNER_ASSUME_WSL": "1"}
+    r = subprocess.run(["bash", str(ROOT / "install.sh"), "--dry-run"], env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "udev" in r.stdout and "04cb" in r.stdout

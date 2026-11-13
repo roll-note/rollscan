@@ -156,3 +156,76 @@ def test_arduino_error_sets_error_state_and_refresh_recovers(tmp_path):
         type(rig.arduino).move = real_move
     s.refresh()
     assert s.state == "idle" and s.snapshot()["arduino"] == "/dev/ttyACM0"
+
+
+# --- final review fixes --------------------------------------------------------
+
+def test_unexpected_error_does_not_leave_app_stuck(tmp_path, monkeypatch):
+    import film_scanner.operations as ops
+    s = make_session(tmp_path, Rig())
+    monkeypatch.setattr(ops, "test_shot", lambda *a, **k: (_ for _ in ()).throw(ValueError("bad calibration")))
+    s.start("test_shot")
+    wait_for_state(s, "error")
+    assert "bad calibration" in s.message and s.quit_allowed()
+    monkeypatch.undo()
+    s.refresh()
+    assert s.state == "idle"
+
+
+def test_nudge_failure_during_pause_ends_the_scan(tmp_path):
+    rig = Rig(pitch_steps=1630, n_frames=3, undetectable={1})
+    s = make_session(tmp_path, rig, frames=3)
+    s.start("scan")
+    wait_for_state(s, "waiting_for_user")
+    real_move = type(rig.arduino).move
+    type(rig.arduino).move = lambda self, steps: (_ for _ in ()).throw(ArduinoError("unplugged"))
+    try:
+        s.move("small", 1)
+        wait_for_state(s, "error")
+        time.sleep(0.5)                     # give the scan thread time to finish
+        assert s.state == "error" and s.snapshot()["waiting"] is None
+    finally:
+        type(rig.arduino).move = real_move
+    s.refresh()
+    assert s.state == "idle"
+    s.start("transport_test")
+    wait_for_state(s, "idle")
+
+
+def test_shoot_waits_for_a_nudge_in_progress(tmp_path):
+    import threading
+    rig = Rig(pitch_steps=1630, n_frames=3, undetectable={1})
+    s = make_session(tmp_path, rig, frames=3)
+    s.start("scan")
+    wait_for_state(s, "waiting_for_user")
+    real_move = type(rig.arduino).move
+    done = {}
+
+    def slow_move(self, steps):
+        time.sleep(0.4)
+        real_move(self, steps)
+        done["move"] = time.time()
+    type(rig.arduino).move = slow_move
+    try:
+        t = threading.Thread(target=s.move, args=("small", 1))
+        t.start()
+        time.sleep(0.05)
+        s.shoot()
+        done["shoot"] = time.time()
+        t.join()
+    finally:
+        type(rig.arduino).move = real_move
+    assert done["shoot"] >= done["move"]
+    wait_for_state(s, "idle")
+
+
+def test_port_change_refused_while_scanning(tmp_path):
+    rig = Rig(pitch_steps=1630, n_frames=3, undetectable={1})
+    s = make_session(tmp_path, rig, frames=3)
+    s.start("scan")
+    wait_for_state(s, "waiting_for_user")
+    with pytest.raises(Busy):
+        s.set_port("/dev/ttyACM1")
+    assert s.snapshot()["arduino"] == "/dev/ttyACM0"
+    s.stop()
+    wait_for_state(s, "idle")

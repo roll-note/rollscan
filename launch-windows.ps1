@@ -2,9 +2,10 @@
 # Started by the "Film Scanner" Desktop shortcut that install-windows.ps1 creates.
 #
 # 1. If the app is already running, just open it again.
-# 2. Share the Arduino and the camera with WSL2 (usbipd), by USB vendor ID.
-# 3. Start the app in WSL2, open the browser, and when the app stops (Quit), give the USB
-#    devices back to Windows.
+# 2. Start the app in WSL2 (usbipd can only attach to a running WSL2).
+# 3. Share the Arduino and the camera with WSL2 (usbipd), by USB vendor ID, and ask the
+#    app to look for them again; open the browser.
+# 4. When the app stops (Quit), give the USB devices back to Windows.
 
 $Distro = "Ubuntu"
 $Url = "http://localhost:8765/"
@@ -17,6 +18,12 @@ function Test-App {
 }
 
 if (Test-App) { Start-Process $Url; exit }
+
+# ----------------------------------------------------------------- start the app
+# Start it first: "usbipd attach --wsl" needs WSL2 to be running already.
+$app = Start-Process wsl.exe -WindowStyle Hidden -PassThru -ArgumentList "-d", $Distro, "--",
+    "~/.local/share/film-scanner/.venv/bin/film-scanner", "app", "--no-browser"
+for ($i = 0; $i -lt 120 -and -not (Test-App); $i++) { Start-Sleep -Milliseconds 500 }
 
 # ----------------------------------------------------------------- share USB devices
 $devices = @()
@@ -38,10 +45,9 @@ foreach ($d in $devices) {
         -WindowStyle Hidden -PassThru
 }
 
-# ----------------------------------------------------------------- start the app
-$app = Start-Process wsl.exe -WindowStyle Hidden -PassThru -ArgumentList "-d", $Distro, "--",
-    "bash", "-lc", "~/.local/share/film-scanner/.venv/bin/film-scanner app --no-browser"
-for ($i = 0; $i -lt 120 -and -not (Test-App); $i++) { Start-Sleep -Milliseconds 500 }
+# let the devices appear in WSL2, then ask the app to look for them again
+Start-Sleep -Seconds 4
+try { Invoke-RestMethod -Method Post -Uri "${Url}api/refresh" -TimeoutSec 15 | Out-Null } catch { }
 if (Test-App) { Start-Process $Url }
 
 # ----------------------------------------------------------------- after Quit

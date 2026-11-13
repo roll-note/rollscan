@@ -1,4 +1,5 @@
 """What the scanner can do, shared by the command line and the app."""
+import glob
 from pathlib import Path
 
 import numpy as np
@@ -66,4 +67,4 @@ def transport_test(arduino, nudge: int = NUDGE_STEPS) -> None:
 
 def existing_files(out: Path, name: str, start: int, frames: int) -> list[Path]:
     return sorted(p for n in range(start, start + frames)
-                  for p in Path(out).glob(f"{name}_{n:02d}.*"))
+                  for p in Path(out).glob(f"{glob.escape(name)}_{n:02d}.*"))

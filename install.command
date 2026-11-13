@@ -64,6 +64,8 @@ cat > "$LAUNCHER" <<EOF
 #!/bin/bash
 # Starts the Film Scanner app and opens it in your browser. You can close this window.
 # macOS grabs cameras for Photos / Image Capture; stop that so gphoto2 can use the camera.
+# Homebrew's tools (gphoto2) aren't always on the PATH of a double-clicked script.
+export PATH="/opt/homebrew/bin:/usr/local/bin:\$PATH"
 killall PTPCamera ptpcamerad 2>/dev/null || true
 mkdir -p "\$(dirname "$LOG")"
 nohup "$DEST/.venv/bin/film-scanner" app >> "$LOG" 2>&1 &

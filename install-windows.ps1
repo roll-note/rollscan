@@ -13,12 +13,13 @@ function Say($text) { Write-Host ""; Write-Host "==> $text" -ForegroundColor Cya
 function Note($text) { Write-Host "    $text" }
 function Finish { Write-Host ""; Read-Host "Press Enter to close this window" | Out-Null; exit }
 
+function Main {
 Say "Film Scanner installer for Windows (untested)"
 
 # ----------------------------------------------------------------- WSL2 + Ubuntu
 Say "WSL2 with $Distro"
-$distros = (wsl.exe -l -q 2>$null) -replace "`0", "" | Where-Object { $_ -match "\S" }
-if (-not ($distros -match "^$Distro")) {
+$distros = @(wsl.exe -l -q) -replace "`0", "" | ForEach-Object { $_.Trim() } | Where-Object { $_ }
+if (-not ($distros -contains $Distro)) {
     Note "Installing WSL2 and $Distro. This can take a while."
     wsl.exe --install -d $Distro
     Note "When it's done: restart Windows, open '$Distro' from the Start menu once to create"
@@ -39,7 +40,9 @@ if (Get-Command usbipd -ErrorAction SilentlyContinue) {
 # ----------------------------------------------------------------- the scanner, inside Ubuntu
 Say "The scanner software, inside $Distro"
 Note "Linux may ask for the password of your $Distro user (for sudo)."
-$src = (wsl.exe -d $Distro -- wslpath -u "$PSScriptRoot").Trim()
+# -e: no shell in between (a shell would eat the backslashes); wslpath accepts C:/... too
+$src = "$(wsl.exe -d $Distro -e wslpath -u ($PSScriptRoot -replace '\\', '/'))".Trim()
+if (-not $src) { Note "Couldn't find this folder from inside $Distro."; Finish }
 wsl.exe -d $Distro -- bash -lc "cd '$src' && bash ./install.sh"
 if ($LASTEXITCODE -ne 0) { Note "The Linux part of the installation failed (see above)."; Finish }
 
@@ -60,3 +63,11 @@ Say "Done."
 Note "Plug in the camera and the scanner, then double-click 'Film Scanner' on your Desktop."
 Note "The first time, Windows asks for administrator rights to share them with WSL2."
 Finish
+}
+
+try { Main }
+catch {
+    Write-Host ""
+    Write-Host "The installation stopped: $($_.Exception.Message)" -ForegroundColor Red
+    Finish
+}
