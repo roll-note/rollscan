@@ -27,9 +27,10 @@ The Arduino speaks a tiny serial protocol (9600 baud), each command answered wit
 
 Between two frames, a negative is unexposed: bare film base, the most transparent part
 of the strip. In the backlit photo those columns are the **brightest**, and **evenly
-bright from top to bottom**. A pale area inside a picture (a sky, a thin shadow) may be
-bright, but it isn't even all the way down, and that's how the two are told apart. For
-slides it's reversed: the gaps are the darkest columns.
+bright from top to bottom**. An area inside a picture can be one or the other: a busy
+thin shadow is nearly as bright but uneven, a clear sky is even but noticeably darker
+(it's dense on the negative). Only the gap is both. For slides it's reversed: the gaps
+are the darkest columns.
 
 [`detect.py`](../src/film_scanner/detect.py) looks at the middle half of the rows,
 away from the sprocket holes, and for each column measures its average brightness and
@@ -38,7 +39,9 @@ gap columns; runs of them are gaps. Two gaps the right distance apart frame a pi
 Its center, minus the image center, is the offset in pixels.
 
 When only one gap is visible, for example at the start of a strip, the calibrated frame
-width tells it where the other edge should be.
+width tells it where the other edge should be. Calibration measures that width when it
+sees a whole frame, and otherwise works it out from the format's picture width (36 mm
+for 35mm) and the scale it just measured.
 
 ## Centering
 

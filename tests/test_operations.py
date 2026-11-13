@@ -56,3 +56,17 @@ def test_existing_files_with_brackets_in_the_name(tmp_path):
     from film_scanner.operations import existing_files
     (tmp_path / "Paris [2024]_01.RAF").write_bytes(b"x")
     assert existing_files(tmp_path, "Paris [2024]", 1, 3) == [tmp_path / "Paris [2024]_01.RAF"]
+
+
+def test_calibrate_works_out_the_frame_width_when_no_frame_is_whole():
+    # The pressure frame hides the gaps of a centered frame: calibration never sees a
+    # whole frame, so the width comes from the format and the measured scale instead.
+    from film_scanner.formats import FORMATS
+    from tests.synth import strip
+    a = strip(gaps=[(250, 350)])                      # one gap only: no whole frame
+    shots = iter([a, np.roll(a, 100, axis=1)])        # 200 steps later, 100 px further
+    camera = type("Cam", (), {"preview": lambda self: next(shots)})()
+    cal = calibrate(camera, Rig().arduino, "negative", "35mm")
+    fmt = FORMATS["35mm"]
+    assert cal.px_per_step == pytest.approx(0.5, abs=0.01)
+    assert cal.frame_width_px == pytest.approx(0.5 * fmt.steps_per_mm * fmt.frame_mm, rel=0.02)
