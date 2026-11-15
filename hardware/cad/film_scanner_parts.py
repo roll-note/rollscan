@@ -52,22 +52,26 @@ BARREL_R = 2.4                       # hinge barrel radius: its underside clears
 RAIL_CLEAR = 1.0                     # the rails are this much further apart than the film is wide
 FLARE_LEN, FLARE = 8.0, 1.2          # rail ends open out like a funnel so the film finds its way in
 
-# Along the film, each window shows this much of the unexposed gap on both sides of a
-# centered picture: the software finds the frame from those gaps, so the mask must not hide them.
-GAP_SHOW = 1.75
+# Along the film, each window shows this much beyond both sides of a centered picture:
+# the software finds the frame from the unexposed gaps, so the mask must not hide them.
+# 35mm shows the whole 2 mm gap plus 1.5 mm of the neighbouring frames, so each gap has an
+# edge on both sides: on thin negatives the picture next to a gap can be as clear as the gap.
+GAP_SHOW = {"35mm": 3.5, "120": 1.75}
 
 FRAMES = {
     # name: (film, window W along the film, window H across)
-    "35mm_standard": ("35mm", 36.0 + 2 * GAP_SHOW, 24.5),     # 24x36
-    "35mm_panoramic": ("35mm", 65.0 + 2 * GAP_SHOW, 24.5),    # 24x65 (XPan)
-    "120_6x45": ("120", 41.5 + 2 * GAP_SHOW, 56.5),
-    "120_6x6": ("120", 56.0 + 2 * GAP_SHOW, 56.5),
-    "120_6x7": ("120", 69.5 + 2 * GAP_SHOW, 56.5),
-    "120_6x9": ("120", 84.0 + 2 * GAP_SHOW, 56.5),
+    "35mm_standard": ("35mm", 36.0 + 2 * GAP_SHOW["35mm"], 24.5),     # 24x36
+    "35mm_panoramic": ("35mm", 65.0 + 2 * GAP_SHOW["35mm"], 24.5),    # 24x65 (XPan)
+    "120_6x45": ("120", 41.5 + 2 * GAP_SHOW["120"], 56.5),
+    "120_6x6": ("120", 56.0 + 2 * GAP_SHOW["120"], 56.5),
+    "120_6x7": ("120", 69.5 + 2 * GAP_SHOW["120"], 56.5),
+    "120_6x9": ("120", 84.0 + 2 * GAP_SHOW["120"], 56.5),
 }
 FILMS = {
     # film width, largest window (W along film, H across), hinge position, perforated?
-    "35mm": dict(film_w=35.0, win=(FRAMES["35mm_panoramic"][1], 24.5), hinge_x=-44.0, perforated=True),
+    # The 35mm hinge sits far enough left that the panoramic window stops short of the
+    # frame's hinge ramp.
+    "35mm": dict(film_w=35.0, win=(FRAMES["35mm_panoramic"][1], 24.5), hinge_x=-46.0, perforated=True),
     "120": dict(film_w=61.7, win=(FRAMES["120_6x9"][1], 56.5), hinge_x=-52.0, perforated=False),
 }
 
