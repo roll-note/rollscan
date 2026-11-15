@@ -7,6 +7,7 @@ from PIL import Image, ImageDraw
 
 from film_scanner.centering import Calibration
 from film_scanner.detect import Detection, detect_frame, measure_shift
+from film_scanner.formats import FORMATS
 
 MIN_CAL_SHIFT_PX = 10
 NUDGE_STEPS = 20          # same as the firmware's + / - (about 0.5 mm of film)
@@ -31,9 +32,17 @@ def calibrate(camera, arduino, polarity: str, fmt_key: str | None, steps: int = 
         raise CalibrationError(
             f"The picture only moved {shift:.1f} px for {steps} motor steps. "
             "Is film loaded and the motor turning? Calibration not saved.")
-    return Calibration(px_per_step=shift / steps,
-                       frame_width_px=da.frame_width_px if da.status == "ok" else None,
-                       format=fmt_key)
+    px_per_step = shift / steps
+    if da.status == "ok":
+        frame_width_px = da.frame_width_px
+    elif fmt_key in FORMATS:
+        # No whole frame in view (the mask can hide both gaps): the format's picture width,
+        # scaled by what was just measured.
+        fmt = FORMATS[fmt_key]
+        frame_width_px = abs(px_per_step) * fmt.steps_per_mm * fmt.frame_mm
+    else:
+        frame_width_px = None
+    return Calibration(px_per_step=px_per_step, frame_width_px=frame_width_px, format=fmt_key)
 
 
 def test_shot(camera, polarity: str, cal: Calibration | None) -> tuple[np.ndarray, Detection]:

@@ -14,11 +14,12 @@ from PIL import Image
 
 Status = Literal["ok", "partial", "none", "empty"]
 
-BASE_MARGIN = 0.08       # a gap column is within this of the bare-base level...
-GAP_MAX_STD = 0.04       # ...and this uniform along the column
+BASE_MARGIN = 0.04       # a gap column is within this of the bare-base level (sky: 0.05+ below)...
+GAP_MAX_STD = 0.02       # ...and this uniform along the column (bare base: ~0.01, picture: 0.03+)
 MIN_FRAME_FRACTION = 0.3  # a frame is at least this share of the image width
 EMPTY_FRACTION = 0.9     # this share of gap columns = no film in view
 WIDTH_TOLERANCE = 0.1    # a frame is within this of the calibrated width
+MASK_LEVEL = 0.04        # columns darker than this get no light: the pressure frame's mask
 
 
 @dataclass
@@ -88,8 +89,26 @@ def detect_frame(img: np.ndarray, polarity: Literal["negative", "positive"] = "n
     return Detection("none", gaps=gaps)
 
 
+def _lit_columns(a: np.ndarray, b: np.ndarray) -> slice:
+    """The columns the light reaches in both previews, a little inside the edges. Outside
+    them is the pressure frame's window (the mask), which doesn't move with the film."""
+    w = a.shape[1]
+    lo, hi = 0, w
+    for img in (a, b):
+        cols = img.mean(axis=0)
+        lit = np.flatnonzero(cols > max(MASK_LEVEL, 0.15 * np.percentile(cols, 95)))
+        if lit.size:
+            lo, hi = max(lo, int(lit[0])), min(hi, int(lit[-1]) + 1)
+    margin = int(0.01 * w)
+    if hi - lo - 2 * margin < w // 4:      # too little left to compare: use everything
+        return slice(0, w)
+    return slice(lo + margin, hi - margin)
+
+
 def measure_shift(a: np.ndarray, b: np.ndarray) -> float:
     """How many pixels the strip moved along x from preview a to preview b (+ = right)."""
+    cols = _lit_columns(a, b)
+    a, b = a[:, cols], b[:, cols]
     pa = a.mean(axis=0) - a.mean()
     pb = b.mean(axis=0) - b.mean()
     corr = np.correlate(pb, pa, mode="full")

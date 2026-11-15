@@ -47,7 +47,7 @@ def test_single_gap_without_expected_width_is_none():
 
 def test_blank_backlight_is_empty():
     rng = np.random.default_rng(1)
-    img = np.clip(0.9 + rng.normal(0, 0.02, (768, 1024)), 0, 1).astype(np.float32)
+    img = np.clip(0.9 + rng.normal(0, 0.008, (768, 1024)), 0, 1).astype(np.float32)
     assert detect_frame(img).status == "empty"
 
 
@@ -67,3 +67,40 @@ def test_full_height_thin_band_rejected_with_expected_width():
     assert d.status == "ok"
     assert abs(d.offset_px) < 2
     assert abs(d.frame_width_px - 864) < 4
+
+
+def test_measure_shift_ignores_the_mask():
+    # The pressure frame's window is black and stays put while the film moves under it.
+    # On a thin, low-contrast negative its edges outweigh the picture in the profile.
+    a = 0.6 + 0.15 * (strip(gaps=[(0, 80), (944, 1024)]) - 0.5)
+    b = np.roll(a, -120, axis=1)
+    for img in (a, b):
+        img[:, :20] = 0.0
+        img[:, 1004:] = 0.0
+    assert measure_shift(a, b) == pytest.approx(-120, abs=0.5)
+
+
+def test_bright_low_contrast_negative_has_no_false_gaps():
+    # A thin negative (shade, night): the picture is nearly as bright as the bare base,
+    # and some of its columns are smooth. Measured on a real X-T5 shot at 1024 px: bare base
+    # varies by about 0.01 along a column, the smoothest picture columns by 0.03 or more.
+    img = strip(gaps=[(0, 60), (964, 1024)], noise=0.008)
+    rng = np.random.default_rng(1)
+    r0, r1 = int(0.15 * 768), int(0.85 * 768)
+    img[r0:r1, 60:964] = 0.62 + 0.25 * (img[r0:r1, 60:964] - 0.45)    # high-key, flat
+    img[r0:r1, 300:340] = rng.normal(0.85, 0.035, (r1 - r0, 40))       # a smooth bright patch
+    d = detect_frame(img)
+    assert d.gaps == [(0, 60), (964, 1024)]
+    assert d.status == "ok" and abs(d.offset_px) < 2
+
+
+def test_smooth_sky_is_not_a_gap():
+    # A clear sky on a negative is dense: smooth like the bare base, but clearly darker.
+    # Measured on a real shot: base 0.73, sky 0.66-0.69, both varying by 0.02 or less.
+    img = strip(gaps=[(0, 60)], noise=0.008)
+    img[:, 0:60] = 0.73 + np.random.default_rng(2).normal(0, 0.003, (768, 60))
+    r0, r1 = int(0.15 * 768), int(0.85 * 768)
+    img[r0:r1, 60:400] = 0.675 + np.random.default_rng(3).normal(0, 0.012, (r1 - r0, 340))
+    d = detect_frame(img, expected_width_px=900)
+    assert d.gaps == [(0, 60)]
+    assert d.status == "partial" and abs(d.offset_px - (60 + 450 - 512)) < 2

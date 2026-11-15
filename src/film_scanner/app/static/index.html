@@ -11,6 +11,8 @@
 <body>
 <svg class="sprite" aria-hidden="true">
   <symbol id="i-back-big" viewBox="0 0 24 24"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></symbol>
+  <symbol id="i-back-frame" viewBox="0 0 24 24"><path d="M6 6v12M17 17l-5-5 5-5"/></symbol>
+  <symbol id="i-fwd-frame" viewBox="0 0 24 24"><path d="M18 6v12M7 17l5-5-5-5"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
   <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></symbol>
   <symbol id="i-fwd-big" viewBox="0 0 24 24"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></symbol>
@@ -134,6 +136,8 @@
     </p>
     <div class="toolbar">
       <div class="transport" role="group" aria-label="Move the film">
+        <button type="button" class="btn btn-icon" data-move="frame" data-dir="-1" aria-label="Back one frame" title="Back one frame">
+          <svg aria-hidden="true" class="icon"><use href="#i-back-frame"/></svg></button>
         <button type="button" class="btn btn-icon" data-move="big" data-dir="-1" aria-label="Back a fifth of a frame" title="Back a fifth of a frame">
           <svg aria-hidden="true" class="icon"><use href="#i-back-big"/></svg></button>
         <button type="button" class="btn btn-icon" data-move="small" data-dir="-1" aria-label="Back a little" title="Back a little (about 0.5 mm)">
@@ -143,6 +147,8 @@
           <svg aria-hidden="true" class="icon"><use href="#i-fwd"/></svg></button>
         <button type="button" class="btn btn-icon" data-move="big" data-dir="1" aria-label="Forward a fifth of a frame" title="Forward a fifth of a frame">
           <svg aria-hidden="true" class="icon"><use href="#i-fwd-big"/></svg></button>
+        <button type="button" class="btn btn-icon" data-move="frame" data-dir="1" aria-label="Forward one frame" title="Forward one frame">
+          <svg aria-hidden="true" class="icon"><use href="#i-fwd-frame"/></svg></button>
       </div>
       <button type="button" id="test-shot" class="btn">
         <svg aria-hidden="true" class="icon"><use href="#i-shot"/></svg><span>Check framing</span>

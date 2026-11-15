@@ -322,11 +322,11 @@ class Session:
         self._log("Stopping after the current frame…")
 
     # ------------------------------------------------------------------ moving the film
-    def move(self, size: Literal["small", "big"], direction: Literal[1, -1]) -> None:
-        if size not in ("small", "big") or direction not in (1, -1):
+    def move(self, size: Literal["small", "big", "frame"], direction: Literal[1, -1]) -> None:
+        if size not in ("small", "big", "frame") or direction not in (1, -1):
             raise NotAvailable("Unknown move")
-        steps = operations.NUDGE_STEPS if size == "small" else \
-            FORMATS[self.store.load().format].pitch_steps // 5
+        pitch = FORMATS[self.store.load().format].pitch_steps
+        steps = {"small": operations.NUDGE_STEPS, "big": pitch // 5, "frame": pitch}[size]
         with self._lock:
             if self.state not in ("idle", "error", "waiting_for_user"):
                 raise Busy("Wait for the current operation to finish")

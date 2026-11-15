@@ -4,7 +4,7 @@ import numpy as np
 BASE = {"negative": 0.9, "positive": 0.05}
 
 
-def strip(width=1024, height=768, gaps=(), polarity="negative", noise=0.02, seed=0,
+def strip(width=1024, height=768, gaps=(), polarity="negative", noise=0.008, seed=0,
           frame_rows=(0.15, 0.85)):
     """A backlit strip as the camera sees it: frames with textured content, gaps and
     sprocket margins at the bare film-base level. `gaps` are (x0, x1) column ranges."""
