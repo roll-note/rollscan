@@ -1,4 +1,4 @@
-# film-scanner
+# Rollscan
 
 **An open-source, 3D-printed film scanner that centers every frame by itself.**
 
@@ -33,6 +33,7 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | Deck, legs, 35mm film bed, 35mm pressure frame, 35mm sprocket | Printed and assembled |
 | Electronics and firmware (stepper, servo, buttons) | Built and tested |
 | Camera control on a Fujifilm X-T5 (tethered over USB, from Arch Linux) | Tested |
+| Live view in the app on the X-T5 (about 20 frames a second, back after every shot) | Tested with the camera alone; **not yet during a scan** |
 | Frame detection and centering | Tested in a simulated scanner; not yet tuned on real negatives |
 | A full roll scanned end to end | Not yet done |
 | 120 parts (film bed, frames, O-ring roller) | Designed, **not printed or tested** |
@@ -66,7 +67,8 @@ it found between frames, the green line is the frame's center.*
 
 Choose your film and frame size, press **Test motor & servo** to check the hardware
 (no camera needed), **Calibrate** once, then **Start scan**. If a frame can't be found,
-the scan pauses and asks you to line it up with the arrows. Your settings are
+the scan pauses and asks you to line it up with the arrows. The window shows what the
+camera sees, live, with the gaps and the frame's center drawn on it. Your settings are
 remembered. The app runs on your computer only, in its own window.
 
 ## Build one
@@ -90,15 +92,15 @@ In short:
    | macOS | the `.dmg` | Untested |
    | Windows | `install-windows.bat` (runs through WSL2) | Untested |
 
-   Then open **Film Scanner** from your applications. Details and manual steps:
+   Then open **Rollscan** from your applications. Details and manual steps:
    [installation](docs/installation.md).
 
 Prefer the command line? Everything the app does is also a command:
 
 ```bash
-film-scanner calibrate --format 35mm
-film-scanner scan 35mm 36 --name roll42 --out ~/scans/roll42
-film-scanner --no-window           # the app's page, for a browser instead of a window
+rollscan calibrate --format 35mm
+rollscan scan 35mm 36 --name roll42 --out ~/scans/roll42
+rollscan --no-window           # the app's page, for a browser instead of a window
 ```
 
 Something not working? See [troubleshooting](docs/troubleshooting.md).

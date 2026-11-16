@@ -1,3 +1,3 @@
 fn main() {
-    std::process::exit(film_scanner::cli::run_from_env());
+    std::process::exit(rollscan::cli::run_from_env());
 }

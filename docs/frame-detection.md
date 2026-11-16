@@ -35,7 +35,8 @@ means the frame is left of center, **positive** means right.
 
 ## 2. Getting a picture to analyse
 
-The camera takes a **real shot** (see [why not live view](how-it-works.md#shooting-why-not-live-view)).
+The camera takes a **real shot**: the live view is shown in the app, but frames aren't
+centered from it yet (see [why not live view](how-it-works.md#shooting-why-not-live-view)).
 `Gphoto2ShotCamera::preview()` in [`camera.rs`](../src/camera.rs), with
 [`image.rs`](../src/image.rs), then:
 
@@ -387,7 +388,7 @@ time in a row, it's the end of the strip and the scan stops.
 
 ## 12. Seeing what the detector saw
 
-The app's **Check framing** button (and `film-scanner preview`) runs the detector on one
+The app's **Check framing** button (and `rollscan preview`) runs the detector on one
 shot and draws its findings with `annotate()`:
 
 ![The annotated shot: red boxes for the gaps used, a faint box for a bright band not used, green lines for the frame edges and center, a white line for the image center](images/frame-detection/annotate.png)

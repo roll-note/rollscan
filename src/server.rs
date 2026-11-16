@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
-use axum::http::{StatusCode, Uri, header};
+use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -104,7 +104,7 @@ impl Log {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let _ = writeln!(
                 file,
-                "{} {level} film-scanner: {message}",
+                "{} {level} rollscan: {message}",
                 iso_utc(SystemTime::now())
             );
         }
@@ -113,12 +113,12 @@ impl Log {
 
 pub fn default_log_path() -> PathBuf {
     if cfg!(target_os = "macos") {
-        home().join("Library").join("Logs").join("film-scanner.log")
+        home().join("Library").join("Logs").join("rollscan.log")
     } else {
         home()
             .join(".local")
             .join("state")
-            .join("film-scanner")
+            .join("rollscan")
             .join("app.log")
     }
 }
@@ -306,6 +306,54 @@ async fn poll(State(app): State<App>, Query(query): Query<After>) -> Response {
     .await
 }
 
+/// The live view's next frame: the camera's JPEG, with its number (`X-Seq`) and what was
+/// found in it (`X-Overlay`, JSON). 204 when none came in time; 404 when the camera has no
+/// live view. `X-Live-State` says whether more are coming.
+async fn live_frame(State(app): State<App>, Query(query): Query<After>) -> Response {
+    let timeout = Duration::from_secs_f64(query.timeout.unwrap_or(2.0).clamp(0.0, MAX_POLL));
+    let after = query.after.unwrap_or(0);
+    let done = tokio::task::spawn_blocking(move || {
+        let shot = match app.session.live_frame(after, timeout) {
+            Ok(shot) => shot,
+            Err(Refused::NotAvailable(message)) => return error(StatusCode::NOT_FOUND, &message),
+            Err(refused) => return app.refusal(refused),
+        };
+        let mut response = match shot.frame {
+            Some((seq, jpeg, overlay)) => {
+                let mut response =
+                    ([(header::CONTENT_TYPE, "image/jpeg")], jpeg.to_vec()).into_response();
+                let headers = response.headers_mut();
+                headers.insert("x-seq", seq.into());
+                // serde_json writes anything outside ASCII as it is: there is none in here
+                if let Ok(overlay) = HeaderValue::from_str(&overlay.to_string()) {
+                    headers.insert("x-overlay", overlay);
+                }
+                response
+            }
+            None => StatusCode::NO_CONTENT.into_response(),
+        };
+        let headers = response.headers_mut();
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        headers.insert("x-live-state", HeaderValue::from_static(shot.state));
+        let reason: String = shot
+            .reason
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_graphic() || *c == ' ')
+            .collect();
+        if let (false, Ok(reason)) = (reason.is_empty(), HeaderValue::from_str(&reason)) {
+            headers.insert("x-live-reason", reason);
+        }
+        response
+    });
+    done.await.unwrap_or_else(|_| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something went wrong in the app",
+        )
+    })
+}
+
 /// The lines of a live-update stream, as they come.
 struct Lines(mpsc::Receiver<String>);
 
@@ -435,7 +483,7 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
     Router::new()
         .route(
             "/api/ping",
-            get(|| async { Json(json!({ "app": "film-scanner" })) }),
+            get(|| async { Json(json!({ "app": "rollscan" })) }),
         )
         .route(
             "/api/state",
@@ -461,6 +509,7 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
         )
         .route("/api/move", post(move_film))
         .route("/api/image.jpg", get(image))
+        .route("/api/live/frame", get(live_frame))
         .route("/api/events/poll", get(poll))
         .route("/api/events", get(events))
         .route("/api/folders", get(list_folders).post(create_folder))
@@ -499,7 +548,7 @@ pub fn is_running(port: u16) -> bool {
         .zip(answer.rfind('}'))
         .map(|(start, end)| &answer[start..=end]);
     body.and_then(|body| serde_json::from_str::<Value>(body).ok())
-        .is_some_and(|v| v["app"] == "film-scanner")
+        .is_some_and(|v| v["app"] == "rollscan")
 }
 
 /// Asks the app running on this port to come in front of the user.
@@ -535,7 +584,7 @@ pub fn serve(
 ) -> std::io::Result<()> {
     log.write(
         "INFO",
-        &format!("film-scanner app on http://{}/", listener.local_addr()?),
+        &format!("rollscan app on http://{}/", listener.local_addr()?),
     );
     {
         // Looking for the camera and the Arduino takes a few seconds: the page is served
@@ -600,7 +649,7 @@ impl Launch<'_> {
 pub fn run(port: u16, log_path: Option<&Path>, launch: &Launch) -> i32 {
     let url = format!("http://{HOST}:{port}/");
     if (launch.is_running)(port) {
-        println!("Film Scanner is already running: open {url} in your browser.");
+        println!("Rollscan is already running: open {url} in your browser.");
         return 0;
     }
     let log = Arc::new(Log::to(log_path));
@@ -609,7 +658,7 @@ pub fn run(port: u16, log_path: Option<&Path>, launch: &Launch) -> i32 {
         return 1;
     };
     let session = (launch.make_session)();
-    println!("Film Scanner is running: open {url} in your browser. Ctrl-C stops it.");
+    println!("Rollscan is running: open {url} in your browser. Ctrl-C stops it.");
     let served = serve(listener, session.clone(), log.clone(), Shell::none());
     session.close();
     match served {
@@ -644,6 +693,7 @@ mod tests {
 
     struct Answer {
         status: u16,
+        headers: axum::http::HeaderMap,
         content_type: String,
         body: Vec<u8>,
     }
@@ -716,6 +766,7 @@ mod tests {
                     .map(|v| v.to_str().unwrap().to_string());
                 Answer {
                     status: response.status().as_u16(),
+                    headers: response.headers().clone(),
                     content_type: content_type.unwrap_or_default(),
                     body: axum::body::to_bytes(response.into_body(), usize::MAX)
                         .await
@@ -760,12 +811,56 @@ mod tests {
         )
     }
 
+    impl Answer {
+        fn header(&self, name: &str) -> &str {
+            self.headers.get(name).map_or("", |v| v.to_str().unwrap())
+        }
+    }
+
+    #[test]
+    fn live_view_frames_come_with_what_was_found_in_them() {
+        let rig = Rig::new(RigSpec {
+            live: true,
+            ..Default::default()
+        });
+        let client = Client::new(session_with(&rig, Setup::default()).0);
+        assert_eq!(client.get("/api/state").json()["live"], true);
+
+        let frame = client.get("/api/live/frame");
+        assert_eq!(
+            (frame.status, frame.content_type.as_str()),
+            (200, "image/jpeg")
+        );
+        assert!(frame.body.starts_with(&[0xFF, 0xD8]));
+        assert_eq!(frame.header("cache-control"), "no-store");
+        assert_eq!(frame.header("x-live-state"), "running");
+        let overlay: Value = serde_json::from_str(frame.header("x-overlay")).unwrap();
+        assert_eq!((&overlay["w"], &overlay["h"]), (&json!(1024), &json!(768)));
+        assert_eq!(overlay["status"], "ok");
+        assert_eq!(overlay["gaps"].as_array().unwrap().len(), 2);
+
+        // nothing newer than the one just given
+        let seq = frame.header("x-seq");
+        let none = client.get(&format!("/api/live/frame?after={seq}&timeout=0.05"));
+        assert_eq!((none.status, none.header("x-live-state")), (204, "running"));
+        assert!(none.body.is_empty());
+    }
+
+    #[test]
+    fn a_camera_without_live_view_has_no_frames_to_give() {
+        let (client, _rig) = client();
+        assert_eq!(client.get("/api/state").json()["live"], false);
+        let answer = client.get("/api/live/frame");
+        assert_eq!(answer.status, 404);
+        assert_eq!(answer.json()["error"], "The camera has no live view");
+    }
+
     #[test]
     fn ping() {
         let answer = client().0.get("/api/ping");
         assert_eq!(
             (answer.status, answer.json()),
-            (200, json!({ "app": "film-scanner" }))
+            (200, json!({ "app": "rollscan" }))
         );
         assert_eq!(answer.content_type, "application/json");
     }
@@ -989,7 +1084,7 @@ mod tests {
         assert!(
             String::from_utf8(page.body)
                 .unwrap()
-                .contains("Film Scanner")
+                .contains("Rollscan")
         );
         for (path, kind) in [
             ("/index.html", "text/html; charset=utf-8"),
@@ -1226,7 +1321,7 @@ mod tests {
         });
         assert!(!is_running(port));
         let logged = std::fs::read_to_string(&log).unwrap();
-        let started = format!("INFO film-scanner: film-scanner app on http://127.0.0.1:{port}/\n");
+        let started = format!("INFO rollscan: rollscan app on http://127.0.0.1:{port}/\n");
         assert!(logged.contains(&started), "{logged}");
     }
 }

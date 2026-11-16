@@ -1,6 +1,6 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench (app: three panels around a viewer)
  * route: custom (tuned) · vibe: "soft, utilitarian, neutral darkroom grey" · tone: soft + utilitarian
- * paper: oklch(24% 0.005 70) · accent: oklch(78% 0.13 70) safelight amber · display + body: Geist · outlier: Geist Mono
+ * paper: #1c1917 · accent: #60a5fa (Rollnote's palette, blue for ember) · display + body: Geist · outlier: Geist Mono
  * axes: dark / grotesk-sans / warm · enrichment: none (the photo is the content) · nav: app bar · footer: none
  * Hallmark · pre-emit critique: P4 H5 E4 S5 R5 V4
  */
@@ -64,7 +64,7 @@ p { margin: 0; }
   color: var(--color-accent-ink); font-weight: 600;
 }
 .btn-primary:hover:not(:disabled) { background: var(--color-accent-hi); }
-/* an unavailable primary goes neutral: faded amber reads as a muddy brown */
+/* an unavailable primary goes neutral: a faded accent reads as a muddy colour */
 .btn-primary:disabled { opacity: 1; background: var(--color-paper-3); border-color: var(--color-rule); color: var(--color-muted); }
 .btn-danger { background: var(--color-danger-bg); border-color: var(--color-danger); color: var(--color-danger); font-weight: 600; }
 .btn-danger:hover:not(:disabled) { background: var(--color-paper-4); }
@@ -201,10 +201,20 @@ input:not([type="radio"]):user-invalid { border-color: var(--color-danger); }
   border-radius: var(--radius-lg); background: var(--color-viewer);
   overflow: hidden;
 }
-.canvas img {
+.canvas img, .canvas canvas {
   display: block; max-width: 100%; max-height: calc(100dvh - 15rem); width: auto; height: auto;
   border-radius: var(--radius-sm);
 }
+.canvas canvas { transition: opacity 150ms; }
+.canvas canvas.is-held { opacity: 0.4; }
+.canvas [hidden] { display: none; }
+.live-note {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  max-width: min(32ch, 90%); padding: var(--space-xs) var(--space-sm);
+  border-radius: var(--radius-md); background: var(--color-scrim); color: var(--color-ink);
+  font-weight: 500; text-align: center;
+}
+.live-status { min-height: 1.4em; color: var(--color-ink-2); font-size: var(--text-sm); text-align: center; font-variant-numeric: tabular-nums; }
 .empty { display: grid; justify-items: center; gap: var(--space-sm); padding: var(--space-xl) var(--space-md); color: var(--color-muted); text-align: center; }
 .empty p { max-width: 30ch; }
 
@@ -307,7 +317,7 @@ dialog::backdrop { background: var(--color-scrim); }
   .panel-right { order: 2; border-left: 0; border-top: 1px solid var(--color-rule-2); }
   .panel-left { order: 3; border-right: 0; border-top: 1px solid var(--color-rule-2); }
   .canvas { min-height: 14rem; }
-  .canvas img { max-height: 60dvh; }
+  .canvas img, .canvas canvas { max-height: 60dvh; }
   .bar { flex-wrap: wrap; padding: var(--space-2xs) var(--space-sm); gap: var(--space-2xs); }
   .devices { order: 3; width: 100%; margin-right: 0; }
   .wordmark { margin-right: auto; }

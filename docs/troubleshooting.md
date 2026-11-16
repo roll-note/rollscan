@@ -69,8 +69,15 @@ Unplug the USB cable, wait a few seconds and plug it back in. On the X-T5, switc
 camera off isn't enough while the cable is connected, because the camera stays powered
 over USB.
 
-This is also why the scanner doesn't use the camera's live view: on the X-T5 it stops
-working after the first capture. See [how it works](how-it-works.md#shooting-why-not-live-view).
+### The app shows no live view
+
+When the camera gives no live view, the app says so in the activity list ("Live view not
+available") and works without it: Check framing takes a real shot and shows that.
+
+If the live view stops while the app is running, press **Refresh**. If it doesn't come
+back, unplug the camera for a few seconds: a shot left in the camera's memory blocks its
+live view, and unplugging empties that memory. See
+[how it works](how-it-works.md#shooting-why-not-live-view).
 
 ### "The camera refused to take the picture"
 
@@ -88,8 +95,8 @@ The scanner analyses the JPEG of each shot. Set image quality to RAW+JPEG (or JP
 
 ### The frame isn't found
 
-Run `film-scanner preview` (or press Test shot in the app) and look at the
-picture: red boxes are the gaps the frame was placed by, faint boxes are bright bands it
+Look at the live view in the app (or run `rollscan preview` and look at the
+picture): red boxes are the gaps the frame was placed by, faint boxes are bright bands it
 looked at and didn't use, and the green lines are the frame's edges and center.
 
 - **No red boxes:** the gaps between frames aren't visible, or aren't bright enough.
@@ -124,12 +131,12 @@ Re-run `calibrate`.
 
 ## The app
 
-### Film Scanner doesn't open
+### Rollscan doesn't open
 
-Look at the app's log: `~/.local/state/film-scanner/app.log` on Linux and inside WSL2,
-`~/Library/Logs/film-scanner.log` on macOS. The most common cause is the port: another
-program already uses port 8765 (`film-scanner --listen-port 8766` uses another one).
-Opening Film Scanner a second time just shows the copy that's already running.
+Look at the app's log: `~/.local/state/rollscan/app.log` on Linux and inside WSL2,
+`~/Library/Logs/rollscan.log` on macOS. The most common cause is the port: another
+program already uses port 8765 (`rollscan --listen-port 8766` uses another one).
+Opening Rollscan a second time just shows the copy that's already running.
 
 ### "Port busy" when using the command line or uploading to the Arduino
 
@@ -155,7 +162,7 @@ for that. With the AppImage, install the rule yourself (see
 [installation](installation.md#other-linux-appimage)), then unplug the Arduino and plug
 it back in.
 
-### `film-scanner: command not found`, or "couldn't run gphoto2"
+### `rollscan: command not found`, or "couldn't run gphoto2"
 
 The first means the app was installed without the `.deb` (run the AppImage file itself
 instead). The second means gphoto2 isn't installed: see

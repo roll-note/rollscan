@@ -4,9 +4,9 @@
 //!     cargo run --release --example parity -- <folder>
 use std::path::Path;
 
-use film_scanner::Gray;
-use film_scanner::detect::{Detection, Polarity, detect_frame, measure_shift};
-use film_scanner::image::{Luma, load_gray, load_shot, resize_bicubic};
+use rollscan::Gray;
+use rollscan::detect::{Detection, Polarity, detect_frame, measure_shift};
+use rollscan::image::{Luma, load_gray, load_shot, resize_bicubic};
 use serde_json::{Value, json};
 
 fn read_gray(path: &Path, w: usize, h: usize) -> Gray {

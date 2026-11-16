@@ -179,7 +179,7 @@ Install the app for your system: the `.deb` package on Debian and Ubuntu, the Ap
 on other Linux, the `.dmg` on macOS, `install-windows.bat` on Windows (the last two
 untested). See **[installing the software](installation.md)** for each of them.
 
-Then open **Film Scanner** from your applications. Its window shows whether it found the
+Then open **Rollscan** from your applications. Its window shows whether it found the
 camera and the scanner.
 
 ---
@@ -209,6 +209,13 @@ Connect the camera over USB and check that gphoto2 sees it:
 gphoto2 --auto-detect
 ```
 
+Then press **Refresh** in the app. Its window now shows what the camera sees, live: use it
+to frame and focus. The red outlines are the gaps it found between frames, the green
+lines the frame's edges and center, the white line the middle of the picture, and the
+line of text underneath says how far the frame is from the center. (If the app says
+"Live view not available", it works without: see
+[troubleshooting](troubleshooting.md#the-app-shows-no-live-view).)
+
 ---
 
 ## 9. Calibrate
@@ -217,21 +224,22 @@ Calibration measures how far the picture moves for each motor step. Do it once, 
 again whenever you change the lens, the camera height or the magnification.
 
 Load a strip with a frame roughly centered, choose your film and frame size in the
-app, and press **Calibrate**, then **Test shot** to see what the scanner sees. A
-calibration belongs to one format: the app tells you when the format you picked needs a
+app, and press **Calibrate**. The live view shows what the scanner finds at any time;
+**Check framing** takes a real photo, the way a scan does, and writes where it found the
+frame in the activity list. A calibration belongs to one format: the app tells you when the format you picked needs a
 new one.
 
 From the command line, the same thing is:
 
 ```bash
-film-scanner calibrate
-film-scanner preview
+rollscan calibrate
+rollscan preview
 ```
 
 `calibrate` takes four shots: it moves the film 200 steps, then 600 more, then 200 back.
 The two moves forwards give the scale, and what the rig loses at the start of every move
 (the difference between them doesn't depend on that loss); the move back gives the play on
-turning round. It saves the result to `~/.config/film-scanner/calibration.json` and brings
+turning round. It saves the result to `~/.config/rollscan/calibration.json` and brings
 the film back to about where it was. `preview` shoots once and saves
 `preview.png`: the gaps the frame was placed by are outlined in red (other bright bands it
 looked at, faintly), and the frame's edges and center are green lines. The white line is
@@ -245,14 +253,15 @@ If `preview` doesn't find the frame, look at
 ## 10. Scan a roll
 
 Line up the first frame with the FWD and BACK buttons (or the app's arrows), set the
-roll name, folder and number of frames in the app, and press **Start scan**. The app
-shows each frame as it's kept; if one can't be found, it pauses and asks you to line it
-up, then **Shoot it**.
+roll name, folder and number of frames in the app, and press **Start scan**. The live
+view stays on throughout, and freezes for about five seconds each time a photo is taken.
+If a frame can't be found, the scan pauses and asks you to line it up: move the film with
+the arrows while you watch it, then press **Shoot it**.
 
 From the command line:
 
 ```bash
-film-scanner scan 35mm 36 --name roll42 --out ~/scans/roll42
+rollscan scan 35mm 36 --name roll42 --out ~/scans/roll42
 ```
 
 For every frame, the scanner shoots, checks the frame position and either keeps the shot
@@ -280,7 +289,7 @@ Two options apply to every command, so they go **before** it:
 
 | Option | What it does |
 |---|---|
-| `--polarity positive` | For slides: `film-scanner --polarity positive scan …` |
+| `--polarity positive` | For slides: `rollscan --polarity positive scan …` |
 | `--port /dev/…` | The Arduino's serial port, if it isn't `/dev/ttyACM0` |
 
 Existing files are never overwritten: a scan refuses to start if its first file names

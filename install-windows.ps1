@@ -1,4 +1,4 @@
-# Film Scanner installer for Windows. Run through install-windows.bat (as administrator).
+# Rollscan installer for Windows. Run through install-windows.bat (as administrator).
 #
 # UNTESTED: the scanner is developed on Linux and has never been run on Windows.
 # gphoto2 (the camera tool) doesn't exist for Windows, so the scanner runs inside WSL2
@@ -7,14 +7,14 @@
 
 $ErrorActionPreference = "Stop"
 $Distro = "Ubuntu"
-$AppDir = Join-Path $env:LOCALAPPDATA "film-scanner"
+$AppDir = Join-Path $env:LOCALAPPDATA "rollscan"
 
 function Say($text) { Write-Host ""; Write-Host "==> $text" -ForegroundColor Cyan }
 function Note($text) { Write-Host "    $text" }
 function Finish { Write-Host ""; Read-Host "Press Enter to close this window" | Out-Null; exit }
 
 function Main {
-Say "Film Scanner installer for Windows (untested)"
+Say "Rollscan installer for Windows (untested)"
 
 # ----------------------------------------------------------------- WSL2 + Ubuntu
 Say "WSL2 with $Distro"
@@ -41,7 +41,7 @@ if (Get-Command usbipd -ErrorAction SilentlyContinue) {
 Say "The scanner software, inside $Distro"
 $deb = Get-ChildItem -Path $PSScriptRoot -Filter "*.deb" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
 if (-not $deb) {
-    Note "The Film Scanner package (a file ending in .deb) isn't in this folder."
+    Note "The Rollscan package (a file ending in .deb) isn't in this folder."
     Note "Download it from the releases page, put it next to this installer, and run it again."
     Finish
 }
@@ -51,7 +51,7 @@ $src = "$(wsl.exe -d $Distro -e wslpath -u ($deb.FullName -replace '\\', '/'))".
 if (-not $src) { Note "Couldn't find this folder from inside $Distro."; Finish }
 # Copied into Linux first, where apt's own user can read it.
 # The package brings gphoto2 with it, and the rule that gives access to the camera and the Arduino.
-wsl.exe -d $Distro -- bash -lc "cp '$src' /tmp/film-scanner.deb && sudo apt-get update && sudo apt-get install -y /tmp/film-scanner.deb"
+wsl.exe -d $Distro -- bash -lc "cp '$src' /tmp/rollscan.deb && sudo apt-get update && sudo apt-get install -y /tmp/rollscan.deb"
 if ($LASTEXITCODE -ne 0) { Note "The Linux part of the installation failed (see above)."; Finish }
 
 # ----------------------------------------------------------------- Desktop shortcut
@@ -59,16 +59,16 @@ Say "Desktop shortcut"
 New-Item -ItemType Directory -Force -Path $AppDir | Out-Null
 Copy-Item -Force (Join-Path $PSScriptRoot "launch-windows.ps1") $AppDir
 $shell = New-Object -ComObject WScript.Shell
-$link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "Film Scanner.lnk"))
+$link = $shell.CreateShortcut((Join-Path ([Environment]::GetFolderPath("Desktop")) "Rollscan.lnk"))
 $link.TargetPath = "powershell.exe"
 $link.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$AppDir\launch-windows.ps1`""
 $link.WorkingDirectory = $AppDir
-$link.Description = "Start the Film Scanner app"
+$link.Description = "Start the Rollscan app"
 $link.Save()
-Note "created 'Film Scanner' on your Desktop"
+Note "created 'Rollscan' on your Desktop"
 
 Say "Done."
-Note "Plug in the camera and the scanner, then double-click 'Film Scanner' on your Desktop."
+Note "Plug in the camera and the scanner, then double-click 'Rollscan' on your Desktop."
 Note "The first time, Windows asks for administrator rights to share them with WSL2."
 Finish
 }

@@ -1,8 +1,9 @@
 //! Running the command-line tools the app leans on (gphoto2, and wslpath under WSL2).
 use std::ffi::OsString;
-use std::io::{self, Read};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -126,9 +127,125 @@ pub fn run_in(
     })
 }
 
+/// A command that stays running and is talked to line by line (gphoto2's shell).
+pub trait Talk: Send {
+    /// Sends one line.
+    fn say(&mut self, line: &str) -> io::Result<()>;
+    /// The next line it wrote, on either of its outputs. `None` when none came in time;
+    /// an `UnexpectedEof` error once it has ended and everything it wrote has been read.
+    fn hear(&mut self, timeout: Duration) -> io::Result<Option<String>>;
+    /// Gives it `grace` to end by itself, then ends it. Harmless to call twice.
+    fn stop(&mut self, grace: Duration);
+}
+
+/// Starts a command to talk to, or stands in for one in tests.
+pub type Starter = dyn Fn(&[&str]) -> io::Result<Box<dyn Talk>> + Send + Sync;
+
+struct Talking {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    lines: mpsc::Receiver<String>,
+}
+
+/// Starts a command in `folder` (or where the app itself was started) to talk to.
+pub fn talk_in(folder: Option<&Path>, argv: &[&str]) -> io::Result<Box<dyn Talk>> {
+    let mut command = command(argv[0]);
+    if let Some(folder) = folder {
+        command.current_dir(folder);
+    }
+    let mut child = command
+        .args(&argv[1..])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let (send, lines) = mpsc::channel();
+    fn forward(pipe: Option<impl Read + Send + 'static>, to: mpsc::Sender<String>) {
+        let Some(pipe) = pipe else { return };
+        thread::spawn(move || {
+            let mut pipe = BufReader::new(pipe);
+            let mut line = Vec::new();
+            while matches!(pipe.read_until(b'\n', &mut line), Ok(n) if n > 0) {
+                let text = String::from_utf8_lossy(&line);
+                if to.send(text.trim_end().to_string()).is_err() {
+                    break;
+                }
+                line.clear();
+            }
+        });
+    }
+    forward(child.stdout.take(), send.clone());
+    forward(child.stderr.take(), send);
+    Ok(Box::new(Talking {
+        stdin: child.stdin.take(),
+        child,
+        lines,
+    }))
+}
+
+impl Talk for Talking {
+    fn say(&mut self, line: &str) -> io::Result<()> {
+        let stdin = self.stdin.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
+        stdin.write_all(format!("{line}\n").as_bytes())?;
+        stdin.flush()
+    }
+
+    fn hear(&mut self, timeout: Duration) -> io::Result<Option<String>> {
+        match self.lines.recv_timeout(timeout) {
+            Ok(line) => Ok(Some(line)),
+            Err(mpsc::RecvTimeoutError::Timeout) => Ok(None),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(io::ErrorKind::UnexpectedEof.into()),
+        }
+    }
+
+    fn stop(&mut self, grace: Duration) {
+        self.stdin = None; // end of input: a shell ends by itself on that
+        let deadline = Instant::now() + grace;
+        while matches!(self.child.try_wait(), Ok(None)) {
+            if Instant::now() >= deadline {
+                let _ = self.child.kill();
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        let _ = self.child.wait();
+    }
+}
+
+impl Drop for Talking {
+    fn drop(&mut self) {
+        self.stop(Duration::ZERO);
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_running_command_is_talked_to_line_by_line() {
+        let mut sh = talk_in(None, &["sh", "-c", "read a; echo got $a; echo err >&2"]).unwrap();
+        assert_eq!(sh.hear(Duration::from_millis(50)).unwrap(), None); // waiting for us
+        sh.say("x").unwrap();
+        let mut heard = vec![
+            sh.hear(Duration::from_secs(5)).unwrap().unwrap(),
+            sh.hear(Duration::from_secs(5)).unwrap().unwrap(),
+        ];
+        heard.sort();
+        assert_eq!(heard, ["err", "got x"]);
+        let ended = sh.hear(Duration::from_secs(5)).unwrap_err();
+        assert_eq!(ended.kind(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn a_command_that_will_not_end_is_stopped() {
+        let mut sleep = talk_in(None, &["sleep", "30"]).unwrap();
+        let started = Instant::now();
+        sleep.stop(Duration::from_millis(100));
+        sleep.stop(Duration::from_millis(100)); // twice is harmless
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(sleep.say("anything").is_err());
+    }
 
     #[test]
     fn captures_output_and_exit_code() {
@@ -183,6 +300,6 @@ mod tests {
 
     #[test]
     fn a_missing_command_is_an_error() {
-        assert!(run(&["film-scanner-no-such-command"], None).is_err());
+        assert!(run(&["rollscan-no-such-command"], None).is_err());
     }
 }

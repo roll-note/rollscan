@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::synth::{Rng, strip_sized};
 use crate::arduino::Arduino;
-use crate::camera::Camera;
+use crate::camera::{Camera, Live};
 use crate::devices::Port;
 use crate::session::Devices;
 use crate::{Gray, Result};
@@ -24,6 +24,7 @@ pub struct RigSpec {
     pub height: usize,
     pub undetectable: &'static [usize],
     pub blank: &'static [usize], // unexposed frames: bare base, like a gap
+    pub live: bool,              // the camera has a live view
 }
 
 impl Default for RigSpec {
@@ -40,6 +41,7 @@ impl Default for RigSpec {
             height: 768,
             undetectable: &[],
             blank: &[],
+            live: false,
         }
     }
 }
@@ -69,9 +71,31 @@ pub struct RigState {
     pub last_move_at: Option<Instant>,    // when the last move finished
     pub camera_bug: Option<&'static str>, // the camera code panics with this
     last_dir: i64,
+    pub live: Option<Live>, // the camera's live view, when it has one
 }
 
 impl RigState {
+    /// A new frame of the live view (when the rig's camera has one): the film as it is.
+    pub fn show_live(&self) {
+        let Some(live) = &self.live else { return };
+        let gray = self.render();
+        let levels: Vec<u8> = gray
+            .px
+            .iter()
+            .map(|&v| (v.clamp(0.0, 1.0) * 255.0) as u8)
+            .collect();
+        let mut jpeg = Vec::new();
+        jpeg_encoder::Encoder::new(&mut jpeg, 85)
+            .encode(
+                &levels,
+                gray.w as u16,
+                gray.h as u16,
+                jpeg_encoder::ColorType::Luma,
+            )
+            .expect("a picture this size is a JPEG");
+        live.publish(jpeg, gray);
+    }
+
     /// Image x of frame k's center.
     fn frame_x(&self, k: usize) -> f64 {
         self.w as f64 / 2.0 + (self.film_pos - (k as i64 * self.pitch) as f64) * self.px_per_step
@@ -204,7 +228,9 @@ impl Rig {
             last_move_at: None,
             camera_bug: None,
             last_dir: 0,
+            live: spec.live.then(Live::default),
         }));
+        state.lock().unwrap().show_live();
         Rig {
             camera: FakeCamera(state.clone()),
             arduino: fake_arduino(&state),
@@ -258,7 +284,12 @@ impl Camera for FakeCamera {
             panic!("{bug}");
         }
         rig.events.push("preview");
+        rig.show_live();
         Ok(rig.render())
+    }
+
+    fn live(&self) -> Option<Live> {
+        self.0.lock().unwrap().live.clone()
     }
 
     fn capture(&mut self, stem: &Path) -> Result<Vec<PathBuf>> {
@@ -303,6 +334,7 @@ impl Write for FakeSerial {
             std::thread::sleep(takes);
             let mut rig = self.state.lock().unwrap();
             rig.turn(steps);
+            rig.show_live();
             rig.last_move_at = Some(Instant::now());
             for _ in 0..std::mem::take(&mut rig.button_presses) {
                 self.answer.extend(b"CLICK\n");

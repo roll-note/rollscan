@@ -1,5 +1,7 @@
-/* Hallmark · tokens · route: custom (tuned) · vibe: "soft, utilitarian, neutral darkroom grey"
- * paper: oklch(24% 0.005 70) · accent: oklch(78% 0.13 70) safelight amber
+/* Hallmark · tokens · route: custom (tuned) · vibe: "soft, utilitarian, warm stone dark"
+ * The dark palette of Rollnote (rollnote-front/src/lib/styles/_tokens.scss), with its ember
+ * accent swapped for blue: Rollscan is the same family, told apart by one colour.
+ * paper: #1c1917 · accent: #60a5fa
  * display + body: Geist · outlier: Geist Mono (frame counter, folder path)
  * axes: dark / grotesk-sans / warm
  */
@@ -19,31 +21,31 @@
 :root {
   color-scheme: dark;
 
-  /* neutral workspace: barely warm greys, so a photo's colours read true */
-  --color-viewer:     oklch(21% 0.004 70);
-  --color-paper:      oklch(24% 0.005 70);
-  --color-paper-2:    oklch(27.5% 0.005 70);
-  --color-paper-3:    oklch(31.5% 0.006 70);
-  --color-paper-4:    oklch(36% 0.007 70);
-  --color-rule:       oklch(38% 0.006 70);
-  --color-rule-2:     oklch(30.5% 0.005 70);
-  --color-ink:        oklch(93% 0.006 70);
-  --color-ink-2:      oklch(81% 0.008 70);
-  --color-muted:      oklch(70% 0.008 70);
+  /* Rollnote's stone neutrals. The steps between its named colours are ours. */
+  --color-viewer:     #0c0a09;   /* Rollnote bg */
+  --color-paper:      #141211;
+  --color-paper-2:    #1c1917;   /* Rollnote surface */
+  --color-paper-3:    #292524;   /* Rollnote surface-pressed */
+  --color-paper-4:    #36312f;
+  --color-rule:       #57534e;
+  --color-rule-2:     #292524;   /* Rollnote border */
+  --color-ink:        #fafaf9;   /* Rollnote text */
+  --color-ink-2:      #d6d3d1;
+  --color-muted:      #a8a29e;   /* Rollnote text-muted */
 
-  /* one accent: safelight amber. Start scan, progress, focus. Nothing else. */
-  --color-accent:     oklch(78% 0.13 70);
-  --color-accent-hi:  oklch(83% 0.13 70);
-  --color-accent-ink: oklch(22% 0.012 70);
-  --color-focus:      oklch(82% 0.18 70);
+  /* one accent: blue, where Rollnote has ember. Start scan, progress, focus. Nothing else. */
+  --color-accent:     #60a5fa;
+  --color-accent-hi:  #93c5fd;
+  --color-accent-ink: #0c0a09;
+  --color-focus:      #93c5fd;
 
-  /* states, always paired with an icon and words */
-  --color-ok:         oklch(76% 0.12 150);
-  --color-danger:     oklch(70% 0.15 27);
-  --color-danger-bg:  oklch(31% 0.05 27);
-  --color-warn:       oklch(83% 0.11 75);
-  --color-warn-bg:    oklch(32% 0.04 70);
-  --color-scrim:      oklch(12% 0.004 70 / 0.62);
+  /* states, always paired with an icon and words: Rollnote's */
+  --color-ok:         #9aa86a;
+  --color-danger:     #f07866;
+  --color-danger-bg:  #2c1512;
+  --color-warn:       #f59e0b;
+  --color-warn-bg:    #2a1a07;
+  --color-scrim:      rgb(0 0 0 / 0.6);
 
   --font-body: "Geist", ui-sans-serif, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, monospace;
@@ -79,5 +81,5 @@
   --dur-short: 160ms;
   --dur-mid: 280ms;
 
-  --shadow-raise: 0 1px 0 oklch(100% 0.005 70 / 0.04) inset, 0 8px 24px oklch(8% 0.004 70 / 0.45);
+  --shadow-raise: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 8px 24px rgb(0 0 0 / 0.45);
 }

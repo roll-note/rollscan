@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Film Scanner</title>
+<title>Rollscan</title>
 <link rel="preload" href="fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="style.css">
@@ -33,7 +33,7 @@
 <a class="skip" href="#viewer">Skip to the picture</a>
 
 <header class="bar">
-  <span class="wordmark">Film Scanner</span>
+  <span class="wordmark">Rollscan</span>
   <div class="devices" aria-label="Connections">
     <span class="device" id="camera-status">
       <svg aria-hidden="true" class="icon"><use href="#i-camera"/></svg>
@@ -116,6 +116,8 @@
   <main class="stage" id="viewer" tabindex="-1">
     <div class="canvas">
       <img id="shot" alt="The latest shot, with the gaps between frames outlined and the frame's center marked" hidden>
+      <canvas id="live" role="img" aria-label="What the camera sees, live, with the gaps between frames outlined and the frame's center marked" hidden></canvas>
+      <p class="live-note" id="live-note" role="status" hidden></p>
       <div class="empty" id="empty">
         <svg aria-hidden="true" class="icon icon-lg"><use href="#i-shot"/></svg>
         <p>Load a strip, then check the framing to see what the camera sees.</p>
@@ -129,6 +131,7 @@
         </div>
       </div>
     </div>
+    <p class="live-status" id="live-status" aria-live="off" hidden></p>
     <p class="legend" id="legend" hidden>
       <span class="key key-gap"></span>Gaps between frames
       <span class="key key-center"></span>Frame center
@@ -198,7 +201,7 @@
 </dialog>
 
 <div class="stopped" id="stopped" hidden>
-  <p>Film Scanner has stopped and released the camera and the scanner. You can close this tab.</p>
+  <p>Rollscan has stopped and released the camera and the scanner. You can close this tab.</p>
 </div>
 
 <script src="app.js"></script>

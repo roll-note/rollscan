@@ -48,7 +48,7 @@ pub fn run(port: u16, log_path: Option<&Path>) -> i32 {
                 .parse()
                 .expect("a valid URL");
             WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::External(url))
-                .title("Film Scanner")
+                .title("Rollscan")
                 .inner_size(1360.0, 900.0)
                 .min_inner_size(900.0, 600.0)
                 .build()?;
