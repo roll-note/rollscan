@@ -1,0 +1,760 @@
+//! Center each frame from the camera preview, and learn the camera's frame spacing.
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::arduino::Arduino;
+use crate::camera::Camera;
+use crate::detect::{Detection, Polarity, Status, detect_frame};
+use crate::formats::Format;
+use crate::{Gray, Result};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Calibration {
+    pub px_per_step: f64, // preview pixels the strip moves per motor step (signed)
+    #[serde(default)]
+    pub frame_width_px: Option<f64>, // frame width in the preview, for half-visible frames
+    #[serde(default)]
+    pub format: Option<String>, // the format it was made for (35mm, 6x7...)
+}
+
+impl Calibration {
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        std::fs::write(path, serde_json::to_string_pretty(self)?)
+    }
+
+    pub fn load(path: &Path) -> std::io::Result<Calibration> {
+        Ok(serde_json::from_str(&std::fs::read_to_string(path)?)?)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CenterStatus {
+    Centered,
+    Uncertain,
+    Empty,
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+pub struct CenterResult {
+    pub status: CenterStatus,
+    pub detection: Detection,
+    pub corrections: u32,
+    pub image: Gray, // the last preview analysed
+}
+
+pub const MAX_OFFSET_PX: f64 = 4.0; // centering tolerance
+pub const MAX_CORRECTIONS: u32 = 4; // moves tried on one frame before giving up on centering it
+pub const MOSTLY_BARE: f64 = 0.7; // frame not found and this share of the view is bare film: nothing here
+// (thin negatives stay under 0.45; past the strip's end is ~0.85)
+
+fn bare_share(result: &CenterResult) -> f64 {
+    let bare: usize = result.detection.gaps.iter().map(|(s, e)| e - s).sum();
+    bare as f64 / result.image.w as f64
+}
+
+pub fn center_frame(
+    camera: &mut dyn Camera,
+    arduino: &mut Arduino,
+    cal: &Calibration,
+    polarity: Polarity,
+    backlash: i64,
+) -> Result<CenterResult> {
+    let mut corrections = 0;
+    loop {
+        let image = camera.preview()?;
+        let detection = detect_frame(&image, polarity, cal.frame_width_px);
+        let offset = detection.offset_px.unwrap_or(0.0);
+        let status = match detection.status {
+            Status::Empty => CenterStatus::Empty,
+            Status::None => CenterStatus::Failed,
+            Status::Ok if offset.abs() <= MAX_OFFSET_PX => CenterStatus::Centered,
+            _ if offset.abs() <= MAX_OFFSET_PX || corrections == MAX_CORRECTIONS => {
+                CenterStatus::Uncertain
+            }
+            _ => {
+                arduino.move_settled(
+                    (-offset / cal.px_per_step).round_ties_even() as i64,
+                    backlash,
+                )?;
+                corrections += 1;
+                continue;
+            }
+        };
+        return Ok(CenterResult {
+            status,
+            detection,
+            corrections,
+            image,
+        });
+    }
+}
+
+/// Steps between two centered frames, learned from the strip itself.
+pub struct PitchTracker {
+    initial: i64,
+    records: Vec<i64>,
+}
+
+impl PitchTracker {
+    const WINDOW: usize = 5; // centered frames the pitch is taken from
+    const MAX_DEV: f64 = 0.25; // a spacing further than this from the format's is a slip, not the pitch
+
+    pub fn new(initial_steps: i64) -> Self {
+        PitchTracker {
+            initial: initial_steps,
+            records: Vec::new(),
+        }
+    }
+
+    pub fn record(&mut self, steps: i64) {
+        if (steps - self.initial).abs() as f64 <= Self::MAX_DEV * self.initial as f64 {
+            self.records.push(steps);
+            let extra = self.records.len().saturating_sub(Self::WINDOW);
+            self.records.drain(..extra);
+        }
+    }
+
+    /// The median of the spacings recorded, or the format's pitch before any is.
+    pub fn next_steps(&self) -> i64 {
+        let mut sorted = self.records.clone();
+        sorted.sort_unstable();
+        match sorted.len() {
+            0 => self.initial,
+            n if n % 2 == 1 => sorted[n / 2],
+            n => ((sorted[n / 2 - 1] + sorted[n / 2]) as f64 / 2.0).round_ties_even() as i64,
+        }
+    }
+}
+
+/// What to scan and where to save it.
+pub struct ScanJob<'a> {
+    pub cal: &'a Calibration,
+    pub format: &'a Format,
+    pub frames: u32,
+    pub out_dir: &'a Path,
+    pub name: &'a str,
+    pub polarity: Polarity,
+    pub backlash: i64,
+    pub start: u32, // number of the first file
+}
+
+/// How a scan talks to whoever started it.
+pub trait ScanEvents {
+    /// Frame `n` can't be found or won't center: the user lines it up with the buttons.
+    /// True to shoot it, false to stop.
+    fn ask_manual(&mut self, n: u32) -> bool;
+    fn log(&mut self, text: &str);
+    fn should_stop(&self) -> bool {
+        false
+    }
+    fn on_frame(&mut self, _n: u32, _files: &[PathBuf], _result: &CenterResult) {}
+}
+
+/// Center, capture, advance, until `job.frames` frames are saved or the strip ends.
+/// Files are numbered from `job.start`.
+pub fn scan_strip(
+    camera: &mut dyn Camera,
+    arduino: &mut Arduino,
+    job: &ScanJob,
+    tracker: &mut PitchTracker,
+    events: &mut dyn ScanEvents,
+) -> Result<Vec<PathBuf>> {
+    std::fs::create_dir_all(job.out_dir)?;
+    let mut saved = Vec::new();
+    let mut captured = 0;
+    let mut last_pos: Option<i64> = None; // arduino.position at the previous capture
+    let mut last_centered = false;
+    let mut skipped = 0; // frame positions with nothing on them since the last capture
+    let mut clicks = arduino.clicks;
+
+    while captured < job.frames {
+        let n = job.start + captured;
+        if events.should_stop() {
+            events.log("stopped");
+            break;
+        }
+        if let Some(last) = last_pos {
+            let target = last + tracker.next_steps() * (1 + skipped);
+            arduino.move_settled(target - arduino.position, job.backlash)?;
+        }
+        let result = center_frame(camera, arduino, job.cal, job.polarity, job.backlash)?;
+        if arduino.clicks != clicks {
+            clicks = arduino.clicks;
+            events.log(
+                "FRAME button pressed during the scan: the Arduino advanced a frame by itself, \
+                 one frame may have been skipped",
+            );
+        }
+
+        let went_back = last_pos.is_some_and(|last| {
+            ((arduino.position - last) as f64) < tracker.next_steps() as f64 / 2.0
+        });
+        let bare = result.status == CenterStatus::Failed && bare_share(&result) >= MOSTLY_BARE;
+        if result.status == CenterStatus::Empty || went_back || bare {
+            if skipped > 0 || last_pos.is_none() {
+                events.log(&format!("frame {n}: no film in view, end of strip"));
+                break;
+            }
+            events.log(&format!(
+                "frame {n}: nothing here (blank frame?), looking one frame further"
+            ));
+            skipped = 1;
+            continue;
+        }
+        skipped = 0;
+
+        let mut lined_up_by_hand = false;
+        if result.status == CenterStatus::Failed {
+            events.log(&format!("frame {n}: frame not found"));
+            lined_up_by_hand = true;
+        } else if result.status == CenterStatus::Uncertain {
+            let off = result.detection.offset_px.unwrap_or(0.0);
+            if off.abs() > 4.0 * MAX_OFFSET_PX {
+                events.log(&format!(
+                    "frame {n}: won't center ({off:+.0} px off); calibration may be stale"
+                ));
+                lined_up_by_hand = true;
+            } else {
+                events.log(&format!("frame {n}: only roughly centered ({off:+.0} px)"));
+            }
+        }
+        if lined_up_by_hand {
+            if !events.ask_manual(n) || events.should_stop() {
+                events.log("stopped");
+                break;
+            }
+            camera.preview()?; // the film was moved by hand: the last shot is stale
+        }
+
+        let centered = result.status == CenterStatus::Centered;
+        if let (true, true, Some(last)) = (centered, last_centered, last_pos) {
+            tracker.record(arduino.position - last);
+        }
+        let files = camera.capture(&job.out_dir.join(format!("{}_{n:02}", job.name)))?;
+        let names: Vec<_> = files
+            .iter()
+            .filter_map(|f| f.file_name())
+            .map(|f| f.to_string_lossy())
+            .collect();
+        events.log(&format!("frame {n}: saved {}", names.join(", ")));
+        events.on_frame(n, &files, &result);
+        saved.extend(files);
+        captured += 1;
+        (last_pos, last_centered) = (Some(arduino.position), centered);
+    }
+
+    Ok(saved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::detect::Polarity::Negative;
+    use crate::formats;
+    use crate::testing::rig::{Rig, RigSpec};
+    use crate::testing::tmp_dir;
+
+    fn cal(px_per_step: f64, frame_width_px: f64) -> Calibration {
+        Calibration {
+            px_per_step,
+            frame_width_px: Some(frame_width_px),
+            format: None,
+        }
+    }
+
+    fn default_cal() -> Calibration {
+        cal(0.5, 772.0)
+    }
+
+    fn center(rig: &mut Rig) -> CenterResult {
+        center_frame(
+            &mut rig.camera,
+            &mut rig.arduino,
+            &default_cal(),
+            Negative,
+            30,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn centers_offset_frame() {
+        let mut rig = Rig::new(RigSpec {
+            start_offset_px: 60.0,
+            ..Default::default()
+        });
+        let r = center(&mut rig);
+        assert_eq!(r.status, CenterStatus::Centered);
+        assert!(rig.state().nearest_offset().abs() <= 4.0);
+        assert!(r.corrections <= 3);
+    }
+
+    #[test]
+    fn backlash_rig_still_converges() {
+        let mut rig = Rig::new(RigSpec {
+            start_offset_px: -60.0,
+            ..Default::default()
+        });
+        assert_eq!(center(&mut rig).status, CenterStatus::Centered);
+        assert!(rig.state().nearest_offset().abs() <= 4.0);
+    }
+
+    #[test]
+    fn empty_preview() {
+        let mut rig = Rig::new(RigSpec {
+            start_offset_px: -5000.0,
+            ..Default::default()
+        }); // strip is out of view
+        let r = center(&mut rig);
+        assert_eq!(r.status, CenterStatus::Empty);
+        assert_eq!(r.corrections, 0);
+    }
+
+    #[test]
+    fn failed_detection() {
+        let mut rig = Rig::new(RigSpec {
+            undetectable: &[0],
+            ..Default::default()
+        });
+        assert_eq!(center(&mut rig).status, CenterStatus::Failed);
+    }
+
+    #[test]
+    fn center_result_carries_image() {
+        let mut rig = Rig::new(RigSpec::default());
+        let r = center(&mut rig);
+        assert_eq!((r.image.w, r.image.h), (1024, 768));
+    }
+
+    #[test]
+    fn pitch_tracker_median() {
+        let mut t = PitchTracker::new(1630);
+        for s in [1640, 1650, 1645] {
+            t.record(s);
+        }
+        assert_eq!(t.next_steps(), 1645);
+    }
+
+    #[test]
+    fn pitch_tracker_rejects_outlier() {
+        let mut t = PitchTracker::new(1630);
+        t.record(3260);
+        assert_eq!(t.next_steps(), 1630);
+    }
+
+    #[test]
+    fn pitch_tracker_keeps_the_last_five() {
+        let mut t = PitchTracker::new(1630);
+        for s in [1500, 1500, 1500, 1640, 1640, 1650, 1650] {
+            t.record(s);
+        }
+        assert_eq!(t.next_steps(), 1640);
+    }
+
+    #[test]
+    fn calibration_roundtrip() {
+        let path = tmp_dir().join("sub").join("cal.json");
+        default_cal().save(&path).unwrap();
+        assert_eq!(Calibration::load(&path).unwrap(), default_cal());
+    }
+
+    #[test]
+    fn calibration_written_by_the_python_app_loads() {
+        // json.dumps(asdict(cal), indent=2), plus a key from some other version
+        let path = tmp_dir().join("calibration.json");
+        let text = "{\n  \"px_per_step\": -0.4553,\n  \"frame_width_px\": null,\n  \"format\": \"6x7\",\n  \"later\": 1\n}";
+        std::fs::write(&path, text).unwrap();
+        let expected = Calibration {
+            px_per_step: -0.4553,
+            frame_width_px: None,
+            format: Some("6x7".into()),
+        };
+        assert_eq!(Calibration::load(&path).unwrap(), expected);
+        std::fs::write(&path, "{\"px_per_step\": 0.5}").unwrap();
+        assert_eq!(Calibration::load(&path).unwrap().frame_width_px, None);
+    }
+
+    // --- scan_strip -------------------------------------------------------------------
+
+    /// What a scan reported, and how its questions get answered.
+    struct Events<'a> {
+        asked: Vec<u32>,
+        logs: Vec<String>,
+        frames: Vec<(u32, usize)>,
+        ask: Box<dyn FnMut(u32) -> bool + 'a>,
+        stop: Box<dyn Fn() -> bool + 'a>,
+    }
+
+    impl Events<'_> {
+        fn new() -> Self {
+            Events {
+                asked: vec![],
+                logs: vec![],
+                frames: vec![],
+                ask: Box::new(|_| true),
+                stop: Box::new(|| false),
+            }
+        }
+    }
+
+    impl ScanEvents for Events<'_> {
+        fn ask_manual(&mut self, n: u32) -> bool {
+            self.asked.push(n);
+            (self.ask)(n)
+        }
+        fn log(&mut self, text: &str) {
+            self.logs.push(text.to_string());
+        }
+        fn should_stop(&self) -> bool {
+            (self.stop)()
+        }
+        fn on_frame(&mut self, n: u32, files: &[PathBuf], _result: &CenterResult) {
+            self.frames.push((n, files.len()));
+        }
+    }
+
+    struct Scan<'a> {
+        frames: u32,
+        cal: Calibration,
+        start: u32,
+        events: Events<'a>,
+    }
+
+    impl Scan<'_> {
+        fn of(frames: u32) -> Self {
+            Scan {
+                frames,
+                cal: default_cal(),
+                start: 1,
+                events: Events::new(),
+            }
+        }
+
+        /// Runs the scan; the file names saved and the pitch learned.
+        fn run(&mut self, rig: &mut Rig) -> (Vec<String>, PitchTracker) {
+            let format = formats::by_name("35mm").unwrap();
+            let mut tracker = PitchTracker::new(format.pitch_steps());
+            let out_dir = tmp_dir();
+            let job = ScanJob {
+                cal: &self.cal,
+                format,
+                frames: self.frames,
+                out_dir: &out_dir,
+                name: "roll",
+                polarity: Negative,
+                backlash: 30,
+                start: self.start,
+            };
+            let paths = scan_strip(
+                &mut rig.camera,
+                &mut rig.arduino,
+                &job,
+                &mut tracker,
+                &mut self.events,
+            )
+            .unwrap();
+            let names = paths
+                .iter()
+                .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
+                .collect();
+            (names, tracker)
+        }
+    }
+
+    fn rig(pitch_steps: i64, n_frames: usize) -> Rig {
+        Rig::new(RigSpec {
+            pitch_steps,
+            n_frames,
+            ..Default::default()
+        })
+    }
+
+    fn all_centered(rig: &Rig) -> bool {
+        rig.state().captured.iter().all(|(_, off)| off.abs() <= 4.0)
+    }
+
+    fn captured(rig: &Rig) -> usize {
+        rig.state().captured.len()
+    }
+
+    #[test]
+    fn scan_captures_all_frames() {
+        let mut rig = Rig::new(RigSpec {
+            pitch_steps: 1660,
+            n_frames: 5,
+            start_offset_px: 30.0,
+            ..Default::default()
+        });
+        let mut scan = Scan::of(5);
+        let (names, _) = scan.run(&mut rig);
+        assert_eq!(captured(&rig), 5);
+        assert!(all_centered(&rig));
+        assert_eq!(
+            names,
+            [
+                "roll_01.RAF",
+                "roll_02.RAF",
+                "roll_03.RAF",
+                "roll_04.RAF",
+                "roll_05.RAF"
+            ]
+        );
+        assert!(scan.events.asked.is_empty());
+    }
+
+    #[test]
+    fn pitch_adapts() {
+        let mut rig = rig(1660, 5);
+        let (_, tracker) = Scan::of(5).run(&mut rig);
+        assert!((tracker.next_steps() - 1660).abs() <= 4);
+    }
+
+    #[test]
+    fn scan_stops_at_empty() {
+        let mut rig = rig(1660, 3);
+        let mut scan = Scan::of(6);
+        scan.run(&mut rig);
+        assert_eq!(captured(&rig), 3);
+        assert!(scan.events.asked.is_empty());
+    }
+
+    #[test]
+    fn scan_does_not_recapture_previous_frame() {
+        // Framed wide: after the last frame a sliver of it is still in view, so the
+        // view is not "empty" and detection points back at the frame already shot.
+        let mut rig = Rig::new(RigSpec {
+            px_per_step: 0.4,
+            pitch_steps: 1660,
+            frame_px: 600.0,
+            n_frames: 3,
+            ..Default::default()
+        });
+        let mut scan = Scan {
+            cal: cal(0.4, 600.0),
+            ..Scan::of(6)
+        };
+        scan.run(&mut rig);
+        assert_eq!(captured(&rig), 3);
+    }
+
+    #[test]
+    fn failed_detection_asks_user() {
+        let mut rig = Rig::new(RigSpec {
+            pitch_steps: 1660,
+            undetectable: &[1],
+            ..Default::default()
+        });
+        let mut scan = Scan::of(3);
+        scan.run(&mut rig);
+        assert_eq!(scan.events.asked, [2]);
+        assert_eq!(captured(&rig), 3);
+    }
+
+    #[test]
+    fn manual_abort_stops_scan() {
+        let mut rig = Rig::new(RigSpec {
+            pitch_steps: 1660,
+            undetectable: &[1],
+            ..Default::default()
+        });
+        let mut scan = Scan::of(3);
+        scan.events.ask = Box::new(|_| false);
+        scan.run(&mut rig);
+        assert_eq!(captured(&rig), 1);
+    }
+
+    #[test]
+    fn large_slip_with_one_gap_in_view_asks_the_user() {
+        // The film slips 700 steps (~350 px) after the 2nd capture. Only one gap is in view and
+        // the frame could be on either side of it; the gap facing the center isn't proof (a bright
+        // stripe in a thin negative looks the same), so the scanner asks instead of guessing.
+        let mut rig = rig(1660, 6);
+        rig.on_capture(|n, rig| {
+            if n == 2 {
+                rig.film_pos += 700.0;
+            }
+        });
+        let state = rig.state.clone();
+        let mut scan = Scan::of(5);
+        scan.events.ask = Box::new(move |_| {
+            let mut rig = state.lock().unwrap(); // the user centers the frame by hand
+            rig.film_pos -= rig.nearest_offset() / rig.px_per_step;
+            true
+        });
+        let (_, tracker) = scan.run(&mut rig);
+        assert_eq!(scan.events.asked, [3]);
+        assert!(all_centered(&rig));
+        assert!((tracker.next_steps() - 1660).abs() <= 4);
+    }
+
+    #[test]
+    fn large_correction_not_recorded_in_pitch() {
+        // Both gaps in view: a slip is corrected without help, and not learned as the pitch.
+        let mut rig = Rig::new(RigSpec {
+            pitch_steps: 1660,
+            n_frames: 6,
+            frame_px: 600.0,
+            ..Default::default()
+        });
+        rig.on_capture(|n, rig| {
+            if n == 2 {
+                rig.film_pos += 400.0;
+            }
+        });
+        let mut scan = Scan {
+            cal: cal(0.5, 600.0),
+            ..Scan::of(5)
+        };
+        let (_, tracker) = scan.run(&mut rig);
+        assert!(scan.events.asked.is_empty());
+        assert!(all_centered(&rig));
+        assert!((tracker.next_steps() - 1660).abs() <= 4);
+    }
+
+    #[test]
+    fn blank_frame_mid_strip_is_skipped() {
+        // Framed tight enough that a blank frame fills the whole view: detection says "empty".
+        let mut rig = Rig::new(RigSpec {
+            px_per_step: 0.6,
+            pitch_steps: 1660,
+            frame_px: 900.0,
+            n_frames: 5,
+            blank: &[2],
+            ..Default::default()
+        });
+        let mut scan = Scan {
+            cal: cal(0.6, 900.0),
+            ..Scan::of(5)
+        };
+        scan.run(&mut rig);
+        assert_eq!(captured(&rig), 4);
+        assert!(all_centered(&rig));
+        assert!(scan.events.asked.is_empty());
+    }
+
+    #[test]
+    fn unconverged_frame_asks_user() {
+        // Stale calibration: corrections are a quarter of what's needed, never converges.
+        let mut rig = Rig::new(RigSpec {
+            pitch_steps: 1660,
+            n_frames: 1,
+            start_offset_px: 100.0,
+            ..Default::default()
+        });
+        let mut scan = Scan {
+            cal: cal(2.0, 772.0),
+            ..Scan::of(1)
+        };
+        scan.run(&mut rig);
+        assert_eq!(scan.events.asked, [1]);
+    }
+
+    #[test]
+    fn frame_button_press_is_warned() {
+        let mut rig = rig(1660, 3);
+        rig.on_capture(|n, rig| {
+            if n == 1 {
+                rig.button_presses += 1;
+            }
+        });
+        let mut scan = Scan::of(3);
+        scan.run(&mut rig);
+        assert!(scan.events.logs.iter().any(|m| m.contains("FRAME")));
+    }
+
+    #[test]
+    fn start_sets_file_numbering() {
+        let mut rig = rig(1660, 2);
+        let (names, _) = Scan {
+            start: 7,
+            ..Scan::of(2)
+        }
+        .run(&mut rig);
+        assert_eq!(names, ["roll_07.RAF", "roll_08.RAF"]);
+    }
+
+    #[test]
+    fn manual_alignment_is_reshot_before_keeping() {
+        // After the user jogs the film by hand, the last centering shot is stale:
+        // a fresh one must be taken before the frame is kept.
+        let mut rig = Rig::new(RigSpec {
+            pitch_steps: 1660,
+            undetectable: &[1],
+            ..Default::default()
+        });
+        let state = rig.state.clone();
+        let mut scan = Scan::of(3);
+        scan.events.ask = Box::new(move |_| {
+            state.lock().unwrap().events.push("ask");
+            true
+        });
+        scan.run(&mut rig);
+        let events = rig.state().events.clone();
+        let i = events.iter().position(|&e| e == "ask").unwrap();
+        assert_eq!(events[i..i + 3], ["ask", "preview", "capture"]);
+    }
+
+    #[test]
+    fn should_stop_ends_scan_between_frames() {
+        let mut rig = rig(1660, 5);
+        let state = rig.state.clone();
+        let mut scan = Scan::of(5);
+        scan.events.stop = Box::new(move || state.lock().unwrap().captured.len() >= 2);
+        scan.run(&mut rig);
+        assert_eq!(captured(&rig), 2);
+        assert_eq!(scan.events.logs.last().unwrap(), "stopped");
+    }
+
+    #[test]
+    fn should_stop_after_pause_skips_the_shot() {
+        let mut rig = Rig::new(RigSpec {
+            pitch_steps: 1660,
+            undetectable: &[1],
+            ..Default::default()
+        });
+        let stopped = std::cell::Cell::new(false);
+        let mut scan = Scan::of(3);
+        scan.events.ask = Box::new(|_| {
+            stopped.set(true);
+            true
+        });
+        scan.events.stop = Box::new(|| stopped.get());
+        scan.run(&mut rig);
+        assert_eq!(captured(&rig), 1);
+    }
+
+    #[test]
+    fn on_frame_reports_each_kept_frame() {
+        let mut rig = rig(1660, 3);
+        let mut scan = Scan::of(3);
+        scan.run(&mut rig);
+        assert_eq!(scan.events.frames, [(1, 1), (2, 1), (3, 1)]);
+    }
+
+    #[test]
+    fn logs_read_like_the_python_app() {
+        let mut rig = Rig::new(RigSpec {
+            pitch_steps: 1660,
+            n_frames: 2,
+            undetectable: &[1],
+            ..Default::default()
+        });
+        let mut scan = Scan::of(3);
+        scan.run(&mut rig);
+        assert_eq!(
+            scan.events.logs,
+            [
+                "frame 1: saved roll_01.RAF",
+                "frame 2: frame not found",
+                "frame 2: saved roll_02.RAF",
+                "frame 3: nothing here (blank frame?), looking one frame further",
+                "frame 3: no film in view, end of strip",
+            ]
+        );
+    }
+}

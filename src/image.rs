@@ -1,0 +1,234 @@
+//! Reading the camera's JPEGs the way the Python app did with Pillow.
+//!
+//! The detection thresholds are tuned to pixel values, so the picture handed to the
+//! detector has to be the one Pillow produced: the JPEG decoded at reduced size (Pillow's
+//! `draft`), luma only, then resized with Pillow's bicubic filter. tools/parity.py compares
+//! the two: the resize gives the same bytes as Pillow, the decode is within one level (1/255).
+use std::path::Path;
+
+use zune_jpeg::JpegDecoder;
+use zune_jpeg::errors::DecodeErrors;
+use zune_jpeg::zune_core::bytestream::ZCursor;
+use zune_jpeg::zune_core::colorspace::ColorSpace;
+use zune_jpeg::zune_core::options::DecoderOptions;
+
+use crate::{Error, Gray, Result};
+
+/// An 8-bit grayscale picture, rows top to bottom.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Luma {
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u8>,
+}
+
+impl Luma {
+    pub fn to_gray(&self) -> Gray {
+        Gray {
+            w: self.w,
+            h: self.h,
+            px: self.px.iter().map(|&v| v as f32 / 255.0).collect(),
+        }
+    }
+}
+
+/// The luma of a JPEG. With `at_least`, the picture comes back at 1/2, 1/4 or 1/8 of its
+/// size, as long as both sides stay at least that long: Pillow's `draft("L", (at_least,
+/// at_least))`.
+///
+/// libjpeg does that reduction inside the decoder, and what it computes there is the mean
+/// of each 2x2, 4x4 or 8x8 block of the full-size picture. So the picture is decoded whole
+/// and the blocks averaged. (jpeg-decoder can decode at reduced size, but it drops the
+/// terms that make it a mean and lands up to 4 levels away; this stays within 1.)
+pub fn jpeg_luma(data: &[u8], at_least: Option<usize>) -> std::result::Result<Luma, DecodeErrors> {
+    let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::Luma);
+    let mut decoder = JpegDecoder::new_with_options(ZCursor::new(data), options);
+    let px = decoder.decode()?;
+    let info = decoder.info().expect("decode succeeded");
+    let full = Luma {
+        w: info.width as usize,
+        h: info.height as usize,
+        px,
+    };
+    let reduce = match at_least
+        .filter(|&s| s > 0)
+        .map(|s| (full.w / s).min(full.h / s))
+    {
+        Some(8..) => 8,
+        Some(4..) => 4,
+        Some(2..) => 2,
+        _ => return Ok(full),
+    };
+    Ok(block_means(&full, reduce))
+}
+
+/// The mean of each n x n block, to the nearest level (halves to the even one, so the
+/// picture doesn't come out brighter overall).
+fn block_means(src: &Luma, n: usize) -> Luma {
+    let (w, h) = (src.w.div_ceil(n), src.h.div_ceil(n));
+    let mut px = Vec::with_capacity(w * h);
+    for by in 0..h {
+        let rows = by * n..((by + 1) * n).min(src.h);
+        for bx in 0..w {
+            let cols = bx * n..((bx + 1) * n).min(src.w);
+            let count = (rows.len() * cols.len()) as u32;
+            let sum: u32 = rows
+                .clone()
+                .flat_map(|y| &src.px[y * src.w..][cols.clone()])
+                .map(|&v| v as u32)
+                .sum();
+            let (mean, rest) = (sum / count, 2 * (sum % count));
+            let up = rest > count || (rest == count && mean % 2 == 1);
+            px.push((mean + up as u32) as u8);
+        }
+    }
+    Luma { w, h, px }
+}
+
+fn read_jpeg(path: &Path, at_least: Option<usize>) -> Result<Luma> {
+    let data = std::fs::read(path)?;
+    jpeg_luma(&data, at_least)
+        .map_err(|e| Error::Camera(format!("couldn't read the picture {}: {e}", path.display())))
+}
+
+/// A JPEG as a grayscale picture, at its own size.
+pub fn load_gray(path: &Path) -> Result<Gray> {
+    Ok(read_jpeg(path, None)?.to_gray())
+}
+
+/// A shot's JPEG scaled down to `analysis_width` for the detector.
+pub fn load_shot(path: &Path, analysis_width: usize) -> Result<Gray> {
+    let mut img = read_jpeg(path, Some(analysis_width))?; // fast scaled JPEG decode
+    if img.w > analysis_width {
+        let h = (img.h as f64 * analysis_width as f64 / img.w as f64).round_ties_even() as usize;
+        img = resize_bicubic(&img, analysis_width, h);
+    }
+    Ok(img.to_gray())
+}
+
+const PRECISION_BITS: u32 = 32 - 8 - 2;
+
+fn bicubic(x: f64) -> f64 {
+    const A: f64 = -0.5;
+    let x = x.abs();
+    if x < 1.0 {
+        ((A + 2.0) * x - (A + 3.0)) * x * x + 1.0
+    } else if x < 2.0 {
+        (((x - 5.0) * x + 8.0) * x - 4.0) * A
+    } else {
+        0.0
+    }
+}
+
+/// For each output pixel: the first input pixel it reads, and the fixed-point weights of
+/// that pixel and the ones after it.
+fn coefficients(in_size: usize, out_size: usize) -> Vec<(usize, Vec<i32>)> {
+    let scale = in_size as f64 / out_size as f64;
+    let filter_scale = scale.max(1.0);
+    let support = 2.0 * filter_scale;
+    (0..out_size)
+        .map(|i| {
+            let center = (i as f64 + 0.5) * scale;
+            let first = ((center - support + 0.5) as i64).max(0) as usize;
+            let end = ((center + support + 0.5) as i64).min(in_size as i64) as usize;
+            let weights: Vec<f64> = (first..end)
+                .map(|x| bicubic((x as f64 - center + 0.5) / filter_scale))
+                .collect();
+            let total: f64 = weights.iter().sum();
+            let fixed = weights
+                .iter()
+                .map(|&w| {
+                    let w = if total != 0.0 { w / total } else { w } * (1 << PRECISION_BITS) as f64;
+                    (if w < 0.0 { w - 0.5 } else { w + 0.5 }) as i32
+                })
+                .collect();
+            (first, fixed)
+        })
+        .collect()
+}
+
+fn clip8(sum: i32) -> u8 {
+    (sum >> PRECISION_BITS).clamp(0, 255) as u8
+}
+
+/// Pillow's `Image.resize` with its default (bicubic) filter, for 8-bit grayscale: the
+/// filter widens when shrinking, weights are fixed-point, columns are done before rows.
+pub fn resize_bicubic(src: &Luma, w: usize, h: usize) -> Luma {
+    const HALF: i32 = 1 << (PRECISION_BITS - 1);
+    let mut wide = vec![0u8; w * src.h];
+    if w == src.w {
+        wide.copy_from_slice(&src.px);
+    } else {
+        let coeffs = coefficients(src.w, w);
+        for y in 0..src.h {
+            let row = &src.px[y * src.w..(y + 1) * src.w];
+            for (x, (first, weights)) in coeffs.iter().enumerate() {
+                let sum = weights
+                    .iter()
+                    .zip(&row[*first..])
+                    .fold(HALF, |s, (&k, &v)| s + v as i32 * k);
+                wide[y * w + x] = clip8(sum);
+            }
+        }
+    }
+    if h == src.h {
+        return Luma { w, h, px: wide };
+    }
+    let mut out = vec![0u8; w * h];
+    for (y, (first, weights)) in coefficients(src.h, h).iter().enumerate() {
+        for x in 0..w {
+            let sum = weights
+                .iter()
+                .enumerate()
+                .fold(HALF, |s, (i, &k)| s + wide[(first + i) * w + x] as i32 * k);
+            out[y * w + x] = clip8(sum);
+        }
+    }
+    Luma { w, h, px: out }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn block_means_round_to_nearest_and_halves_to_even() {
+        let src = Luma {
+            w: 5,
+            h: 2,
+            px: vec![0, 1, 2, 2, 9, 0, 0, 2, 4, 10],
+        };
+        // means 0.25, 2.5, 9.5 (the last block is cut short by the edge)
+        assert_eq!(
+            block_means(&src, 2),
+            Luma {
+                w: 3,
+                h: 1,
+                px: vec![0, 2, 10]
+            }
+        );
+    }
+
+    #[test]
+    fn resize_keeps_a_flat_picture_flat() {
+        let src = Luma {
+            w: 1932,
+            h: 1288,
+            px: vec![200; 1932 * 1288],
+        };
+        let out = resize_bicubic(&src, 1024, 683);
+        assert_eq!((out.w, out.h), (1024, 683));
+        assert!(out.px.iter().all(|&v| v == 200));
+    }
+
+    #[test]
+    fn resize_matches_pillow_on_a_small_ramp() {
+        // Image.frombytes("L", (8, 2), bytes(range(0, 160, 10))).resize((4, 1)).tobytes()
+        let src = Luma {
+            w: 8,
+            h: 2,
+            px: (0..16).map(|i| i * 10).collect(),
+        };
+        assert_eq!(resize_bicubic(&src, 4, 1).px, [45, 65, 85, 105]);
+    }
+}
