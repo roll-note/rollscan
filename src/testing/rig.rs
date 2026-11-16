@@ -183,6 +183,14 @@ impl Rig {
         }
     }
 
+    /// A new hold on the rig's camera and Arduino.
+    pub fn connect(&self) -> (Box<dyn Camera>, Arduino) {
+        (
+            Box::new(FakeCamera(self.state.clone())),
+            fake_arduino(&self.state),
+        )
+    }
+
     /// What a session needs to find and connect to this rig.
     pub fn devices(&self, camera: bool, ports: Vec<Port>) -> Devices {
         let (for_camera, for_arduino) = (self.state.clone(), self.state.clone());

@@ -1,0 +1,1165 @@
+//! The app's web server: a small HTTP API over the Session, plus the page itself.
+//!
+//! Listens on 127.0.0.1 only: the app moves hardware and writes files, and has no login.
+use std::convert::Infallible;
+use std::fs::File;
+use std::future::IntoFuture;
+use std::io::{Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
+use std::time::{Duration, SystemTime};
+
+use axum::body::Body;
+use axum::extract::{Query, Request, State};
+use axum::http::{StatusCode, Uri, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post, put};
+use axum::{Json, Router};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+use tokio::sync::{mpsc, watch};
+
+use crate::session::{Devices, Refused, Session, iso_utc};
+use crate::settings::{SettingsStore, config_dir, expand_user, home, is_wsl};
+use crate::{Error, folders, process};
+
+pub const HOST: Ipv4Addr = Ipv4Addr::LOCALHOST;
+pub const ALLOWED_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
+pub const DEFAULT_PORT: u16 = 8765;
+/// Quit must not wait for open tabs' live-update connections.
+pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+const QUIT_DELAY: Duration = Duration::from_millis(300); // let the answer reach the page first
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+const MAX_POLL: f64 = 30.0;
+
+/// The page, built into the program.
+const PAGE: [(&str, &str, &[u8]); 7] = [
+    (
+        "index.html",
+        "text/html; charset=utf-8",
+        include_bytes!("film_scanner/app/static/index.html"),
+    ),
+    (
+        "app.js",
+        "text/javascript; charset=utf-8",
+        include_bytes!("film_scanner/app/static/app.js"),
+    ),
+    (
+        "style.css",
+        "text/css; charset=utf-8",
+        include_bytes!("film_scanner/app/static/style.css"),
+    ),
+    (
+        "tokens.css",
+        "text/css; charset=utf-8",
+        include_bytes!("film_scanner/app/static/tokens.css"),
+    ),
+    (
+        "fonts/geist-latin-wght-normal.woff2",
+        "font/woff2",
+        include_bytes!("film_scanner/app/static/fonts/geist-latin-wght-normal.woff2"),
+    ),
+    (
+        "fonts/geist-mono-latin-wght-normal.woff2",
+        "font/woff2",
+        include_bytes!("film_scanner/app/static/fonts/geist-mono-latin-wght-normal.woff2"),
+    ),
+    (
+        "fonts/OFL-Geist.txt",
+        "text/plain; charset=utf-8",
+        include_bytes!("film_scanner/app/static/fonts/OFL-Geist.txt"),
+    ),
+];
+
+/// The app's log file: a line when it starts, and what went wrong when something does.
+pub struct Log(Option<Mutex<File>>);
+
+impl Log {
+    /// Appends to `path`, or goes nowhere without one (or if the file can't be opened).
+    pub fn to(path: Option<&Path>) -> Log {
+        let open = |path: &Path| {
+            std::fs::create_dir_all(path.parent()?).ok()?;
+            File::options().create(true).append(true).open(path).ok()
+        };
+        Log(path.and_then(open).map(Mutex::new))
+    }
+
+    pub fn write(&self, level: &str, message: &str) {
+        if let Some(file) = &self.0 {
+            let mut file = file
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _ = writeln!(
+                file,
+                "{} {level} film-scanner: {message}",
+                iso_utc(SystemTime::now())
+            );
+        }
+    }
+}
+
+pub fn default_log_path() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        home().join("Library").join("Logs").join("film-scanner.log")
+    } else {
+        home()
+            .join(".local")
+            .join("state")
+            .join("film-scanner")
+            .join("app.log")
+    }
+}
+
+#[derive(Clone)]
+struct App {
+    session: Arc<Session>,
+    on_quit: Arc<dyn Fn() + Send + Sync>,
+    log: Arc<Log>,
+    wsl: bool,
+}
+
+/// One event as a line of the live-update stream.
+pub fn format_sse(event: &Value) -> String {
+    format!("id: {}\ndata: {event}\n\n", event["id"])
+}
+
+fn error(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "error": message }))).into_response()
+}
+
+/// The host of a URL or of a Host header, lowercase, without the port.
+fn hostname(value: &str) -> String {
+    let authority = value.split_once("//").map_or(value, |(_, rest)| rest);
+    let authority = authority.split(['/', '?', '#']).next().unwrap_or("");
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let host = match host.strip_prefix('[') {
+        Some(ipv6) => ipv6.split(']').next().unwrap_or(""),
+        None => host.split(':').next().unwrap_or(""),
+    };
+    host.to_lowercase()
+}
+
+/// Listening on 127.0.0.1 keeps other computers out, but any web page open in the
+/// browser could still send requests here (or reach it through DNS rebinding).
+/// Only the app's own page, served from this machine, may use it.
+async fn same_machine_only(request: Request, next: Next) -> Response {
+    let from_here = {
+        let header = |name| request.headers().get(name).and_then(|v| v.to_str().ok());
+        let allowed = |value: &str| ALLOWED_HOSTS.contains(&hostname(value).as_str());
+        allowed(header(header::HOST).unwrap_or("")) && header(header::ORIGIN).is_none_or(allowed)
+    };
+    if !from_here {
+        return error(
+            StatusCode::FORBIDDEN,
+            "Requests from other sites are not allowed",
+        );
+    }
+    next.run(request).await
+}
+
+impl App {
+    /// What went wrong, as the page shows it.
+    fn refusal(&self, refused: Refused) -> Response {
+        match refused {
+            Refused::Busy(message) | Refused::NotAvailable(message) => {
+                error(StatusCode::CONFLICT, &message)
+            }
+            Refused::Failed(Error::Invalid(message)) => error(StatusCode::BAD_REQUEST, &message),
+            Refused::Failed(e) => {
+                self.log.write("ERROR", &e.to_string());
+                error(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string())
+            }
+        }
+    }
+
+    /// Runs something that may take a while off the server's own threads; answers with
+    /// what it returns, or with what went wrong.
+    async fn answer<F>(self, work: F) -> Response
+    where
+        F: FnOnce(&App) -> Result<Value, Refused> + Send + 'static,
+    {
+        let done = tokio::task::spawn_blocking(move || match work(&self) {
+            Ok(value) => Json(value).into_response(),
+            Err(refused) => self.refusal(refused),
+        });
+        done.await.unwrap_or_else(|_| {
+            error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Something went wrong in the app",
+            )
+        })
+    }
+
+    /// Does something to the session, then answers with its new state.
+    async fn act<F>(self, action: F) -> Response
+    where
+        F: FnOnce(&Arc<Session>) -> Result<(), Refused> + Send + 'static,
+    {
+        self.answer(move |app| action(&app.session).map(|()| app.session.snapshot()))
+            .await
+    }
+
+    fn local_path(&self, text: &str) -> Result<PathBuf, Refused> {
+        Ok(folders::to_local_path(text, self.wsl, &process::run)?)
+    }
+}
+
+async fn put_settings(
+    State(app): State<App>,
+    Json(mut changes): Json<Map<String, Value>>,
+) -> Response {
+    app.act(move |session| {
+        if let Some(out_dir) = changes.get("out_dir") {
+            let typed = out_dir
+                .as_str()
+                .map_or_else(|| out_dir.to_string(), String::from);
+            let local = folders::to_local_path(&typed, is_wsl(), &process::run)?;
+            changes.insert("out_dir".into(), json!(local));
+        }
+        let port = changes.remove("port").filter(|port| !port.is_null());
+        if !changes.is_empty() {
+            session.store.update(&changes)?;
+        }
+        match port {
+            Some(port) => session.set_port(port.as_str().unwrap_or(&port.to_string())),
+            None => Ok(()),
+        }
+    })
+    .await
+}
+
+async fn set_port(State(app): State<App>, Json(body): Json<Value>) -> Response {
+    app.act(move |session| session.set_port(body["port"].as_str().unwrap_or("")))
+        .await
+}
+
+async fn move_film(State(app): State<App>, Json(body): Json<Value>) -> Response {
+    app.act(move |session| {
+        session.move_film(
+            body["size"].as_str().unwrap_or(""),
+            body["direction"].as_i64().unwrap_or(0),
+        )
+    })
+    .await
+}
+
+async fn image(State(app): State<App>) -> Response {
+    match app.session.latest_jpeg() {
+        Some(jpeg) => (
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            jpeg.to_vec(),
+        )
+            .into_response(),
+        None => error(StatusCode::NOT_FOUND, "No picture yet"),
+    }
+}
+
+#[derive(Deserialize)]
+struct After {
+    after: Option<u64>,
+    timeout: Option<f64>,
+}
+
+async fn poll(State(app): State<App>, Query(query): Query<After>) -> Response {
+    let timeout = Duration::from_secs_f64(query.timeout.unwrap_or(10.0).clamp(0.0, MAX_POLL));
+    app.answer(move |app| {
+        Ok(json!(
+            app.session.events_after(query.after.unwrap_or(0), timeout)
+        ))
+    })
+    .await
+}
+
+/// The lines of a live-update stream, as they come.
+struct Lines(mpsc::Receiver<String>);
+
+impl futures_core::Stream for Lines {
+    type Item = Result<String, Infallible>;
+
+    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.0.poll_recv(cx).map(|line| line.map(Ok))
+    }
+}
+
+async fn events(State(app): State<App>, Query(query): Query<After>) -> Response {
+    let (lines, stream) = mpsc::channel(8);
+    // Waiting for events blocks, so each open page gets a thread. It ends when the page goes.
+    std::thread::spawn(move || {
+        let mut last = query.after.unwrap_or(0);
+        loop {
+            let batch = app.session.events_after(last, KEEP_ALIVE);
+            let mut text = if batch.is_empty() {
+                ": keep-alive\n\n".to_string()
+            } else {
+                String::new()
+            };
+            for event in &batch {
+                last = event["id"].as_u64().unwrap_or(last);
+                text += &format_sse(event);
+            }
+            if lines.blocking_send(text).is_err() {
+                break;
+            }
+        }
+    });
+    let headers = [
+        (header::CONTENT_TYPE, "text/event-stream"),
+        (header::CACHE_CONTROL, "no-store"),
+    ];
+    (headers, Body::from_stream(Lines(stream))).into_response()
+}
+
+#[derive(Deserialize)]
+struct Folder {
+    path: Option<String>,
+}
+
+async fn list_folders(State(app): State<App>, Query(query): Query<Folder>) -> Response {
+    app.answer(move |app| {
+        let mut path = match &query.path {
+            Some(path) if !path.is_empty() => app.local_path(path)?,
+            _ => PathBuf::from(app.session.store.load().out_dir),
+        };
+        while !path.exists() && path.pop() {} // start from the closest folder that exists
+        Ok(folders::list_folders(&path)?)
+    })
+    .await
+}
+
+async fn create_folder(State(app): State<App>, Json(body): Json<Value>) -> Response {
+    app.answer(move |app| {
+        let (Some(path), Some(name)) = (body["path"].as_str(), body["name"].as_str()) else {
+            return Err(
+                Error::Invalid("a folder and a name for the new one are needed".into()).into(),
+            );
+        };
+        let new = folders::create_folder(&app.local_path(path)?, name)?;
+        Ok(folders::list_folders(new.parent().unwrap_or(&new))?)
+    })
+    .await
+}
+
+async fn open_folder(State(app): State<App>) -> Response {
+    app.answer(|app| {
+        let out = expand_user(&app.session.store.load().out_dir);
+        std::fs::create_dir_all(&out).map_err(Error::Io)?;
+        let argv =
+            folders::open_folder_command(&out, cfg!(target_os = "macos"), app.wsl, &process::run)?;
+        std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .spawn()
+            .map_err(Error::Io)?;
+        Ok(json!({ "opened": out }))
+    })
+    .await
+}
+
+async fn quit(State(app): State<App>) -> Response {
+    if !app.session.quit_allowed() {
+        return error(StatusCode::CONFLICT, "Stop the scan first");
+    }
+    tokio::spawn(async move {
+        tokio::time::sleep(QUIT_DELAY).await;
+        let _ = tokio::task::spawn_blocking(move || (app.on_quit)()).await;
+    });
+    Json(json!({ "quitting": true })).into_response()
+}
+
+async fn page(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let path = if path.is_empty() { "index.html" } else { path };
+    match PAGE.iter().find(|(name, ..)| *name == path) {
+        Some(&(_, kind, content)) => (
+            [
+                (header::CONTENT_TYPE, kind),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            content,
+        )
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, "Not Found").into_response(),
+    }
+}
+
+pub fn create_app(
+    session: Arc<Session>,
+    on_quit: Arc<dyn Fn() + Send + Sync>,
+    log: Arc<Log>,
+) -> Router {
+    let app = App {
+        session,
+        on_quit,
+        log,
+        wsl: is_wsl(),
+    };
+    let start = |operation: &'static str| {
+        post(move |State(app): State<App>| app.act(move |session| session.start(operation)))
+    };
+    Router::new()
+        .route(
+            "/api/ping",
+            get(|| async { Json(json!({ "app": "film-scanner" })) }),
+        )
+        .route(
+            "/api/state",
+            get(|State(app): State<App>| app.act(|_| Ok(()))),
+        )
+        .route("/api/settings", put(put_settings))
+        .route(
+            "/api/refresh",
+            post(|State(app): State<App>| app.act(|session| session.refresh())),
+        )
+        .route("/api/port", post(set_port))
+        .route("/api/calibrate", start("calibrate"))
+        .route("/api/test-shot", start("test_shot"))
+        .route("/api/transport-test", start("transport_test"))
+        .route("/api/scan/start", start("scan"))
+        .route(
+            "/api/scan/stop",
+            post(|State(app): State<App>| app.act(|session| session.stop())),
+        )
+        .route(
+            "/api/scan/shoot",
+            post(|State(app): State<App>| app.act(|session| session.shoot())),
+        )
+        .route("/api/move", post(move_film))
+        .route("/api/image.jpg", get(image))
+        .route("/api/events/poll", get(poll))
+        .route("/api/events", get(events))
+        .route("/api/folders", get(list_folders).post(create_folder))
+        .route("/api/open-folder", post(open_folder))
+        .route("/api/quit", post(quit))
+        .fallback(get(page))
+        .layer(middleware::from_fn(same_machine_only))
+        .with_state(app)
+}
+
+// ---------------------------------------------------------------------- running it
+
+/// Is the app already answering on this port?
+pub fn is_running(port: u16) -> bool {
+    let wait = Some(Duration::from_millis(500));
+    let ping = || -> std::io::Result<String> {
+        let mut stream = TcpStream::connect_timeout(
+            &SocketAddr::from((HOST, port)),
+            Duration::from_millis(500),
+        )?;
+        stream.set_read_timeout(wait)?;
+        stream.set_write_timeout(wait)?;
+        write!(
+            stream,
+            "GET /api/ping HTTP/1.1\r\nHost: {HOST}:{port}\r\nConnection: close\r\n\r\n"
+        )?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer)?;
+        Ok(answer)
+    };
+    let Ok(answer) = ping() else {
+        return false;
+    };
+    let body = answer
+        .find('{')
+        .zip(answer.rfind('}'))
+        .map(|(start, end)| &answer[start..=end]);
+    body.and_then(|body| serde_json::from_str::<Value>(body).ok())
+        .is_some_and(|v| v["app"] == "film-scanner")
+}
+
+pub fn open_in_browser(url: &str) {
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(opener).arg(url).spawn();
+}
+
+pub fn default_session() -> Arc<Session> {
+    let config = config_dir();
+    Session::new(
+        SettingsStore::new(config.join("settings.json")),
+        config.join("calibration.json"),
+        Devices::real(),
+    )
+}
+
+/// Serves the app on `listener` until Quit is pressed in the page, or Ctrl-C.
+pub fn serve(listener: TcpListener, session: Arc<Session>, log: Arc<Log>) -> std::io::Result<()> {
+    let (quit, quitting) = watch::channel(false);
+    let on_quit = {
+        let session = session.clone();
+        Arc::new(move || {
+            session.close();
+            let _ = quit.send(true);
+        })
+    };
+    let app = create_app(session, on_quit, log);
+    async fn stop_asked(mut quitting: watch::Receiver<bool>) {
+        tokio::select! {
+            _ = quitting.wait_for(|&quit| quit) => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+    }
+    listener.set_nonblocking(true)?;
+    tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(async {
+        let listener = tokio::net::TcpListener::from_std(listener)?;
+        let server = axum::serve(listener, app).with_graceful_shutdown(stop_asked(quitting.clone())).into_future();
+        tokio::select! {
+            served = server => served,
+            _ = async { stop_asked(quitting).await; tokio::time::sleep(SHUTDOWN_GRACE).await } => Ok(()),
+        }
+    })
+}
+
+/// What `run` needs from the outside world, so tests can stand in for it.
+pub struct Launch<'a> {
+    pub is_running: &'a (dyn Fn(u16) -> bool + Sync),
+    pub open_url: &'a (dyn Fn(&str) + Sync),
+    pub make_session: &'a (dyn Fn() -> Arc<Session> + Sync),
+}
+
+impl Launch<'_> {
+    pub const REAL: Launch<'static> = Launch {
+        is_running: &is_running,
+        open_url: &open_in_browser,
+        make_session: &default_session,
+    };
+}
+
+/// Starts the app and serves it until it is quit. The exit code.
+pub fn run(port: u16, open_browser: bool, log_path: Option<&Path>, launch: &Launch) -> i32 {
+    let url = format!("http://{HOST}:{port}/");
+    if (launch.is_running)(port) {
+        // already running (a second double-click): just show it again
+        if open_browser {
+            (launch.open_url)(&url);
+        }
+        return 0;
+    }
+
+    let log = Arc::new(Log::to(log_path));
+    let listener = match TcpListener::bind((HOST, port)) {
+        Ok(listener) => listener,
+        Err(e) => {
+            eprintln!("Can't start the app on {url}: {e}");
+            log.write("ERROR", &format!("can't listen on {url}: {e}"));
+            return 1;
+        }
+    };
+    let session = (launch.make_session)();
+    if let Err(e) = session.refresh() {
+        // the page shows what's missing; never fail to start
+        log.write("WARNING", &format!("first device check failed: {e}"));
+    }
+    log.write("INFO", &format!("film-scanner app on {url}"));
+    let served = std::thread::scope(|scope| {
+        if open_browser {
+            scope.spawn(|| (launch.open_url)(&url)); // the port is open already: the page will get its answer
+        }
+        serve(listener, session.clone(), log.clone())
+    });
+    session.close();
+    match served {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("The app stopped: {e}");
+            log.write("ERROR", &format!("the server stopped: {e}"));
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use axum::http::{Method, Request as HttpRequest};
+    use tower::ServiceExt;
+
+    use super::*;
+    use crate::session::State as Scanner;
+    use crate::session::tests::{Setup, scan_session, session_with, strip_of, wait_for};
+    use crate::testing::rig::{Rig, RigSpec};
+    use crate::testing::tmp_dir;
+
+    struct Client {
+        app: Router,
+        session: Arc<Session>,
+        quits: Arc<AtomicU32>,
+        runtime: tokio::runtime::Runtime,
+    }
+
+    struct Answer {
+        status: u16,
+        content_type: String,
+        body: Vec<u8>,
+    }
+
+    impl Answer {
+        fn json(&self) -> Value {
+            serde_json::from_slice(&self.body)
+                .unwrap_or_else(|_| panic!("{}", String::from_utf8_lossy(&self.body)))
+        }
+    }
+
+    impl Client {
+        fn new(session: Arc<Session>) -> Client {
+            let quits = Arc::new(AtomicU32::new(0));
+            let counted = quits.clone();
+            let on_quit = Arc::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            });
+            let app = create_app(session.clone(), on_quit, Arc::new(Log::to(None)));
+            let runtime = tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            Client {
+                app,
+                session,
+                quits,
+                runtime,
+            }
+        }
+
+        fn send(
+            &self,
+            method: Method,
+            path: &str,
+            body: Option<Value>,
+            headers: &[(&str, &str)],
+        ) -> Answer {
+            let mut request = HttpRequest::builder().method(method).uri(path);
+            if !headers
+                .iter()
+                .any(|(name, _)| name.eq_ignore_ascii_case("host"))
+            {
+                request = request.header("Host", "127.0.0.1:8765");
+            }
+            for (name, value) in headers {
+                request = request.header(*name, *value);
+            }
+            let body = match body {
+                Some(json) => {
+                    request = request.header("Content-Type", "application/json");
+                    Body::from(json.to_string())
+                }
+                None => Body::empty(),
+            };
+            self.runtime.block_on(async {
+                let response = self
+                    .app
+                    .clone()
+                    .oneshot(request.body(body).unwrap())
+                    .await
+                    .unwrap();
+                let content_type = response
+                    .headers()
+                    .get("content-type")
+                    .map(|v| v.to_str().unwrap().to_string());
+                Answer {
+                    status: response.status().as_u16(),
+                    content_type: content_type.unwrap_or_default(),
+                    body: axum::body::to_bytes(response.into_body(), usize::MAX)
+                        .await
+                        .unwrap()
+                        .to_vec(),
+                }
+            })
+        }
+
+        fn get(&self, path: &str) -> Answer {
+            self.send(Method::GET, path, None, &[])
+        }
+
+        fn post(&self, path: &str) -> Answer {
+            self.send(Method::POST, path, None, &[])
+        }
+
+        fn post_json(&self, path: &str, body: Value) -> Answer {
+            self.send(Method::POST, path, Some(body), &[])
+        }
+    }
+
+    fn client() -> (Client, Rig) {
+        let rig = Rig::new(RigSpec::default());
+        (Client::new(session_with(&rig, Setup::default()).0), rig)
+    }
+
+    fn client_without_camera() -> (Client, Rig) {
+        let rig = Rig::new(RigSpec::default());
+        (
+            Client::new(
+                session_with(
+                    &rig,
+                    Setup {
+                        camera: false,
+                        ..Default::default()
+                    },
+                )
+                .0,
+            ),
+            rig,
+        )
+    }
+
+    #[test]
+    fn ping() {
+        let answer = client().0.get("/api/ping");
+        assert_eq!(
+            (answer.status, answer.json()),
+            (200, json!({ "app": "film-scanner" }))
+        );
+        assert_eq!(answer.content_type, "application/json");
+    }
+
+    #[test]
+    fn state_snapshot() {
+        let state = client().0.get("/api/state").json();
+        assert_eq!(
+            (&state["state"], &state["arduino"]),
+            (&json!("idle"), &json!("/dev/ttyACM0"))
+        );
+        assert_eq!(state["settings"]["format"], "35mm");
+    }
+
+    #[test]
+    fn settings_put_validates() {
+        let (client, _) = client();
+        let put = |changes| client.send(Method::PUT, "/api/settings", Some(changes), &[]);
+        assert_eq!(
+            put(json!({ "film": "120" })).json()["settings"]["frame"],
+            "6x45"
+        );
+        let refused = put(json!({ "frame": "panoramic" }));
+        assert_eq!(refused.status, 400);
+        assert_eq!(
+            refused.json(),
+            json!({ "error": "'panoramic' is not a frame size for '120' film" })
+        );
+        let folder = put(json!({ "out_dir": " ~/somewhere ", "name": "trip" })).json();
+        assert_eq!(
+            folder["settings"]["out_dir"],
+            json!(home().join("somewhere"))
+        );
+        assert_eq!(folder["settings"]["name"], "trip");
+        assert_eq!(put(json!({ "zoom": 2 })).status, 400);
+    }
+
+    #[test]
+    fn port_can_be_set_through_the_settings_or_its_own_route() {
+        let (client, _) = client();
+        let put = client.send(
+            Method::PUT,
+            "/api/settings",
+            Some(json!({ "port": "/dev/ttyACM0", "frames": 12 })),
+            &[],
+        );
+        assert_eq!(
+            (put.status, &put.json()["settings"]["port"]),
+            (200, &json!("/dev/ttyACM0"))
+        );
+        assert_eq!(put.json()["settings"]["frames"], 12);
+        let posted = client.post_json("/api/port", json!({ "port": "/dev/ttyACM0" }));
+        assert_eq!(
+            (posted.status, &posted.json()["arduino"]),
+            (200, &json!("/dev/ttyACM0"))
+        );
+        assert_eq!(
+            client.post("/api/refresh").json()["arduino"],
+            "/dev/ttyACM0"
+        );
+    }
+
+    #[test]
+    fn transport_test_without_camera() {
+        let (client, rig) = client_without_camera();
+        assert_eq!(client.post("/api/transport-test").status, 200);
+        wait_for(&client.session, Scanner::Idle);
+        assert_eq!(rig.state().moves, [20, -20]);
+    }
+
+    #[test]
+    fn test_shot_without_camera_is_409_with_reason() {
+        let answer = client_without_camera().0.post("/api/test-shot");
+        assert_eq!(answer.status, 409);
+        assert_eq!(
+            answer.json(),
+            json!({ "error": "Connect the camera, then press Refresh" })
+        );
+    }
+
+    #[test]
+    fn second_operation_while_busy_is_refused() {
+        let rig = strip_of(3, &[1]);
+        let client = Client::new(scan_session(&rig, 3));
+        assert_eq!(client.post("/api/scan/start").json()["state"], "scanning");
+        wait_for(&client.session, Scanner::WaitingForUser);
+        assert_eq!(client.post("/api/transport-test").status, 409);
+        assert_eq!(client.get("/api/state").json()["waiting"]["n"], 2);
+        assert_eq!(client.post("/api/scan/shoot").status, 200);
+        wait_for(&client.session, Scanner::Idle);
+        assert_eq!(rig.state().captured.len(), 3);
+        assert_eq!(client.post("/api/scan/shoot").status, 409);
+    }
+
+    #[test]
+    fn quit_during_scan_is_refused() {
+        let rig = strip_of(3, &[1]);
+        let client = Client::new(scan_session(&rig, 3));
+        client.post("/api/scan/start");
+        wait_for(&client.session, Scanner::WaitingForUser);
+        let refused = client.post("/api/quit");
+        assert_eq!(
+            (refused.status, refused.json()),
+            (409, json!({ "error": "Stop the scan first" }))
+        );
+        client.post("/api/scan/stop");
+        wait_for(&client.session, Scanner::Idle);
+        let quitting = client.post("/api/quit");
+        assert_eq!(
+            (quitting.status, quitting.json()),
+            (200, json!({ "quitting": true }))
+        );
+        assert_eq!(client.quits.load(Ordering::SeqCst), 0); // not before the answer is on its way
+        std::thread::sleep(QUIT_DELAY * 3);
+        assert_eq!(client.quits.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn events_after_scan() {
+        let rig = strip_of(2, &[]);
+        let client = Client::new(scan_session(&rig, 2));
+        assert_eq!(client.get("/api/image.jpg").status, 404);
+        client.post("/api/scan/start");
+        wait_for(&client.session, Scanner::Idle);
+        let events = client.get("/api/events/poll?after=0&timeout=0").json();
+        let frames: Vec<&Value> = events
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|e| e["type"] == "frame")
+            .collect();
+        assert_eq!(frames.iter().map(|e| &e["n"]).collect::<Vec<_>>(), [1, 2]);
+        let last = events.as_array().unwrap().last().unwrap()["id"]
+            .as_u64()
+            .unwrap();
+        assert_eq!(
+            client
+                .get(&format!("/api/events/poll?after={last}&timeout=0.05"))
+                .json(),
+            json!([])
+        );
+        let image = client.get("/api/image.jpg?v=2");
+        assert_eq!(
+            (image.status, image.content_type.as_str(), &image.body[..2]),
+            (200, "image/jpeg", &[0xff, 0xd8][..])
+        );
+    }
+
+    #[test]
+    fn move_endpoint() {
+        let (client, rig) = client();
+        assert_eq!(
+            client
+                .post_json("/api/move", json!({ "size": "small", "direction": -1 }))
+                .status,
+            200
+        );
+        assert_eq!(rig.state().moves, [-20]);
+        assert_eq!(
+            client
+                .post_json("/api/move", json!({ "size": "huge", "direction": 1 }))
+                .status,
+            409
+        );
+        assert_eq!(
+            client
+                .post_json("/api/move", json!({ "size": "small" }))
+                .status,
+            409
+        );
+    }
+
+    #[test]
+    fn folder_browser() {
+        let (client, _) = client();
+        let dir = std::fs::canonicalize(tmp_dir()).unwrap();
+        std::fs::create_dir(dir.join("scans")).unwrap();
+        let listing = client
+            .get(&format!("/api/folders?path={}", dir.display()))
+            .json();
+        assert_eq!(
+            listing,
+            json!({ "path": dir, "parent": dir.parent(), "folders": ["scans"] })
+        );
+        let created = client
+            .post_json("/api/folders", json!({ "path": dir, "name": "roll42" }))
+            .json();
+        assert_eq!(created["folders"], json!(["roll42", "scans"]));
+        assert_eq!(
+            client
+                .post_json("/api/folders", json!({ "path": dir, "name": "a/b" }))
+                .status,
+            400
+        );
+        // with no folder asked for: the scans folder, or the closest one above it that exists
+        let default = client.get("/api/folders").json();
+        let out_dir = PathBuf::from(client.session.store.load().out_dir);
+        assert_eq!(
+            default["path"],
+            json!(std::fs::canonicalize(out_dir.parent().unwrap()).unwrap())
+        );
+    }
+
+    #[test]
+    fn events_are_written_as_a_stream_the_page_can_read() {
+        let event = json!({ "id": 3, "type": "log", "text": "hi" });
+        assert_eq!(
+            format_sse(&event),
+            "id: 3\ndata: {\"id\":3,\"text\":\"hi\",\"type\":\"log\"}\n\n"
+        );
+    }
+
+    #[test]
+    fn page_is_served() {
+        let (client, _) = client();
+        let page = client.get("/");
+        assert_eq!(
+            (page.status, page.content_type.as_str()),
+            (200, "text/html; charset=utf-8")
+        );
+        assert!(
+            String::from_utf8(page.body)
+                .unwrap()
+                .contains("Film Scanner")
+        );
+        for (path, kind) in [
+            ("/index.html", "text/html; charset=utf-8"),
+            ("/app.js", "text/javascript; charset=utf-8"),
+            ("/style.css", "text/css; charset=utf-8"),
+            ("/tokens.css", "text/css; charset=utf-8"),
+            ("/fonts/geist-latin-wght-normal.woff2", "font/woff2"),
+            ("/fonts/geist-mono-latin-wght-normal.woff2", "font/woff2"),
+        ] {
+            let file = client.get(path);
+            assert_eq!(
+                (file.status, file.content_type.as_str()),
+                (200, kind),
+                "{path}"
+            );
+            assert!(!file.body.is_empty());
+        }
+        assert_eq!(client.get("/nothing.html").status, 404);
+        assert_eq!(client.get("/api/nothing").status, 404);
+    }
+
+    #[test]
+    fn every_file_the_page_asks_for_is_built_in() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/film_scanner/app/static");
+        let mut on_disk = Vec::new();
+        for folder in [dir.clone(), dir.join("fonts")] {
+            for entry in std::fs::read_dir(folder)
+                .unwrap()
+                .flatten()
+                .filter(|e| e.path().is_file())
+            {
+                on_disk.push(
+                    entry
+                        .path()
+                        .strip_prefix(&dir)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+        on_disk.sort();
+        let mut built_in: Vec<&str> = PAGE.iter().map(|(name, ..)| *name).collect();
+        built_in.sort();
+        assert_eq!(built_in, on_disk);
+    }
+
+    #[test]
+    fn foreign_origin_refused() {
+        let (client, rig) = client();
+        let answer = client.send(
+            Method::POST,
+            "/api/transport-test",
+            None,
+            &[("Origin", "http://evil.example")],
+        );
+        assert_eq!(answer.status, 403);
+        assert_eq!(
+            answer.json(),
+            json!({ "error": "Requests from other sites are not allowed" })
+        );
+        assert!(rig.state().moves.is_empty());
+        assert_eq!(
+            client
+                .send(Method::GET, "/", None, &[("Origin", "null")])
+                .status,
+            403
+        );
+    }
+
+    #[test]
+    fn foreign_host_refused() {
+        let (client, _) = client();
+        for host in [
+            "evil.example:8765",
+            "127.0.0.1.evil.example",
+            "192.168.1.20:8765",
+            "",
+        ] {
+            assert_eq!(
+                client
+                    .send(Method::GET, "/api/state", None, &[("Host", host)])
+                    .status,
+                403,
+                "{host}"
+            );
+        }
+        assert_eq!(
+            client
+                .send(Method::GET, "/api/state", None, &[("Host", "LOCALHOST")])
+                .status,
+            200
+        );
+    }
+
+    #[test]
+    fn page_origin_allowed() {
+        let (client, _) = client();
+        let answer = client.send(
+            Method::POST,
+            "/api/transport-test",
+            None,
+            &[("Origin", "http://localhost:8765")],
+        );
+        assert_eq!(answer.status, 200);
+        wait_for(&client.session, Scanner::Idle);
+    }
+
+    #[test]
+    fn hostnames() {
+        for (value, host) in [
+            ("127.0.0.1:8765", "127.0.0.1"),
+            ("http://LocalHost:8765/page?x=1", "localhost"),
+            ("https://user@evil.example", "evil.example"),
+            ("[::1]:8765", "::1"),
+            ("null", "null"),
+            ("", ""),
+        ] {
+            assert_eq!(hostname(value), host, "{value}");
+        }
+    }
+
+    #[test]
+    fn second_launch_opens_browser_instead_of_starting() {
+        let opened = Mutex::new(Vec::new());
+        let launch = Launch {
+            is_running: &|_| true,
+            open_url: &|url| opened.lock().unwrap().push(url.to_string()),
+            make_session: &|| panic!("a second app must not be started"),
+        };
+        let log = tmp_dir().join("app.log");
+        assert_eq!(run(8765, true, Some(&log), &launch), 0);
+        assert_eq!(*opened.lock().unwrap(), ["http://127.0.0.1:8765/"]);
+        assert_eq!(run(8765, false, Some(&log), &launch), 0);
+        assert_eq!(opened.lock().unwrap().len(), 1);
+        assert!(!log.exists());
+    }
+
+    /// One request over a real connection; the answer up to and including `until`.
+    fn over_tcp(port: u16, request: &str, until: &str) -> String {
+        let mut stream = TcpStream::connect((HOST, port)).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(
+            stream,
+            "{request} HTTP/1.1\r\nHost: {HOST}:{port}\r\nContent-Length: 0\r\n\r\n"
+        )
+        .unwrap();
+        let mut answer = Vec::new();
+        let mut byte = [0];
+        while !String::from_utf8_lossy(&answer).contains(until)
+            && stream.read(&mut byte).is_ok_and(|n| n == 1)
+        {
+            answer.push(byte[0]);
+        }
+        std::mem::forget(stream); // left open, like a page that is still showing
+        String::from_utf8_lossy(&answer).into_owned()
+    }
+
+    #[test]
+    fn serves_on_this_machine_only_and_quit_does_not_wait_for_open_pages() {
+        let rig = Rig::new(RigSpec::default());
+        let dir = tmp_dir();
+        let listener = TcpListener::bind((HOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        assert!(!is_running(port));
+
+        let session = session_with(&rig, Setup::default()).0;
+        let opened = Mutex::new(Vec::new());
+        let log = dir.join("logs").join("app.log");
+        let started = std::time::Instant::now();
+        let record = |url: &str| opened.lock().unwrap().push(url.to_string());
+        let same_session = || session.clone();
+        let launch = Launch {
+            is_running: &is_running,
+            open_url: &record,
+            make_session: &same_session,
+        };
+        std::thread::scope(|scope| {
+            let app = scope.spawn(|| run(port, true, Some(&log), &launch));
+            while !is_running(port) {
+                assert!(
+                    started.elapsed() < Duration::from_secs(10),
+                    "the app never answered"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let listening = TcpStream::connect((HOST, port))
+                .unwrap()
+                .peer_addr()
+                .unwrap();
+            assert!(listening.ip().is_loopback());
+            // a page with its live updates open
+            let stream = over_tcp(port, "GET /api/events?after=0", "id: 1\ndata: {");
+            assert!(stream.starts_with("HTTP/1.1 200 OK"), "{stream}");
+            assert!(
+                stream.contains("text/event-stream") && stream.contains("id: 1\ndata: {"),
+                "{stream}"
+            );
+            let quit_at = std::time::Instant::now();
+            assert!(over_tcp(port, "POST /api/quit", "quitting").contains("200 OK"));
+            assert_eq!(app.join().unwrap(), 0);
+            assert!(
+                quit_at.elapsed() < SHUTDOWN_GRACE + Duration::from_secs(2),
+                "{:?}",
+                quit_at.elapsed()
+            );
+        });
+        assert!(!is_running(port));
+        assert_eq!(
+            *opened.lock().unwrap(),
+            [format!("http://127.0.0.1:{port}/")]
+        );
+        let logged = std::fs::read_to_string(&log).unwrap();
+        assert!(logged.trim_end().ends_with(&format!(
+            "INFO film-scanner: film-scanner app on http://127.0.0.1:{port}/"
+        )));
+    }
+}

@@ -3,12 +3,15 @@
 pub mod arduino;
 pub mod camera;
 pub mod centering;
+pub mod cli;
 pub mod detect;
 pub mod devices;
+pub mod folders;
 pub mod formats;
 pub mod image;
 pub mod operations;
 pub mod process;
+pub mod server;
 pub mod session;
 pub mod settings;
 

@@ -116,6 +116,51 @@ impl Rgb {
             .map_err(|e| Error::Io(std::io::Error::other(e)))?;
         Ok(jpeg)
     }
+
+    /// As a PNG file, pixels stored as they are (no compression: it is a picture to look
+    /// at once, and this is all the format asks for).
+    pub fn to_png(&self) -> Vec<u8> {
+        fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+            png.extend((data.len() as u32).to_be_bytes());
+            let start = png.len();
+            png.extend(kind);
+            png.extend(data);
+            let mut crc = u32::MAX;
+            for &byte in &png[start..] {
+                crc ^= byte as u32;
+                for _ in 0..8 {
+                    crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+                }
+            }
+            png.extend((!crc).to_be_bytes());
+        }
+        let mut raw = Vec::with_capacity(self.px.len() + self.h);
+        for row in self.px.chunks(self.w * 3) {
+            raw.push(0); // this row is not filtered
+            raw.extend(row);
+        }
+        let mut data = vec![0x78, 0x01]; // zlib
+        let blocks = raw.chunks(0xFFFF).count();
+        for (i, block) in raw.chunks(0xFFFF).enumerate() {
+            data.push((i + 1 == blocks) as u8); // last block?
+            data.extend((block.len() as u16).to_le_bytes());
+            data.extend((!(block.len() as u16)).to_le_bytes());
+            data.extend(block);
+        }
+        let (a, b) = raw.iter().fold((1u32, 0u32), |(a, b), &v| {
+            ((a + v as u32) % 65521, (b + a + v as u32) % 65521)
+        });
+        data.extend((b << 16 | a).to_be_bytes()); // Adler-32 of the pixels
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut header = Vec::new();
+        header.extend((self.w as u32).to_be_bytes());
+        header.extend((self.h as u32).to_be_bytes());
+        header.extend([8, 2, 0, 0, 0]); // 8 bits a channel, RGB
+        chunk(&mut png, b"IHDR", &header);
+        chunk(&mut png, b"IDAT", &data);
+        chunk(&mut png, b"IEND", &[]);
+        png
+    }
 }
 
 const RED: [u8; 3] = [255, 0, 0];

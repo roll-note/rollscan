@@ -195,7 +195,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// A time as the page reads it (ISO 8601, UTC).
-fn iso_utc(time: SystemTime) -> String {
+pub(crate) fn iso_utc(time: SystemTime) -> String {
     let secs = time
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
@@ -216,9 +216,10 @@ fn iso_utc(time: SystemTime) -> String {
     };
     let year = year_of_era + era * 400 + i64::from(month <= 2);
     format!(
-        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:00Z",
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
         rest / 3600,
-        rest % 3600 / 60
+        rest % 3600 / 60,
+        rest % 60
     )
 }
 
@@ -783,14 +784,14 @@ impl ScanEvents for ScanReport<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::time::Instant;
 
     use super::*;
     use crate::testing::rig::{Rig, RigSpec};
     use crate::testing::tmp_dir;
 
-    fn arduino_port() -> Vec<Port> {
+    pub(crate) fn arduino_port() -> Vec<Port> {
         vec![Port {
             device: "/dev/ttyACM0".into(),
             description: "Arduino Uno".into(),
@@ -798,11 +799,11 @@ mod tests {
         }]
     }
 
-    struct Setup {
-        camera: bool,
-        ports: Vec<Port>,
-        calibrated: Option<&'static str>,
-        settings: Value,
+    pub(crate) struct Setup {
+        pub camera: bool,
+        pub ports: Vec<Port>,
+        pub calibrated: Option<&'static str>,
+        pub settings: Value,
     }
 
     impl Default for Setup {
@@ -816,7 +817,7 @@ mod tests {
         }
     }
 
-    fn session_with(rig: &Rig, setup: Setup) -> (Arc<Session>, PathBuf) {
+    pub(crate) fn session_with(rig: &Rig, setup: Setup) -> (Arc<Session>, PathBuf) {
         let dir = tmp_dir();
         let store = SettingsStore::new(dir.join("settings.json"));
         let mut settings = setup.settings;
@@ -836,12 +837,12 @@ mod tests {
         (session, dir)
     }
 
-    fn session(rig: &Rig) -> Arc<Session> {
+    pub(crate) fn session(rig: &Rig) -> Arc<Session> {
         session_with(rig, Setup::default()).0
     }
 
     /// A session about to scan `frames` frames.
-    fn scan_session(rig: &Rig, frames: u32) -> Arc<Session> {
+    pub(crate) fn scan_session(rig: &Rig, frames: u32) -> Arc<Session> {
         session_with(
             rig,
             Setup {
@@ -852,7 +853,7 @@ mod tests {
         .0
     }
 
-    fn strip_of(n_frames: usize, undetectable: &'static [usize]) -> Rig {
+    pub(crate) fn strip_of(n_frames: usize, undetectable: &'static [usize]) -> Rig {
         Rig::new(RigSpec {
             n_frames,
             undetectable,
@@ -860,7 +861,7 @@ mod tests {
         })
     }
 
-    fn wait_for(s: &Session, state: State) {
+    pub(crate) fn wait_for(s: &Session, state: State) {
         let end = Instant::now() + Duration::from_secs(10);
         while s.state() != state {
             assert!(
@@ -881,7 +882,7 @@ mod tests {
         }
     }
 
-    fn captured(rig: &Rig) -> usize {
+    pub(crate) fn captured(rig: &Rig) -> usize {
         rig.state().captured.len()
     }
 
@@ -926,8 +927,8 @@ mod tests {
             })
         );
         assert_eq!(
-            (date.len(), &date[4..5], &date[10..11], &date[16..]),
-            (20, "-", "T", ":00Z")
+            (date.len(), &date[4..5], &date[10..11], &date[19..]),
+            (20, "-", "T", "Z")
         );
         let events = s.events_after(0, Duration::ZERO);
         assert_eq!(
@@ -942,9 +943,9 @@ mod tests {
     fn dates_are_written_as_the_page_reads_them() {
         let at = |secs| iso_utc(UNIX_EPOCH + Duration::from_secs(secs));
         assert_eq!(at(0), "1970-01-01T00:00:00Z");
-        assert_eq!(at(951_782_399), "2000-02-28T23:59:00Z");
+        assert_eq!(at(951_782_399), "2000-02-28T23:59:59Z");
         assert_eq!(at(951_782_400), "2000-02-29T00:00:00Z");
-        assert_eq!(at(1_794_839_130), "2026-11-16T14:25:00Z");
+        assert_eq!(at(1_794_839_130), "2026-11-16T14:25:30Z");
     }
 
     #[test]
