@@ -111,6 +111,9 @@ looked at and didn't use, and the green lines are the frame's edges and center.
 ### Frames come out slightly off-center
 
 - Re-run `calibrate` after any change to the lens, camera height or magnification.
+- Calibrating twice should give nearly the same numbers. If the pixels per motor step
+  change by more than a percent or two from one time to the next, the film is slipping
+  or catching somewhere between the motor and the camera.
 - The first frames of a roll are the least accurate while the scanner learns your
   camera's frame spacing.
 

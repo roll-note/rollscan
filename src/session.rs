@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use crate::arduino::{Arduino, BACKLASH};
+use crate::arduino::Arduino;
 use crate::camera::{Camera, Gphoto2ShotCamera};
 use crate::centering::{Calibration, CenterResult, PitchTracker, ScanEvents, ScanJob, scan_strip};
 use crate::detect::{Detection, Status};
@@ -569,21 +569,16 @@ impl Session {
         match op {
             Operation::Calibrate => {
                 let format = s.format();
-                let cal = operations::calibrate(
-                    camera,
-                    arduino,
-                    s.polarity,
-                    Some(&format),
-                    CAL_STEPS,
-                    BACKLASH,
-                )?;
+                let cal =
+                    operations::calibrate(camera, arduino, s.polarity, Some(&format), CAL_STEPS)?;
                 cal.save(&self.cal_path)?;
                 let width = cal
                     .frame_width_px
                     .map_or(String::new(), |w| format!(", frames {w:.0} px wide"));
                 self.log(&format!(
-                    "Calibrated for {format}: {:.3} px per motor step{width}.",
-                    cal.px_per_step
+                    "Calibrated for {format}: {:.3} px per motor step{width}, play {} steps.",
+                    cal.px_per_step,
+                    cal.play_steps.unwrap_or(0)
                 ));
             }
             Operation::TestShot => {
@@ -614,7 +609,7 @@ impl Session {
                     out_dir: &out,
                     name: &s.name,
                     polarity: s.polarity,
-                    backlash: BACKLASH,
+                    backlash: cal.backlash(),
                     start: s.start,
                 };
                 let mut tracker = PitchTracker::new(format.pitch_steps());
@@ -843,6 +838,7 @@ pub(crate) mod tests {
                 frame_width_px: Some(772.0),
                 format: Some(format.into()),
                 gap_px: None,
+                play_steps: None,
             };
             cal.save(&cal_path).unwrap();
         }
@@ -1034,7 +1030,7 @@ pub(crate) mod tests {
             .collect();
         assert!(
             texts.contains(&json!(
-                "Calibrated for 35mm: 0.500 px per motor step, frames 772 px wide."
+                "Calibrated for 35mm: 0.500 px per motor step, frames 772 px wide, play 6 steps."
             )),
             "{texts:?}"
         );

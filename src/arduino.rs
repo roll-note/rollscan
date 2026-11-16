@@ -12,7 +12,8 @@ impl<T: Read + Write + Send> Serial for T {}
 pub const BAUD_RATE: u32 = 9600;
 pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(30); // longest wait for OK after a move
 pub const BOOT_WAIT: Duration = Duration::from_secs(2);
-pub const BACKLASH: i64 = 30; // gear backlash take-up, steps
+pub const BACKLASH: i64 = 30; // gear backlash take-up, steps, when the play hasn't been measured
+pub const TAKE_UP_STEPS: i64 = 100; // a move forwards longer than any play, to start from a known state
 
 pub struct Arduino {
     serial: Box<dyn Serial>,

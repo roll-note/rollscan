@@ -17,27 +17,45 @@ class CalibrationError(RuntimeError):
     pass
 
 
-def calibrate(camera, arduino, polarity: str, fmt_key: str | None, steps: int = 200,
-              backlash: int = 30) -> Calibration:
-    """Measure how far the picture moves per motor step, for the format being scanned."""
-    # Take up the play in the gears and the sprocket first. If the film last moved backwards
-    # (the motor test ends that way), the first steps forwards would move nothing, and the
-    # scale would come out too small: 7% on the real scanner.
-    arduino.move(-backlash)
-    arduino.move(backlash)
-    a = camera.preview()
-    arduino.move_settled(steps, backlash)
-    b = camera.preview()
+TAKE_UP_STEPS = 100       # a move forwards longer than any play, to start from a known state
+
+
+def _shift_between(a: np.ndarray, b: np.ndarray, polarity: str) -> float:
+    """How far the picture moved between two shots. Measured on the whole picture; a frame
+    found whole in both, at the same width, is the same film seen twice and is more exact
+    than that under an uneven backlight."""
     da, db = detect_frame(a, polarity), detect_frame(b, polarity)
-    if da.status == "ok" and db.status == "ok":
-        shift = db.offset_px - da.offset_px      # frame edges: not fooled by uneven backlight
-    else:
-        shift = measure_shift(a, b)
+    if da.status == "ok" and db.status == "ok" and abs(da.frame_width_px - db.frame_width_px) <= 2:
+        return db.offset_px - da.offset_px
+    return measure_shift(a, b)
+
+
+def calibrate(camera, arduino, polarity: str, fmt_key: str | None, steps: int = 200) -> Calibration:
+    """Measure how far the picture moves per motor step, for the format being scanned, and
+    how much play there is between the motor and the film."""
+    # Forwards first, further than any play in the gears and the sprocket: if the film last
+    # moved backwards (the motor test ends that way), the first steps forwards move nothing,
+    # and the scale would come out too small (5 to 11% on the real scanner).
+    arduino.move(TAKE_UP_STEPS)
+    a = camera.preview()
+    arduino.move(steps)
+    b = camera.preview()
+    shift = _shift_between(a, b, polarity)
     if abs(shift) < MIN_CAL_SHIFT_PX:
         raise CalibrationError(
             f"The picture only moved {shift:.1f} px for {steps} motor steps. "
             "Is film loaded and the motor turning? Calibration not saved.")
     px_per_step = shift / steps
+
+    # The same distance backwards: what the picture comes back short of it is the play.
+    arduino.move(-steps)
+    c = camera.preview()
+    came_back = abs(_shift_between(b, c, polarity) / px_per_step)
+    play_steps = int(min(max(round(steps - came_back), 0), steps))
+    # Leave the play taken up, as every move of a scan does.
+    arduino.move(-TAKE_UP_STEPS)
+    arduino.move(TAKE_UP_STEPS)
+
     gap_px = None
     if fmt_key in FORMATS:
         # The format says how wide a frame and a gap are; the scale just measured turns that
@@ -47,12 +65,11 @@ def calibrate(camera, arduino, polarity: str, fmt_key: str | None, steps: int = 
         px_per_mm = abs(px_per_step) * fmt.steps_per_mm
         frame_width_px = px_per_mm * fmt.frame_mm
         gap_px = px_per_mm * (fmt.pitch_mm - fmt.frame_mm)
-    elif da.status == "ok":
-        frame_width_px = da.frame_width_px
     else:
-        frame_width_px = None
+        seen = detect_frame(a, polarity)
+        frame_width_px = seen.frame_width_px if seen.status == "ok" else None
     return Calibration(px_per_step=px_per_step, frame_width_px=frame_width_px, format=fmt_key,
-                       gap_px=gap_px)
+                       gap_px=gap_px, play_steps=play_steps)
 
 
 def test_shot(camera, polarity: str, cal: Calibration | None) -> tuple[np.ndarray, Detection]:

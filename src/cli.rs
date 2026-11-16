@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 
-use crate::arduino::{Arduino, BACKLASH};
+use crate::arduino::Arduino;
 use crate::camera::{Camera, Gphoto2ShotCamera};
 use crate::centering::{Calibration, PitchTracker, ScanEvents, ScanJob, scan_strip};
 use crate::detect::Polarity;
@@ -24,9 +24,9 @@ struct Args {
     /// negative film or slides
     #[arg(long, global = true, default_value = "negative", value_parser = ["negative", "positive"])]
     polarity: String,
-    /// gear backlash take-up, steps
-    #[arg(long, global = true, default_value_t = BACKLASH)]
-    backlash: i64,
+    /// gear backlash take-up, steps [default: from the calibration, or 30]
+    #[arg(long, global = true)]
+    backlash: Option<i64>,
     /// serve the app's page without opening a window, to open in a browser
     #[arg(long, global = true)]
     no_window: bool,
@@ -229,7 +229,6 @@ fn run_command(
                 polarity,
                 format.as_deref(),
                 *steps,
-                args.backlash,
             ) {
                 Ok(cal) => cal,
                 Err(crate::Error::Calibration(why)) => {
@@ -245,8 +244,9 @@ fn run_command(
             let saved = cli.cal_path.display();
             writeln!(
                 cli.out,
-                "Saved {saved}: {:.4} px/step, frame width {width} px",
-                cal.px_per_step
+                "Saved {saved}: {:.4} px/step, frame width {width} px, play {} steps",
+                cal.px_per_step,
+                cal.play_steps.unwrap_or(0)
             )?;
         }
         Command::Preview { out } => {
@@ -280,7 +280,7 @@ fn run_command(
                 out_dir: out,
                 name,
                 polarity,
-                backlash: args.backlash,
+                backlash: args.backlash.unwrap_or(cal.backlash()),
                 start: *start,
             };
             let mut tracker = PitchTracker::new(format.pitch_steps());
@@ -343,6 +343,7 @@ mod tests {
             frame_width_px: Some(772.0),
             format: None,
             gap_px: None,
+            play_steps: None,
         }
         .save(&cal)
         .unwrap();
@@ -409,7 +410,7 @@ mod tests {
             out.starts_with(&format!("Saved {}: 0.5", cal.display())),
             "{out}"
         );
-        assert!(out.trim_end().ends_with(".0 px"), "{out}");
+        assert!(out.trim_end().ends_with(" px, play 6 steps"), "{out}");
     }
 
     #[test]
@@ -430,7 +431,7 @@ mod tests {
             Calibration::load(&cal).unwrap().format.as_deref(),
             Some("6x6")
         );
-        assert_eq!(rig.state().moves, [-30, 30, 100]); // the play is taken up first
+        assert_eq!(rig.state().moves, [100, 100, -100, -100, 100]); // take up, measure, come back, take up
     }
 
     #[test]

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::arduino::Arduino;
+use crate::arduino::{Arduino, BACKLASH};
 use crate::camera::Camera;
 use crate::detect::{Detection, Polarity, Status, detect_frame};
 use crate::formats::Format;
@@ -18,9 +18,18 @@ pub struct Calibration {
     pub format: Option<String>, // the format it was made for (35mm, 6x7...)
     #[serde(default)]
     pub gap_px: Option<f64>, // width of the gap between two frames in the preview
+    #[serde(default)]
+    pub play_steps: Option<i64>, // steps the motor turns before the film follows, on reversing
 }
 
 impl Calibration {
+    /// How far a move backwards overshoots before coming forwards again, so the play in the
+    /// gears and the sprocket is taken up: half as much again as the play measured.
+    pub fn backlash(&self) -> i64 {
+        self.play_steps
+            .map_or(BACKLASH, |play| (play * 3 / 2).max(BACKLASH))
+    }
+
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
@@ -257,7 +266,6 @@ pub fn scan_strip(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arduino::BACKLASH;
     use crate::detect::Polarity::Negative;
     use crate::formats;
     use crate::testing::rig::{Rig, RigSpec};
@@ -269,6 +277,7 @@ mod tests {
             frame_width_px: Some(frame_width_px),
             format: None,
             gap_px: None,
+            play_steps: None,
         }
     }
 
@@ -379,6 +388,7 @@ mod tests {
             frame_width_px: None,
             format: Some("6x7".into()),
             gap_px: None,
+            play_steps: None,
         };
         assert_eq!(Calibration::load(&path).unwrap(), expected);
         std::fs::write(&path, "{\"px_per_step\": 0.5}").unwrap();
@@ -453,7 +463,7 @@ mod tests {
                 out_dir: &out_dir,
                 name: "roll",
                 polarity: Negative,
-                backlash: BACKLASH,
+                backlash: self.cal.backlash(),
                 start: self.start,
             };
             let paths = scan_strip(
@@ -510,6 +520,32 @@ mod tests {
                 "roll_05.RAF"
             ]
         );
+        assert!(scan.events.asked.is_empty());
+    }
+
+    #[test]
+    fn more_play_than_the_usual_take_up_is_no_trouble_once_measured() {
+        // The real scanner has more play between motor and film than the 30 steps taken up
+        // by default: calibration measures it, and backward corrections overshoot by more.
+        let mut rig = Rig::new(RigSpec {
+            slop: 45,
+            pitch_steps: 1660,
+            n_frames: 4,
+            start_offset_px: -60.0,
+            ..Default::default()
+        });
+        let known = Calibration {
+            play_steps: Some(45),
+            ..default_cal()
+        };
+        assert_eq!(known.backlash(), 67);
+        let mut scan = Scan {
+            cal: known,
+            ..Scan::of(4)
+        };
+        scan.run(&mut rig);
+        assert_eq!(captured(&rig), 4);
+        assert!(all_centered(&rig));
         assert!(scan.events.asked.is_empty());
     }
 

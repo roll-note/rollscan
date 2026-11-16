@@ -1,7 +1,7 @@
 //! What the scanner can do, shared by the command line and the app.
 use std::path::{Path, PathBuf};
 
-use crate::arduino::Arduino;
+use crate::arduino::{Arduino, TAKE_UP_STEPS};
 use crate::camera::{Camera, files_of};
 use crate::centering::Calibration;
 use crate::detect::{Detection, Polarity, Status, detect_frame, measure_shift};
@@ -12,32 +12,48 @@ pub const MIN_CAL_SHIFT_PX: f64 = 10.0;
 pub const CAL_STEPS: i64 = 200; // how far calibration moves the film between its two shots
 pub const NUDGE_STEPS: i64 = 20; // same as the firmware's + / - (about 0.5 mm of film)
 
-/// Measure how far the picture moves per motor step, for the format being scanned.
+/// How far the picture moved between two shots. Measured on the whole picture; a frame
+/// found whole in both, at the same width, is the same film seen twice and is more exact
+/// than that under an uneven backlight.
+fn shift_between(a: &Gray, b: &Gray, polarity: Polarity) -> f64 {
+    let (da, db) = (
+        detect_frame(a, polarity, None, None),
+        detect_frame(b, polarity, None, None),
+    );
+    match (
+        da.status,
+        da.offset_px,
+        da.frame_width_px,
+        db.status,
+        db.offset_px,
+        db.frame_width_px,
+    ) {
+        (Status::Ok, Some(before), Some(wa), Status::Ok, Some(after), Some(wb))
+            if (wa - wb).abs() <= 2.0 =>
+        {
+            after - before
+        }
+        _ => measure_shift(a, b),
+    }
+}
+
+/// Measure how far the picture moves per motor step, for the format being scanned, and how
+/// much play there is between the motor and the film.
 pub fn calibrate(
     camera: &mut dyn Camera,
     arduino: &mut Arduino,
     polarity: Polarity,
     format: Option<&str>,
     steps: i64,
-    backlash: i64,
 ) -> Result<Calibration> {
-    // Take up the play in the gears and the sprocket first. If the film last moved backwards
-    // (the motor test ends that way), the first steps forwards would move nothing, and the
-    // scale would come out too small: 7% on the real scanner.
-    arduino.move_steps(-backlash)?;
-    arduino.move_steps(backlash)?;
+    // Forwards first, further than any play in the gears and the sprocket: if the film last
+    // moved backwards (the motor test ends that way), the first steps forwards move nothing,
+    // and the scale would come out too small (5 to 11% on the real scanner).
+    arduino.move_steps(TAKE_UP_STEPS)?;
     let a = camera.preview()?;
-    arduino.move_settled(steps, backlash)?;
+    arduino.move_steps(steps)?;
     let b = camera.preview()?;
-    let (da, db) = (
-        detect_frame(&a, polarity, None, None),
-        detect_frame(&b, polarity, None, None),
-    );
-    let shift = match (da.status, da.offset_px, db.status, db.offset_px) {
-        // frame edges: not fooled by uneven backlight
-        (Status::Ok, Some(before), Status::Ok, Some(after)) => after - before,
-        _ => measure_shift(&a, &b),
-    };
+    let shift = shift_between(&a, &b, polarity);
     if shift.abs() < MIN_CAL_SHIFT_PX {
         return Err(Error::Calibration(format!(
             "The picture only moved {shift:.1} px for {steps} motor steps. \
@@ -45,6 +61,18 @@ pub fn calibrate(
         )));
     }
     let px_per_step = shift / steps as f64;
+
+    // The same distance backwards: what the picture comes back short of it is the play.
+    arduino.move_steps(-steps)?;
+    let c = camera.preview()?;
+    let came_back = (shift_between(&b, &c, polarity) / px_per_step).abs();
+    let play_steps = (steps as f64 - came_back)
+        .round_ties_even()
+        .clamp(0.0, steps as f64) as i64;
+    // Leave the play taken up, as every move of a scan does.
+    arduino.move_steps(-TAKE_UP_STEPS)?;
+    arduino.move_steps(TAKE_UP_STEPS)?;
+
     let (frame_width_px, gap_px) = match format.and_then(formats::by_name) {
         // The format says how wide a frame and a gap are; the scale just measured turns that
         // into pixels. A width measured in the picture isn't trusted over it: on a thin
@@ -56,14 +84,20 @@ pub fn calibrate(
                 Some(px_per_mm * (f.pitch_mm - f.frame_mm)),
             )
         }
-        None if da.status == Status::Ok => (da.frame_width_px, None),
-        None => (None, None),
+        None => {
+            let seen = detect_frame(&a, polarity, None, None);
+            (
+                seen.frame_width_px.filter(|_| seen.status == Status::Ok),
+                None,
+            )
+        }
     };
     Ok(Calibration {
         px_per_step,
         frame_width_px,
         format: format.map(String::from),
         gap_px,
+        play_steps: Some(play_steps),
     })
 }
 
@@ -244,7 +278,6 @@ pub fn existing_files(out: &Path, name: &str, start: u32, frames: u32) -> Vec<Pa
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::arduino::BACKLASH;
     use crate::detect::Polarity::Negative;
     use crate::testing::rig::{Rig, RigSpec};
     use crate::testing::synth::{roll, strip_1024};
@@ -257,7 +290,6 @@ mod tests {
             Negative,
             Some(format),
             CAL_STEPS,
-            BACKLASH,
         )
     }
 
@@ -270,16 +302,32 @@ mod tests {
 
     #[test]
     fn calibrate_is_not_fooled_by_the_play_in_the_gears() {
-        // The motor test ends backwards: the next steps forwards first take up the play
-        // (6 steps on this rig) and move nothing, which used to make the scale 3% too small.
-        let mut rig = Rig::new(RigSpec::default());
-        transport_test(&mut rig.arduino).unwrap();
-        let cal = calibrate_rig(&mut rig, "35mm").unwrap();
-        assert!(
-            (cal.px_per_step - 0.5).abs() <= 0.005,
-            "{}",
-            cal.px_per_step
-        );
+        // The motor test ends backwards: the next steps forwards first take up the play and
+        // move nothing, which used to make the scale too small. The real scanner has more
+        // play than the 30 steps a correction took up.
+        for slop in [6, 45] {
+            let mut rig = Rig::new(RigSpec {
+                slop,
+                ..Default::default()
+            });
+            transport_test(&mut rig.arduino).unwrap();
+            let cal = calibrate_rig(&mut rig, "35mm").unwrap();
+            assert!(
+                (cal.px_per_step - 0.5).abs() <= 0.005,
+                "{}",
+                cal.px_per_step
+            );
+            assert!(
+                (cal.play_steps.unwrap() - slop).abs() <= 1,
+                "{:?}",
+                cal.play_steps
+            );
+            assert_eq!(cal.backlash(), (cal.play_steps.unwrap() * 3 / 2).max(30));
+            // the film is left with the play taken up: the next steps forwards all count
+            let before = rig.state().film_pos;
+            rig.arduino.move_steps(10).unwrap();
+            assert_eq!(rig.state().film_pos - before, 10.0);
+        }
     }
 
     #[test]
@@ -325,7 +373,7 @@ mod tests {
         // The pressure frame hides the gaps of a centered frame: calibration never sees a
         // whole frame, so the width comes from the format and the measured scale instead.
         let a = strip_1024(&[(250, 350)]); // one gap only: no whole frame
-        let mut camera = Shots(vec![a.clone(), roll(&a, 100)]); // 200 steps later, 100 px further
+        let mut camera = Shots(vec![a.clone(), roll(&a, 100), roll(&a, 10)]); // 200 steps later, 100 px further; back again, 10 px short
         let mut rig = Rig::new(RigSpec::default());
         let cal = calibrate(
             &mut camera,
@@ -333,13 +381,13 @@ mod tests {
             Negative,
             Some("35mm"),
             CAL_STEPS,
-            BACKLASH,
         )
         .unwrap();
         let format = formats::by_name("35mm").unwrap();
         let expected = 0.5 * format.steps_per_mm * format.frame_mm;
         assert!((cal.px_per_step - 0.5).abs() <= 0.01);
         assert!((cal.frame_width_px.unwrap() / expected - 1.0).abs() <= 0.02);
+        assert_eq!(cal.play_steps, Some(20)); // 10 px short at 0.5 px a step
         // it must be saveable
         let path = tmp_dir().join("calibration.json");
         cal.save(&path).unwrap();
@@ -349,17 +397,9 @@ mod tests {
     #[test]
     fn calibrate_without_a_format_or_a_whole_frame_leaves_the_width_out() {
         let a = strip_1024(&[(250, 350)]);
-        let mut camera = Shots(vec![a.clone(), roll(&a, 100)]);
+        let mut camera = Shots(vec![a.clone(), roll(&a, 100), roll(&a, 10)]);
         let mut rig = Rig::new(RigSpec::default());
-        let cal = calibrate(
-            &mut camera,
-            &mut rig.arduino,
-            Negative,
-            None,
-            CAL_STEPS,
-            BACKLASH,
-        )
-        .unwrap();
+        let cal = calibrate(&mut camera, &mut rig.arduino, Negative, None, CAL_STEPS).unwrap();
         assert_eq!((cal.frame_width_px, cal.format), (None, None));
     }
 
@@ -379,6 +419,7 @@ mod tests {
             frame_width_px: Some(772.0),
             format: None,
             gap_px: None,
+            play_steps: None,
         };
         let (img, d) = test_shot(&mut rig.camera, Negative, Some(&cal)).unwrap();
         assert_eq!((img.w, img.h, d.status), (1024, 768, Status::Ok));
