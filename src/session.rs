@@ -14,9 +14,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::arduino::{Arduino, Play};
-use crate::camera::{Camera, Live, LiveState, TetheredCamera};
+use crate::camera::{Camera, Gphoto2ShotCamera};
 use crate::centering::{Calibration, CenterResult, PitchTracker, ScanEvents, ScanJob, scan_strip};
-use crate::detect::{Detection, Status, detect_frame};
+use crate::detect::{Detection, Status};
 use crate::devices::{self, Port};
 use crate::operations::{self, CAL_STEPS, NUDGE_STEPS};
 use crate::settings::{SettingsStore, expand_user};
@@ -127,9 +127,9 @@ pub struct Devices {
 impl Devices {
     pub fn real() -> Self {
         Devices {
-            // With its live view on screen when the camera has one. Frames are still
-            // centered from real shots (see LiveCamera).
-            make_camera: Box::new(|| Ok(Box::new(TetheredCamera::new()?))),
+            // The X-T5's USB live view stops after the first capture, so frames are centered
+            // from real shots (see Gphoto2ShotCamera).
+            make_camera: Box::new(|| Ok(Box::new(Gphoto2ShotCamera::new()?))),
             make_arduino: Box::new(Arduino::open),
             list_ports: Box::new(devices::list_ports),
             detect_camera: Box::new(|| {
@@ -159,20 +159,6 @@ struct Shown {
     jpeg: Option<Arc<Vec<u8>>>,
     image_version: u64,
     pause: Option<Pause>,
-}
-
-/// How often a wait for a live frame looks at whether the live view is still running.
-const LIVE_STATE_CHECK: Duration = Duration::from_millis(100);
-
-/// What the page is given when it asks for the live view.
-pub struct LiveShot {
-    /// The frame's number, the camera's JPEG, and what was found in it: the picture's size
-    /// (`w`, `h`), `status`, `offset_px`, `frame_width_px` and `gaps`, as for a shot.
-    pub frame: Option<(u64, Arc<Vec<u8>>, Value)>,
-    /// "running", "paused" (a picture is being taken) or "down".
-    pub state: &'static str,
-    /// Why it is down.
-    pub reason: Option<String>,
 }
 
 /// A scan waiting for the user. The scan's thread has the Arduino, so the page's arrow
@@ -209,9 +195,6 @@ pub struct Session {
     /// Held by the running operation from start to end, and by a command that uses the
     /// hardware when none is running.
     hardware: Mutex<Hardware>,
-    /// The connected camera's live view, if it has one. Read without waiting for the
-    /// hardware: the page shows it while an operation runs.
-    live: Mutex<Option<Live>>,
     events: Mutex<Events>,
     new_event: Condvar,
     stop: AtomicBool,
@@ -274,7 +257,6 @@ impl Session {
                 pause: None,
             }),
             hardware: Mutex::new(Hardware::default()),
-            live: Mutex::new(None),
             events: Mutex::new(Events {
                 log: VecDeque::new(),
                 next_id: 1,
@@ -361,25 +343,12 @@ impl Session {
             status.ports = ports.clone();
             status.camera_model = model.clone();
         }
-        // a live view that has stopped for good is started again with a new hold on the camera
-        let live_down = lock(&self.live)
-            .as_ref()
-            .is_some_and(|live| matches!(live.state(), LiveState::Down(_)));
-        if live_down {
-            hardware.camera = None;
-            *lock(&self.live) = None;
-        }
         if model.is_some() && hardware.camera.is_none() {
             let mut camera = (self.devices.make_camera)()?;
             camera.setup()?;
-            if let Some(notice) = camera.notice() {
-                self.log(&notice);
-            }
-            *lock(&self.live) = camera.live();
             hardware.camera = Some(camera);
         } else if model.is_none() {
             hardware.camera = None;
-            *lock(&self.live) = None;
         }
         lock(&self.status).camera = hardware.camera.is_some();
         let trouble = self.connect_arduino(&mut hardware, &ports);
@@ -436,7 +405,6 @@ impl Session {
     /// Lets go of the camera and the Arduino. `hardware` is the caller's hold on them.
     fn disconnect(&self, hardware: &mut Hardware) {
         *hardware = Hardware::default();
-        *lock(&self.live) = None;
         let mut status = lock(&self.status);
         status.camera = false;
         status.arduino = None;
@@ -490,7 +458,6 @@ impl Session {
             "calibration": calibration,
             "progress": status.progress.map(|(n, of)| json!({ "n": n, "of": of })),
             "image_version": status.image_version,
-            "live": lock(&self.live).is_some(),
             "waiting": status.pause.as_ref().map(|p| json!({ "n": p.n, "reason": PAUSE_REASON })),
             "last_event_id": last_event_id,
         })
@@ -498,62 +465,6 @@ impl Session {
 
     pub fn latest_jpeg(&self) -> Option<Arc<Vec<u8>>> {
         lock(&self.status).jpeg.clone()
-    }
-
-    /// The live view's newest frame after number `seq`, with what is found in it, waiting
-    /// up to `timeout` for one. No frame when none came, or the live view isn't running:
-    /// the state says which. Refused when the camera has no live view.
-    pub fn live_frame(
-        &self,
-        seq: u64,
-        timeout: Duration,
-    ) -> std::result::Result<LiveShot, Refused> {
-        let Some(live) = lock(&self.live).clone() else {
-            return not_available("The camera has no live view");
-        };
-        // a camera that was connected again counts its frames from 1 again
-        let seq = match live.latest() {
-            Some(latest) if latest.seq < seq => 0,
-            _ => seq,
-        };
-        let deadline = std::time::Instant::now() + timeout;
-        let frame = loop {
-            // in short waits: a live view that stops is told to the page at once
-            if let Some(frame) = live.next_after(seq, timeout.min(LIVE_STATE_CHECK)) {
-                break Some(frame);
-            }
-            if live.state() != LiveState::Running || std::time::Instant::now() >= deadline {
-                break None;
-            }
-        };
-        let (state, reason) = match live.state() {
-            LiveState::Running => ("running", None),
-            LiveState::Paused => ("paused", None),
-            LiveState::Down(reason) => ("down", Some(reason)),
-        };
-        let frame = frame.map(|frame| {
-            let cal = self.calibration();
-            let d = detect_frame(
-                &frame.gray,
-                self.store.load().polarity,
-                cal.as_ref().and_then(|c| c.frame_width_px),
-                cal.as_ref().and_then(|c| c.gap_px),
-            );
-            let overlay = json!({
-                "w": frame.gray.w,
-                "h": frame.gray.h,
-                "status": d.status.as_str(),
-                "offset_px": d.offset_px,
-                "frame_width_px": d.frame_width_px,
-                "gaps": d.gaps,
-            });
-            (frame.seq, frame.jpeg, overlay)
-        });
-        Ok(LiveShot {
-            frame,
-            state,
-            reason,
-        })
     }
 
     pub fn quit_allowed(&self) -> bool {
@@ -1032,8 +943,7 @@ pub(crate) mod tests {
                     "out_dir": dir.join("scans"), "frames": 36, "start": 1, "port": null, "format": "35mm",
                 },
                 "calibration": { "format": "35mm", "date": date, "matches_selection": true },
-                "progress": null, "image_version": 0,
-                "live": false, "waiting": null,
+                "progress": null, "image_version": 0, "waiting": null,
                 "last_event_id": snap["last_event_id"],
             })
         );
@@ -1048,77 +958,6 @@ pub(crate) mod tests {
         );
         assert_eq!(events[1], json!({ "id": 2, "type": "devices" }));
         assert_eq!(snap["last_event_id"], 2);
-    }
-
-    fn live_rig() -> Rig {
-        Rig::new(RigSpec {
-            live: true,
-            ..Default::default()
-        })
-    }
-
-    #[test]
-    fn the_live_view_follows_the_film_and_says_where_the_frame_is() {
-        let rig = live_rig();
-        let s = session(&rig);
-        let wait = Duration::from_millis(50);
-        let (seq, jpeg, overlay) = s.live_frame(0, wait).unwrap().frame.unwrap();
-        assert!(jpeg.starts_with(&[0xFF, 0xD8]));
-        assert_eq!(overlay["status"], "ok");
-        assert!(overlay["offset_px"].as_f64().unwrap().abs() < 2.0);
-        assert!(s.live_frame(seq, wait).unwrap().frame.is_none());
-
-        s.move_film("small", 1).unwrap(); // 20 steps: 10 px
-        let (_, _, moved) = s.live_frame(seq, wait).unwrap().frame.unwrap();
-        let shift = moved["offset_px"].as_f64().unwrap() - overlay["offset_px"].as_f64().unwrap();
-        assert!((shift.abs() - 10.0).abs() < 2.0, "{shift}");
-    }
-
-    #[test]
-    fn a_live_view_that_stops_is_told_at_once() {
-        let rig = live_rig();
-        let s = session(&rig);
-        let live = rig.state().live.clone().unwrap();
-        let seq = live.latest().unwrap().seq;
-
-        live.set_state(LiveState::Paused);
-        let asked = Instant::now();
-        let shot = s.live_frame(seq, Duration::from_secs(30)).unwrap();
-        assert!(shot.frame.is_none() && shot.state == "paused");
-        assert!(asked.elapsed() < Duration::from_secs(2));
-
-        live.set_state(LiveState::Down("the camera sends no live view".into()));
-        let shot = s.live_frame(seq, Duration::from_secs(30)).unwrap();
-        assert_eq!(shot.state, "down");
-        assert_eq!(
-            shot.reason.as_deref(),
-            Some("the camera sends no live view")
-        );
-    }
-
-    #[test]
-    fn refresh_starts_a_live_view_that_had_stopped_again() {
-        let rig = live_rig();
-        let s = session(&rig);
-        let live = rig.state().live.clone().unwrap();
-        live.set_state(LiveState::Down("the camera sends no live view".into()));
-        // the rig's camera is asked for a new live view, as a real one would start a new one
-        rig.state().live = Some(Live::default());
-        s.refresh().unwrap();
-        rig.state().show_live();
-        let shot = s.live_frame(0, Duration::from_millis(50)).unwrap();
-        assert!(shot.frame.is_some() && shot.state == "running");
-    }
-
-    #[test]
-    fn the_live_view_goes_with_the_camera() {
-        let rig = live_rig();
-        let s = session(&rig);
-        assert_eq!(s.snapshot()["live"], true);
-        s.close();
-        assert_eq!(s.snapshot()["live"], false);
-        let (_, message) = refusal(s.live_frame(0, Duration::ZERO).map(|_| ()));
-        assert_eq!(message, "The camera has no live view");
     }
 
     #[test]
