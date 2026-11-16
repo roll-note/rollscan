@@ -66,10 +66,17 @@ guess.
 [`calibrate`](build-guide.md#9-calibrate) measures how many pixels the picture moves per
 motor step. An offset of +40 px then becomes a correction of `-40 / px_per_step` steps.
 
-The 28BYJ-48 has noticeable play in its gearbox, so a correction that goes backwards
-would always fall a little short. Instead, every backwards correction overshoots and
-comes back forwards. The last movement is always in the same direction, and the play is
-always taken up the same way.
+Between the motor and the film there is play: in the 28BYJ-48's gearbox, and between the
+sprocket's teeth and the perforations. Calibration measures two things about it:
+
+- **On turning round**, the motor turns a while before the film follows (about 50 steps
+  on the prototype). So every move backwards goes further back than asked, then comes
+  forwards again: what is lost turning round is lost twice, once each way, and cancels out.
+  The last movement is always forwards.
+- **At the start of any move**, a few steps move nothing (6 to 14 on the prototype). So
+  every move forwards has that many steps added.
+
+The arrows in the app move the film the same way.
 
 ## Learning the frame spacing
 
