@@ -1,6 +1,6 @@
 # Installing the software
 
-Film Scanner is one app: you install it like any other, and open it from your
+Rollscan is one app: you install it like any other, and open it from your
 applications. It needs **[gphoto2](http://www.gphoto.org/)** next to it, which controls
 the camera over USB; the Debian/Ubuntu package installs it for you.
 
@@ -23,11 +23,11 @@ Download the files from the project's
 ## Debian and Ubuntu
 
 ```bash
-sudo apt install ./"Film Scanner_0.1.0_amd64.deb"
+sudo apt install ./"Rollscan_0.1.0_amd64.deb"
 ```
 
 That installs the app, gphoto2, and a rule that lets you use the Arduino's serial port
-straight away: no group to join, no logging out. Open **Film Scanner** from your
+straight away: no group to join, no logging out. Open **Rollscan** from your
 applications menu.
 
 ## Other Linux (AppImage)
@@ -40,18 +40,18 @@ applications menu.
    ```
 
 2. Give yourself access to the Arduino's serial port. Download
-   [`60-film-scanner.rules`](../packaging/60-film-scanner.rules) and install it:
+   [`60-rollscan.rules`](../packaging/60-rollscan.rules) and install it:
 
    ```bash
-   sudo cp 60-film-scanner.rules /etc/udev/rules.d/
+   sudo cp 60-rollscan.rules /etc/udev/rules.d/
    sudo udevadm control --reload-rules && sudo udevadm trigger
    ```
 
 3. Make the AppImage runnable and open it:
 
    ```bash
-   chmod +x "Film Scanner_0.1.0_amd64.AppImage"
-   ./"Film Scanner_0.1.0_amd64.AppImage"
+   chmod +x "Rollscan_0.1.0_amd64.AppImage"
+   ./"Rollscan_0.1.0_amd64.AppImage"
    ```
 
 ## macOS
@@ -66,7 +66,7 @@ applications menu.
    brew install gphoto2
    ```
 
-2. Open the `.dmg` and drag **Film Scanner** to Applications. The app isn't signed, so
+2. Open the `.dmg` and drag **Rollscan** to Applications. The app isn't signed, so
    the first time, right-click it → **Open**.
 
 When it looks for the camera, the app stops the macOS background process that grabs
@@ -91,7 +91,7 @@ Put these four files from the releases page in one folder: the `.deb` package,
 **`install-windows.bat`** and accept the administrator prompt. It installs WSL2 with
 Ubuntu (then asks you to restart, open Ubuntu once to create your Linux user, and run it
 again), installs usbipd-win, installs the package inside Ubuntu, and puts a
-**Film Scanner** shortcut on your Desktop.
+**Rollscan** shortcut on your Desktop.
 
 The shortcut shares the camera and the Arduino with WSL2 (Windows asks for administrator
 rights the first time), starts the app and opens your browser. When you press **Quit**
@@ -127,11 +127,11 @@ In the **Ubuntu** terminal, from the folder the `.deb` is in:
 
 ```bash
 sudo apt update
-sudo apt install ./"Film Scanner_0.1.0_amd64.deb" usbutils
+sudo apt install ./"Rollscan_0.1.0_amd64.deb" usbutils
 lsusb                        # should list the camera and the Arduino
 gphoto2 --auto-detect        # should list the camera
 ls /dev/ttyACM*              # the Arduino, usually /dev/ttyACM0
-film-scanner --no-window     # then open http://localhost:8765/ in your Windows browser
+rollscan --no-window     # then open http://localhost:8765/ in your Windows browser
 ```
 
 If the Arduino doesn't appear as `/dev/ttyACM0`, your WSL kernel may lack the USB serial
@@ -145,22 +145,22 @@ try.
 ## Updating
 
 Install the newer package the same way. Your settings and calibration are kept: they
-live in `~/.config/film-scanner/`, apart from the app.
+live in `~/.config/rollscan/`, apart from the app.
 
 ## From the command line
 
-The app is also a command, `film-scanner`. Everything the buttons do is there:
+The app is also a command, `rollscan`. Everything the buttons do is there:
 
 ```bash
-film-scanner --help
-film-scanner calibrate --format 35mm
-film-scanner scan 35mm 36 --name roll42 --out ~/scans/roll42
-film-scanner --no-window     # no window: open http://127.0.0.1:8765/ in a browser
+rollscan --help
+rollscan calibrate --format 35mm
+rollscan scan 35mm 36 --name roll42 --out ~/scans/roll42
+rollscan --no-window     # no window: open http://127.0.0.1:8765/ in a browser
 ```
 
-The `.deb` puts `film-scanner` on your PATH. With the AppImage, run the AppImage file
+The `.deb` puts `rollscan` on your PATH. With the AppImage, run the AppImage file
 with the same arguments. On macOS it is
-`/Applications/Film Scanner.app/Contents/MacOS/film-scanner`, and the Arduino's port has
+`/Applications/Rollscan.app/Contents/MacOS/rollscan`, and the Arduino's port has
 another name: find it with `ls /dev/cu.usbmodem*` and pass it with `--port`.
 
 With the camera connected and in its tethered USB mode, this should list it:

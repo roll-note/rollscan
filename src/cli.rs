@@ -1,4 +1,4 @@
-//! film-scanner calibrate | preview | scan | app
+//! rollscan calibrate | preview | scan | app
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -14,7 +14,7 @@ use crate::{Result, formats, server, window};
 
 #[derive(Parser)]
 #[command(
-    name = "film-scanner",
+    name = "rollscan",
     about = "Scan film: an Arduino advances it, the camera centers and shoots every frame"
 )]
 struct Args {
@@ -103,6 +103,7 @@ pub fn default_make_rig(port: &str) -> Result<(Box<dyn Camera>, Arduino)> {
 
 /// The command line as typed by the user; the exit code.
 pub fn run_from_env() -> i32 {
+    crate::settings::adopt_old_config();
     let run_app = |port, window| {
         let log = server::default_log_path();
         if window {
@@ -172,7 +173,7 @@ pub fn main(argv: impl IntoIterator<Item = String>, cli: &mut Cli) -> i32 {
         if !cli.cal_path.exists() {
             let _ = writeln!(
                 cli.out,
-                "No calibration at {}: run film-scanner calibrate first.",
+                "No calibration at {}: run rollscan calibrate first.",
                 cli.cal_path.display()
             );
             return 1;
@@ -335,7 +336,7 @@ mod tests {
             input: &mut typed.as_bytes(),
             run_app: &|_, _| panic!("the app is not wanted here"),
         };
-        let argv = ["film-scanner"].iter().chain(args).map(|a| a.to_string());
+        let argv = ["rollscan"].iter().chain(args).map(|a| a.to_string());
         let code = main(argv, &mut cli);
         (code, String::from_utf8(out).unwrap())
     }
@@ -367,7 +368,7 @@ mod tests {
             "",
         );
         assert_eq!(code, 1);
-        assert!(out.contains("film-scanner calibrate"), "{out}");
+        assert!(out.contains("rollscan calibrate"), "{out}");
         assert!(rig.state().events.is_empty());
     }
 
@@ -634,7 +635,7 @@ mod tests {
             input: &mut "".as_bytes(),
             run_app: &|_, _| 0,
         };
-        let argv = ["film-scanner", "--port", "/dev/ttyUSB7", "preview"].map(String::from);
+        let argv = ["rollscan", "--port", "/dev/ttyUSB7", "preview"].map(String::from);
         assert_eq!(main(argv, &mut cli), 1);
         assert_eq!(
             String::from_utf8(out).unwrap(),
@@ -664,7 +665,7 @@ mod tests {
             &["--listen-port", "9999", "--no-window"],
             &["app", "--no-browser"],
         ] {
-            let argv = ["film-scanner"].iter().chain(args).map(|a| a.to_string());
+            let argv = ["rollscan"].iter().chain(args).map(|a| a.to_string());
             assert_eq!(main(argv, &mut cli), 0);
         }
         let expected = [

@@ -104,7 +104,7 @@ impl Log {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let _ = writeln!(
                 file,
-                "{} {level} film-scanner: {message}",
+                "{} {level} rollscan: {message}",
                 iso_utc(SystemTime::now())
             );
         }
@@ -113,12 +113,12 @@ impl Log {
 
 pub fn default_log_path() -> PathBuf {
     if cfg!(target_os = "macos") {
-        home().join("Library").join("Logs").join("film-scanner.log")
+        home().join("Library").join("Logs").join("rollscan.log")
     } else {
         home()
             .join(".local")
             .join("state")
-            .join("film-scanner")
+            .join("rollscan")
             .join("app.log")
     }
 }
@@ -483,7 +483,7 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
     Router::new()
         .route(
             "/api/ping",
-            get(|| async { Json(json!({ "app": "film-scanner" })) }),
+            get(|| async { Json(json!({ "app": "rollscan" })) }),
         )
         .route(
             "/api/state",
@@ -548,7 +548,7 @@ pub fn is_running(port: u16) -> bool {
         .zip(answer.rfind('}'))
         .map(|(start, end)| &answer[start..=end]);
     body.and_then(|body| serde_json::from_str::<Value>(body).ok())
-        .is_some_and(|v| v["app"] == "film-scanner")
+        .is_some_and(|v| v["app"] == "rollscan")
 }
 
 /// Asks the app running on this port to come in front of the user.
@@ -584,7 +584,7 @@ pub fn serve(
 ) -> std::io::Result<()> {
     log.write(
         "INFO",
-        &format!("film-scanner app on http://{}/", listener.local_addr()?),
+        &format!("rollscan app on http://{}/", listener.local_addr()?),
     );
     {
         // Looking for the camera and the Arduino takes a few seconds: the page is served
@@ -649,7 +649,7 @@ impl Launch<'_> {
 pub fn run(port: u16, log_path: Option<&Path>, launch: &Launch) -> i32 {
     let url = format!("http://{HOST}:{port}/");
     if (launch.is_running)(port) {
-        println!("Film Scanner is already running: open {url} in your browser.");
+        println!("Rollscan is already running: open {url} in your browser.");
         return 0;
     }
     let log = Arc::new(Log::to(log_path));
@@ -658,7 +658,7 @@ pub fn run(port: u16, log_path: Option<&Path>, launch: &Launch) -> i32 {
         return 1;
     };
     let session = (launch.make_session)();
-    println!("Film Scanner is running: open {url} in your browser. Ctrl-C stops it.");
+    println!("Rollscan is running: open {url} in your browser. Ctrl-C stops it.");
     let served = serve(listener, session.clone(), log.clone(), Shell::none());
     session.close();
     match served {
@@ -860,7 +860,7 @@ mod tests {
         let answer = client().0.get("/api/ping");
         assert_eq!(
             (answer.status, answer.json()),
-            (200, json!({ "app": "film-scanner" }))
+            (200, json!({ "app": "rollscan" }))
         );
         assert_eq!(answer.content_type, "application/json");
     }
@@ -1084,7 +1084,7 @@ mod tests {
         assert!(
             String::from_utf8(page.body)
                 .unwrap()
-                .contains("Film Scanner")
+                .contains("Rollscan")
         );
         for (path, kind) in [
             ("/index.html", "text/html; charset=utf-8"),
@@ -1321,7 +1321,7 @@ mod tests {
         });
         assert!(!is_running(port));
         let logged = std::fs::read_to_string(&log).unwrap();
-        let started = format!("INFO film-scanner: film-scanner app on http://127.0.0.1:{port}/\n");
+        let started = format!("INFO rollscan: rollscan app on http://127.0.0.1:{port}/\n");
         assert!(logged.contains(&started), "{logged}");
     }
 }

@@ -1,4 +1,4 @@
-# Film Scanner: lets every user of this computer use the scanner, with no group to join.
+# Rollscan: lets every user of this computer use the scanner, with no group to join.
 # Installed by the .deb package; with the AppImage, copy it to /etc/udev/rules.d/ yourself
 # (see docs/installation.md).
 

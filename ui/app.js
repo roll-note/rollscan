@@ -342,7 +342,7 @@ function render(snap) {
   $("counter-of").textContent = p ? `of ${p.of} frame${p.of === 1 ? "" : "s"}`
     : `frame${frames === 1 ? "" : "s"} to scan`;
   $("fill").style.transform = `scaleX(${p && p.of ? p.n / p.of : 0})`;
-  document.title = p ? `${p.n} / ${p.of} · Film Scanner` : "Film Scanner";
+  document.title = p ? `${p.n} / ${p.of} · Rollscan` : "Rollscan";
 
   if (snap.live) watchLive();
   else if (snap.image_version && $("shot").hidden) showImage(snap.image_version);
@@ -399,7 +399,7 @@ document.addEventListener("keydown", (e) => {
 });
 
 $("quit").addEventListener("click", async () => {
-  if (!confirm("Quit Film Scanner? This releases the camera and the scanner.")) return;
+  if (!confirm("Quit Rollscan? This releases the camera and the scanner.")) return;
   const res = await act("POST", "/api/quit");
   if (res) {
     if (events) events.close();       // lets the app shut down right away

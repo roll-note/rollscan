@@ -1,5 +1,5 @@
-# Starts the Film Scanner app inside WSL2 and opens it in the browser (UNTESTED).
-# Started by the "Film Scanner" Desktop shortcut that install-windows.ps1 creates.
+# Starts the Rollscan app inside WSL2 and opens it in the browser (UNTESTED).
+# Started by the "Rollscan" Desktop shortcut that install-windows.ps1 creates.
 #
 # 1. If the app is already running, just open it again.
 # 2. Start the app in WSL2 (usbipd can only attach to a running WSL2).
@@ -14,7 +14,7 @@ $Url = "http://localhost:8765/"
 $Vids = @("2341", "2a03", "1a86", "04cb", "04a9", "04b0", "054c", "04da", "07b4", "25fb", "1a98")
 
 function Test-App {
-    try { (Invoke-RestMethod -Uri "${Url}api/ping" -TimeoutSec 1).app -eq "film-scanner" } catch { $false }
+    try { (Invoke-RestMethod -Uri "${Url}api/ping" -TimeoutSec 1).app -eq "rollscan" } catch { $false }
 }
 
 if (Test-App) { Start-Process $Url; exit }
@@ -23,7 +23,7 @@ if (Test-App) { Start-Process $Url; exit }
 # Start it first: "usbipd attach --wsl" needs WSL2 to be running already.
 # --no-window: the app only serves its page; it is shown in the Windows browser.
 $app = Start-Process wsl.exe -WindowStyle Hidden -PassThru -ArgumentList "-d", $Distro, "--",
-    "film-scanner", "--no-window"
+    "rollscan", "--no-window"
 for ($i = 0; $i -lt 120 -and -not (Test-App); $i++) { Start-Sleep -Milliseconds 500 }
 
 # ----------------------------------------------------------------- share USB devices

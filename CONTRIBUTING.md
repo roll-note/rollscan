@@ -5,8 +5,8 @@ contributions right now are **reports from real builds**:
 
 - Did you print the **120 parts**? They haven't been tested yet. Tell us how they fit.
 - Did detection fail on your negatives? Open an issue with the `preview.png` that
-  `film-scanner preview` saved, and say what film it is.
-- Does it work with **your camera**? Say which model, and whether `film-scanner
+  `rollscan preview` saved, and say what film it is.
+- Does it work with **your camera**? Say which model, and whether `rollscan
   calibrate` and `scan` worked.
 
 ## Development

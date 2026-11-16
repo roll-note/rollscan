@@ -1,4 +1,4 @@
-//! Scan settings the app remembers between sessions (~/.config/film-scanner/settings.json).
+//! Scan settings the app remembers between sessions (~/.config/rollscan/settings.json).
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -33,7 +33,17 @@ pub fn home() -> PathBuf {
 
 /// Where the settings and the calibration are kept.
 pub fn config_dir() -> PathBuf {
-    home().join(".config").join("film-scanner")
+    home().join(".config").join("rollscan")
+}
+
+/// The app used to be called film-scanner: the first time it runs under its new name, the
+/// settings and the calibration follow it. Does nothing once the new folder exists.
+pub fn adopt_old_config() {
+    let old = home().join(".config").join("film-scanner");
+    let new = config_dir();
+    if old.is_dir() && !new.exists() {
+        let _ = std::fs::rename(old, new);
+    }
 }
 
 /// A path as typed, with a leading ~ replaced by the home folder.

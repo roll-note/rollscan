@@ -966,24 +966,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "film-scanner"
-version = "0.1.0"
-dependencies = [
- "axum",
- "clap",
- "futures-core",
- "jpeg-encoder",
- "serde",
- "serde_json",
- "serialport",
- "tauri",
- "tauri-build",
- "tokio",
- "tower",
- "zune-jpeg",
-]
-
-[[package]]
 name = "find-msvc-tools"
 version = "0.1.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2845,6 +2827,24 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-streams",
  "web-sys",
+]
+
+[[package]]
+name = "rollscan"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "clap",
+ "futures-core",
+ "jpeg-encoder",
+ "serde",
+ "serde_json",
+ "serialport",
+ "tauri",
+ "tauri-build",
+ "tokio",
+ "tower",
+ "zune-jpeg",
 ]
 
 [[package]]

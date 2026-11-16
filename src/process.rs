@@ -300,6 +300,6 @@ mod tests {
 
     #[test]
     fn a_missing_command_is_an_error() {
-        assert!(run(&["film-scanner-no-such-command"], None).is_err());
+        assert!(run(&["rollscan-no-such-command"], None).is_err());
     }
 }

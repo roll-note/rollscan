@@ -1,4 +1,4 @@
-# film-scanner
+# Rollscan
 
 **An open-source, 3D-printed film scanner that centers every frame by itself.**
 
@@ -92,15 +92,15 @@ In short:
    | macOS | the `.dmg` | Untested |
    | Windows | `install-windows.bat` (runs through WSL2) | Untested |
 
-   Then open **Film Scanner** from your applications. Details and manual steps:
+   Then open **Rollscan** from your applications. Details and manual steps:
    [installation](docs/installation.md).
 
 Prefer the command line? Everything the app does is also a command:
 
 ```bash
-film-scanner calibrate --format 35mm
-film-scanner scan 35mm 36 --name roll42 --out ~/scans/roll42
-film-scanner --no-window           # the app's page, for a browser instead of a window
+rollscan calibrate --format 35mm
+rollscan scan 35mm 36 --name roll42 --out ~/scans/roll42
+rollscan --no-window           # the app's page, for a browser instead of a window
 ```
 
 Something not working? See [troubleshooting](docs/troubleshooting.md).

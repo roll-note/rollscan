@@ -133,7 +133,7 @@ fn make_tmp_dir() -> std::io::Result<PathBuf> {
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
-    let dir = std::env::temp_dir().join(format!("film-scanner-{}-{unique}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("rollscan-{}-{unique}", std::process::id()));
     let mut builder = std::fs::DirBuilder::new();
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);

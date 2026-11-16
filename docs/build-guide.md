@@ -179,7 +179,7 @@ Install the app for your system: the `.deb` package on Debian and Ubuntu, the Ap
 on other Linux, the `.dmg` on macOS, `install-windows.bat` on Windows (the last two
 untested). See **[installing the software](installation.md)** for each of them.
 
-Then open **Film Scanner** from your applications. Its window shows whether it found the
+Then open **Rollscan** from your applications. Its window shows whether it found the
 camera and the scanner.
 
 ---
@@ -232,14 +232,14 @@ new one.
 From the command line, the same thing is:
 
 ```bash
-film-scanner calibrate
-film-scanner preview
+rollscan calibrate
+rollscan preview
 ```
 
 `calibrate` takes four shots: it moves the film 200 steps, then 600 more, then 200 back.
 The two moves forwards give the scale, and what the rig loses at the start of every move
 (the difference between them doesn't depend on that loss); the move back gives the play on
-turning round. It saves the result to `~/.config/film-scanner/calibration.json` and brings
+turning round. It saves the result to `~/.config/rollscan/calibration.json` and brings
 the film back to about where it was. `preview` shoots once and saves
 `preview.png`: the gaps the frame was placed by are outlined in red (other bright bands it
 looked at, faintly), and the frame's edges and center are green lines. The white line is
@@ -261,7 +261,7 @@ the arrows while you watch it, then press **Shoot it**.
 From the command line:
 
 ```bash
-film-scanner scan 35mm 36 --name roll42 --out ~/scans/roll42
+rollscan scan 35mm 36 --name roll42 --out ~/scans/roll42
 ```
 
 For every frame, the scanner shoots, checks the frame position and either keeps the shot
@@ -289,7 +289,7 @@ Two options apply to every command, so they go **before** it:
 
 | Option | What it does |
 |---|---|
-| `--polarity positive` | For slides: `film-scanner --polarity positive scan …` |
+| `--polarity positive` | For slides: `rollscan --polarity positive scan …` |
 | `--port /dev/…` | The Arduino's serial port, if it isn't `/dev/ttyACM0` |
 
 Existing files are never overwritten: a scan refuses to start if its first file names
