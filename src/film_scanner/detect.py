@@ -18,8 +18,11 @@ BASE_MARGIN = 0.04       # a gap column is within this of the bare-base level (s
 GAP_MAX_STD = 0.02       # ...and this uniform along the column (bare base: ~0.01, picture: 0.03+)
 MIN_FRAME_FRACTION = 0.3  # a frame is at least this share of the image width
 EMPTY_FRACTION = 0.9     # this share of gap columns = no film in view
-WIDTH_TOLERANCE = 0.1    # a frame is within this of the calibrated width
+WIDTH_TOLERANCE = 0.05   # a frame is within this of the calibrated width (cameras: ~1 mm of 36)
 MASK_LEVEL = 0.04        # columns darker than this get no light: the pressure frame's mask
+MAX_GAP_FRACTION = 0.15  # a gap is at most this share of the frame width (35mm: 2 of 36 mm, 6x6: 6 of 56)
+LONE_GAP_RANGE = 0.15    # one gap alone is trusted only if it puts the frame this close to center
+LONE_GAP_AGREEMENT = 0.02  # ...and other lone gaps agree with it to this share of the frame width
 
 
 @dataclass
@@ -78,13 +81,20 @@ def detect_frame(img: np.ndarray, polarity: Literal["negative", "positive"] = "n
         x0, x1 = min(frames, key=lambda f: abs((f[0] + f[1]) / 2 - center))
         return Detection("ok", (x0 + x1) / 2 - center, float(x1 - x0), gaps)
 
-    if gaps and expected_width_px:
-        # One edge to go on: the frame starts at the gap edge facing the middle of the image.
-        edges = [g[1] if (g[0] + g[1]) / 2 < center else g[0] for g in gaps]
-        edge = min(edges, key=lambda x: abs(x - center))
-        is_left_gap = any(g[1] == edge for g in gaps)
-        frame_center = edge + expected_width_px / 2 if is_left_gap else edge - expected_width_px / 2
-        return Detection("partial", frame_center - center, float(expected_width_px), gaps)
+    # A run wider than any real gap is either blank film (end of the strip, an unexposed
+    # frame) or a gap merged with picture as clear as the base (thin negative, sky). Paired
+    # with a gap a frame width away it is the first; alone there is no telling, so it is
+    # not used to place the frame.
+    lone = [g for g in gaps if g[1] - g[0] <= MAX_GAP_FRACTION * (expected_width_px or 0)]
+    if lone and expected_width_px:
+        # One edge to go on. The frame is on one side of the gap or the other; only a reading
+        # that puts it near the center is believable (the film was just moved by a frame, or
+        # lined up by hand). Several that disagree: no telling which gap is the real one.
+        half, near = expected_width_px / 2, LONE_GAP_RANGE * expected_width_px
+        readings = [c - center for s, e in lone for c in (e + half, s - half)
+                    if abs(c - center) <= near]
+        if readings and max(readings) - min(readings) <= LONE_GAP_AGREEMENT * expected_width_px:
+            return Detection("partial", float(np.mean(readings)), float(expected_width_px), gaps)
 
     return Detection("none", gaps=gaps)
 
@@ -119,4 +129,4 @@ def measure_shift(a: np.ndarray, b: np.ndarray) -> float:
         denom = y0 - 2 * y1 + y2
         if denom != 0:
             lag += 0.5 * (y0 - y2) / denom
-    return lag
+    return float(lag)                         # not np.float32: it ends up in JSON

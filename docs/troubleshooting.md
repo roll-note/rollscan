@@ -87,8 +87,9 @@ The scanner analyses the JPEG of each shot. Set image quality to RAW+JPEG (or JP
 
 ### The frame isn't found
 
-Run `uv run film-scanner preview` and open `preview.png`: red boxes are the gaps it
-found, the green line is the frame center.
+Run `uv run film-scanner preview` (or press Test shot in the app) and look at the
+picture: red boxes are the gaps the frame was placed by, faint boxes are bright bands it
+looked at and didn't use, and the green lines are the frame's edges and center.
 
 - **No red boxes:** the gaps between frames aren't visible, or aren't bright enough.
   Frame a little wider so that some of the gap on both sides is in the picture, and
@@ -98,6 +99,9 @@ found, the green line is the frame center.
 - **A red box inside a picture:** a very pale area was taken for a gap. Calibration
   saves the frame width, and with it the scanner only accepts gaps that are a frame's
   width apart. Re-run `calibrate` with a frame that is detected correctly.
+- **Thin negatives:** where the picture is as clear as the bare base, the frame's edge
+  can't be seen and the scanner asks you to line those frames up. Wider pressure-frame
+  windows help: more of each gap is in view.
 - **Slides:** add `--polarity positive` before the command.
 
 ### Frames come out slightly off-center

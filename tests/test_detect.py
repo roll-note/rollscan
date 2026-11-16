@@ -40,6 +40,27 @@ def test_single_gap_uses_expected_width():
     assert d.offset_px == pytest.approx(20, abs=3)
 
 
+def test_bright_run_wider_than_any_gap_is_not_used():
+    # Thin negative: the left of the picture is as clear as the base and merges with the gap
+    # into one wide run, whose edge is not where the picture starts. The right gap is right.
+    d = detect_frame(strip(gaps=[(170, 400), (812, 850)]), expected_width_px=600)
+    assert d.status == "partial"
+    assert d.offset_px == pytest.approx(0, abs=3)
+
+
+def test_lone_gap_implying_a_frame_far_off_center_is_not_trusted():
+    # More likely a bright stripe in the picture than a gap: say so rather than move the
+    # film by a third of a frame.
+    d = detect_frame(strip(gaps=[(600, 640)]), expected_width_px=864)
+    assert d.status == "none"
+
+
+def test_lone_gaps_that_disagree_are_ambiguous():
+    # not a frame width apart, and each puts the frame somewhere else near the center
+    d = detect_frame(strip(gaps=[(60, 100), (900, 940)]), expected_width_px=700)
+    assert d.status == "none"
+
+
 def test_single_gap_without_expected_width_is_none():
     d = detect_frame(strip(gaps=[(0, 100)]))
     assert d.status == "none"
@@ -67,6 +88,12 @@ def test_full_height_thin_band_rejected_with_expected_width():
     assert d.status == "ok"
     assert abs(d.offset_px) < 2
     assert abs(d.frame_width_px - 864) < 4
+
+
+def test_measure_shift_returns_a_plain_float():
+    # numpy float32 can't be written to JSON (the calibration file)
+    a = strip(gaps=[(250, 350)])
+    assert type(measure_shift(a, np.roll(a, 37, axis=1))) is float
 
 
 def test_measure_shift_ignores_the_mask():

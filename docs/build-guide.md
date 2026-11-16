@@ -231,8 +231,9 @@ uv run film-scanner preview
 
 `calibrate` shoots, moves the film 200 steps, shoots again and saves the result to
 `~/.config/film-scanner/calibration.json`. `preview` shoots once and saves
-`preview.png`: the detected gaps are outlined in red and the frame's center is a green
-line. The white line is the image center.
+`preview.png`: the gaps the frame was placed by are outlined in red (other bright bands it
+looked at, faintly), and the frame's edges and center are green lines. The white line is
+the image center.
 
 If `preview` doesn't find the frame, look at
 [troubleshooting](troubleshooting.md#the-frame-isnt-found).

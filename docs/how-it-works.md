@@ -43,6 +43,20 @@ width tells it where the other edge should be. Calibration measures that width w
 sees a whole frame, and otherwise works it out from the format's picture width (36 mm
 for 35mm) and the scale it just measured.
 
+Thin (underexposed) negatives are the hard case: large parts of the picture are nearly as
+clear and even as the bare base, and a frame edge can be invisible. So the detector is
+careful about what it believes:
+
+- Two gaps must be the calibrated frame width apart to within 5%.
+- A bright run wider than any real gap (15% of the frame width) is a gap merged with clear
+  picture, or blank film. Its edge counts only when another gap sits a frame width away.
+- One gap on its own is only believed if it puts the frame near the center (within 15% of
+  the frame width), which is where the frame is after the film was advanced by a frame or
+  lined up by hand. If the gaps in view point to different places, it says so.
+
+When it can't tell, the scan asks you to line the frame up rather than move the film on a
+guess.
+
 ## Centering
 
 [`calibrate`](build-guide.md#9-calibrate) measures how many pixels the picture moves per
