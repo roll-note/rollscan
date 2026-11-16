@@ -209,6 +209,13 @@ Connect the camera over USB and check that gphoto2 sees it:
 gphoto2 --auto-detect
 ```
 
+Then press **Refresh** in the app. Its window now shows what the camera sees, live: use it
+to frame and focus. The red outlines are the gaps it found between frames, the green
+lines the frame's edges and center, the white line the middle of the picture, and the
+line of text underneath says how far the frame is from the center. (If the app says
+"Live view not available", it works without: see
+[troubleshooting](troubleshooting.md#the-app-shows-no-live-view).)
+
 ---
 
 ## 9. Calibrate
@@ -217,8 +224,9 @@ Calibration measures how far the picture moves for each motor step. Do it once, 
 again whenever you change the lens, the camera height or the magnification.
 
 Load a strip with a frame roughly centered, choose your film and frame size in the
-app, and press **Calibrate**, then **Test shot** to see what the scanner sees. A
-calibration belongs to one format: the app tells you when the format you picked needs a
+app, and press **Calibrate**. The live view shows what the scanner finds at any time;
+**Check framing** takes a real photo, the way a scan does, and writes where it found the
+frame in the activity list. A calibration belongs to one format: the app tells you when the format you picked needs a
 new one.
 
 From the command line, the same thing is:
@@ -245,9 +253,10 @@ If `preview` doesn't find the frame, look at
 ## 10. Scan a roll
 
 Line up the first frame with the FWD and BACK buttons (or the app's arrows), set the
-roll name, folder and number of frames in the app, and press **Start scan**. The app
-shows each frame as it's kept; if one can't be found, it pauses and asks you to line it
-up, then **Shoot it**.
+roll name, folder and number of frames in the app, and press **Start scan**. The live
+view stays on throughout, and freezes for about five seconds each time a photo is taken.
+If a frame can't be found, the scan pauses and asks you to line it up: move the film with
+the arrows while you watch it, then press **Shoot it**.
 
 From the command line:
 
