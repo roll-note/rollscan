@@ -1,0 +1,1447 @@
+//! The app's hold on the scanner: one Arduino, one camera, one operation at a time.
+//!
+//! Long operations (calibrate, test shot, motor test, scan) run in a background thread and
+//! report through events the page follows live. A scan that can't find a frame pauses and
+//! waits for the user to line it up and press Shoot it (or Stop).
+use std::collections::VecDeque;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+
+use crate::arduino::{Arduino, Play};
+use crate::camera::{Camera, Gphoto2ShotCamera};
+use crate::centering::{Calibration, CenterResult, PitchTracker, ScanEvents, ScanJob, scan_strip};
+use crate::detect::{Detection, Status};
+use crate::devices::{self, Port};
+use crate::operations::{self, CAL_STEPS, NUDGE_STEPS};
+use crate::settings::{SettingsStore, expand_user};
+use crate::{Error, Gray, Result, formats, process};
+
+pub const MAX_EVENTS: usize = 500;
+
+const TRANSPORT_TEST_DONE: &str = "Motor & servo test done. You should have seen the pressure plate lift twice, and the \
+     film move slightly forward, then back to where it was. Nothing moved? Check every GND \
+     wire first, then that the ULN2003 board's power jumper is on, then that the servo's \
+     signal wire is on D9.";
+const PAUSE_REASON: &str = "Frame not found: line it up with the arrows, then press Shoot it";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    Idle,
+    Error,
+    Calibrating,
+    Shooting,
+    Testing,
+    Scanning,
+    WaitingForUser,
+    Moving,
+}
+
+impl State {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            State::Idle => "idle",
+            State::Error => "error",
+            State::Calibrating => "calibrating",
+            State::Shooting => "shooting",
+            State::Testing => "testing",
+            State::Scanning => "scanning",
+            State::WaitingForUser => "waiting_for_user",
+            State::Moving => "moving",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Operation {
+    Calibrate,
+    TestShot,
+    TransportTest,
+    Scan,
+}
+
+impl Operation {
+    fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "calibrate" => Operation::Calibrate,
+            "test_shot" => Operation::TestShot,
+            "transport_test" => Operation::TransportTest,
+            "scan" => Operation::Scan,
+            _ => return None,
+        })
+    }
+
+    fn running(self) -> State {
+        match self {
+            Operation::Calibrate => State::Calibrating,
+            Operation::TestShot => State::Shooting,
+            Operation::TransportTest => State::Testing,
+            Operation::Scan => State::Scanning,
+        }
+    }
+}
+
+/// Why the session didn't do what it was asked.
+#[derive(Debug)]
+pub enum Refused {
+    /// Another operation is running.
+    Busy(String),
+    /// The operation can't run now; the message says why.
+    NotAvailable(String),
+    Failed(Error),
+}
+
+impl From<Error> for Refused {
+    fn from(e: Error) -> Self {
+        Refused::Failed(e)
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Refused::Busy(m) | Refused::NotAvailable(m) => f.write_str(m),
+            Refused::Failed(e) => e.fmt(f),
+        }
+    }
+}
+
+fn not_available<T>(message: &str) -> std::result::Result<T, Refused> {
+    Err(Refused::NotAvailable(message.to_string()))
+}
+
+/// How the session finds and connects to the hardware. Tests put a simulated rig here.
+#[allow(clippy::type_complexity)]
+pub struct Devices {
+    pub make_camera: Box<dyn Fn() -> Result<Box<dyn Camera>> + Send + Sync>,
+    pub make_arduino: Box<dyn Fn(&str) -> Result<Arduino> + Send + Sync>,
+    pub list_ports: Box<dyn Fn() -> Vec<Port> + Send + Sync>,
+    pub detect_camera: Box<dyn Fn() -> Option<String> + Send + Sync>,
+}
+
+impl Devices {
+    pub fn real() -> Self {
+        Devices {
+            // The X-T5's USB live view stops after the first capture, so frames are centered
+            // from real shots (see Gphoto2ShotCamera).
+            make_camera: Box::new(|| Ok(Box::new(Gphoto2ShotCamera::new()?))),
+            make_arduino: Box::new(Arduino::open),
+            list_ports: Box::new(devices::list_ports),
+            detect_camera: Box::new(|| {
+                if cfg!(target_os = "macos") {
+                    // macOS grabs cameras for Photos / Image Capture; stop that so gphoto2
+                    // can use the camera.
+                    let _ = process::run(
+                        &["killall", "PTPCamera", "ptpcamerad"],
+                        Some(Duration::from_secs(5)),
+                    );
+                }
+                devices::detect_camera(&process::run)
+            }),
+        }
+    }
+}
+
+/// What the page is told about: read at any time, changed in short steps.
+struct Shown {
+    state: State,
+    message: String,
+    camera_model: Option<String>,
+    camera: bool,            // connected
+    arduino: Option<String>, // the port it is connected on
+    ports: Vec<Port>,
+    progress: Option<(u32, u32)>, // frames saved, frames asked for
+    jpeg: Option<Arc<Vec<u8>>>,
+    image_version: u64,
+    pause: Option<Pause>,
+}
+
+/// A scan waiting for the user. The scan's thread has the Arduino, so the page's arrow
+/// buttons send their moves to it through here.
+struct Pause {
+    n: u32,
+    answer: mpsc::Sender<PauseAnswer>,
+}
+
+enum PauseAnswer {
+    Shoot,
+    Stop,
+    Nudge(i64, mpsc::Sender<()>), // steps; a word back once the film has moved (or failed to)
+}
+
+#[derive(Default)]
+struct Hardware {
+    camera: Option<Box<dyn Camera>>,
+    arduino: Option<Arduino>,
+}
+
+struct Events {
+    log: VecDeque<Value>,
+    next_id: u64,
+}
+
+pub struct Session {
+    pub store: SettingsStore,
+    cal_path: PathBuf,
+    devices: Devices,
+    /// Held by each command from the page for as long as it takes, so they run one at a time.
+    control: Mutex<()>,
+    status: Mutex<Shown>,
+    /// Held by the running operation from start to end, and by a command that uses the
+    /// hardware when none is running.
+    hardware: Mutex<Hardware>,
+    events: Mutex<Events>,
+    new_event: Condvar,
+    stop: AtomicBool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A time as the page reads it (ISO 8601, UTC).
+pub(crate) fn iso_utc(time: SystemTime) -> String {
+    let secs = time
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let (days, rest) = (secs.div_euclid(86400), secs.rem_euclid(86400));
+    // days since 1970 to a date: Howard Hinnant's civil_from_days
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let day_of_era = z.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 {
+        shifted_month + 3
+    } else {
+        shifted_month - 9
+    };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rest / 3600,
+        rest % 3600 / 60,
+        rest % 60
+    )
+}
+
+impl Session {
+    pub fn new(
+        store: SettingsStore,
+        cal_path: impl Into<PathBuf>,
+        devices: Devices,
+    ) -> Arc<Session> {
+        Arc::new(Session {
+            store,
+            cal_path: cal_path.into(),
+            devices,
+            control: Mutex::new(()),
+            status: Mutex::new(Shown {
+                state: State::Idle,
+                message: String::new(),
+                camera_model: None,
+                camera: false,
+                arduino: None,
+                ports: Vec::new(),
+                progress: None,
+                jpeg: None,
+                image_version: 0,
+                pause: None,
+            }),
+            hardware: Mutex::new(Hardware::default()),
+            events: Mutex::new(Events {
+                log: VecDeque::new(),
+                next_id: 1,
+            }),
+            new_event: Condvar::new(),
+            stop: AtomicBool::new(false),
+        })
+    }
+
+    // ------------------------------------------------------------------ events
+    fn emit(&self, kind: &str, mut event: Value) {
+        let mut events = lock(&self.events);
+        event["id"] = json!(events.next_id);
+        event["type"] = json!(kind);
+        events.next_id += 1;
+        events.log.push_back(event);
+        if events.log.len() > MAX_EVENTS {
+            events.log.pop_front();
+        }
+        self.new_event.notify_all();
+    }
+
+    fn log(&self, text: &str) {
+        self.emit("log", json!({ "text": text }));
+    }
+
+    fn set_state(&self, state: State, message: &str) {
+        let mut status = lock(&self.status);
+        status.state = state;
+        status.message = message.to_string();
+        drop(status);
+        self.emit(
+            "state",
+            json!({ "state": state.as_str(), "message": message }),
+        );
+    }
+
+    /// The events after number `last_id`, waiting up to `timeout` for one to come.
+    pub fn events_after(&self, last_id: u64, timeout: Duration) -> Vec<Value> {
+        let events = lock(&self.events);
+        let (events, _) = self
+            .new_event
+            .wait_timeout_while(events, timeout, |events| events.next_id - 1 <= last_id)
+            .unwrap_or_else(PoisonError::into_inner);
+        events
+            .log
+            .iter()
+            .filter(|e| e["id"].as_u64() > Some(last_id))
+            .cloned()
+            .collect()
+    }
+
+    // ------------------------------------------------------------------ devices
+    pub fn state(&self) -> State {
+        lock(&self.status).state
+    }
+
+    pub fn message(&self) -> String {
+        lock(&self.status).message.clone()
+    }
+
+    fn require_idle(&self) -> std::result::Result<(), Refused> {
+        match self.state() {
+            State::Idle | State::Error => Ok(()),
+            _ => Err(Refused::Busy(
+                "Wait for the current operation to finish".into(),
+            )),
+        }
+    }
+
+    /// Look for the camera and the Arduino again, and connect to them.
+    pub fn refresh(&self) -> std::result::Result<(), Refused> {
+        let _control = lock(&self.control);
+        self.refresh_devices()
+    }
+
+    fn refresh_devices(&self) -> std::result::Result<(), Refused> {
+        self.require_idle()?;
+        let ports = (self.devices.list_ports)();
+        let model = (self.devices.detect_camera)();
+        let mut hardware = lock(&self.hardware);
+        {
+            let mut status = lock(&self.status);
+            status.ports = ports.clone();
+            status.camera_model = model.clone();
+        }
+        if model.is_some() && hardware.camera.is_none() {
+            let mut camera = (self.devices.make_camera)()?;
+            camera.setup()?;
+            hardware.camera = Some(camera);
+        } else if model.is_none() {
+            hardware.camera = None;
+        }
+        lock(&self.status).camera = hardware.camera.is_some();
+        let trouble = self.connect_arduino(&mut hardware, &ports);
+        let message = match (&hardware.arduino, trouble) {
+            (Some(_), _) => String::new(),
+            (None, Some(trouble)) => trouble,
+            (None, None) => self.message(),
+        };
+        self.set_state(State::Idle, &message);
+        self.emit("devices", json!({}));
+        Ok(())
+    }
+
+    /// Connects to the port chosen in the settings, or else the first that looks like an
+    /// Arduino. What went wrong, if something did.
+    fn connect_arduino(&self, hardware: &mut Hardware, ports: &[Port]) -> Option<String> {
+        let wanted = self.store.load().port;
+        let port = wanted
+            .filter(|wanted| ports.iter().any(|p| p.device == *wanted))
+            .or_else(|| {
+                ports
+                    .iter()
+                    .find(|p| p.is_arduino)
+                    .map(|p| p.device.clone())
+            });
+        if hardware.arduino.is_some() && port == lock(&self.status).arduino {
+            return None;
+        }
+        hardware.arduino = None;
+        lock(&self.status).arduino = None;
+        let Some(port) = port else {
+            return Some("Scanner not found: is the Arduino plugged in?".into());
+        };
+        match (self.devices.make_arduino)(&port) {
+            Ok(arduino) => {
+                hardware.arduino = Some(arduino);
+                lock(&self.status).arduino = Some(port);
+                None
+            }
+            Err(e) => Some(format!("Couldn't connect to the scanner on {port}: {e}")),
+        }
+    }
+
+    pub fn set_port(&self, port: &str) -> std::result::Result<(), Refused> {
+        let _control = lock(&self.control);
+        self.require_idle()?;
+        self.store
+            .update(json!({ "port": port }).as_object().expect("an object"))?;
+        lock(&self.hardware).arduino = None;
+        lock(&self.status).arduino = None;
+        self.refresh_devices()
+    }
+
+    /// Lets go of the camera and the Arduino. `hardware` is the caller's hold on them.
+    fn disconnect(&self, hardware: &mut Hardware) {
+        *hardware = Hardware::default();
+        let mut status = lock(&self.status);
+        status.camera = false;
+        status.arduino = None;
+    }
+
+    /// Before quitting: a scan under way stops after its current frame, then the camera
+    /// and the Arduino are let go of.
+    pub fn close(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(pause) = &lock(&self.status).pause {
+            let _ = pause.answer.send(PauseAnswer::Stop);
+        }
+        self.disconnect(&mut lock(&self.hardware));
+    }
+
+    // ------------------------------------------------------------------ status
+    fn calibration(&self) -> Option<Calibration> {
+        Calibration::load(&self.cal_path).ok()
+    }
+
+    /// What this rig loses between the motor and the film, if it was calibrated.
+    fn play(&self) -> Play {
+        self.calibration()
+            .map_or(Play::UNMEASURED, |cal| cal.play())
+    }
+
+    pub fn snapshot(&self) -> Value {
+        let settings = self.store.load();
+        let format = settings.format();
+        let calibration = self.calibration().map(|cal| {
+            let made = std::fs::metadata(&self.cal_path)
+                .and_then(|m| m.modified())
+                .unwrap_or(UNIX_EPOCH);
+            json!({
+                "format": cal.format,
+                "date": iso_utc(made),
+                "matches_selection": cal.format.as_ref().map(|f| *f == format),
+            })
+        });
+        let mut settings = serde_json::to_value(&settings).expect("settings are a JSON object");
+        settings["format"] = json!(format);
+        let last_event_id = lock(&self.events).next_id - 1;
+        let status = lock(&self.status);
+        json!({
+            "state": status.state.as_str(),
+            "message": status.message,
+            "camera": if status.camera { status.camera_model.clone() } else { None },
+            "arduino": status.arduino,
+            "ports": status.ports,
+            "settings": settings,
+            "calibration": calibration,
+            "progress": status.progress.map(|(n, of)| json!({ "n": n, "of": of })),
+            "image_version": status.image_version,
+            "waiting": status.pause.as_ref().map(|p| json!({ "n": p.n, "reason": PAUSE_REASON })),
+            "last_event_id": last_event_id,
+        })
+    }
+
+    pub fn latest_jpeg(&self) -> Option<Arc<Vec<u8>>> {
+        lock(&self.status).jpeg.clone()
+    }
+
+    pub fn quit_allowed(&self) -> bool {
+        matches!(self.state(), State::Idle | State::Error)
+    }
+
+    // ------------------------------------------------------------------ operations
+    fn require(&self, camera: bool) -> std::result::Result<(), Refused> {
+        let status = lock(&self.status);
+        if status.arduino.is_none() {
+            return not_available("Connect the scanner (Arduino), then press Refresh");
+        }
+        if camera && !status.camera {
+            return not_available("Connect the camera, then press Refresh");
+        }
+        Ok(())
+    }
+
+    /// Starts calibrate, test_shot, transport_test or scan in the background.
+    pub fn start(self: &Arc<Self>, operation: &str) -> std::result::Result<(), Refused> {
+        let Some(op) = Operation::parse(operation) else {
+            return not_available(&format!("Unknown action '{operation}'"));
+        };
+        let _control = lock(&self.control);
+        self.require_idle()?;
+        self.require(op != Operation::TransportTest)?;
+        if op == Operation::Scan {
+            self.check_scan()?;
+            self.stop.store(false, Ordering::SeqCst);
+            lock(&self.status).progress = Some((0, self.store.load().frames));
+        }
+        self.set_state(op.running(), "");
+        let session = self.clone();
+        std::thread::spawn(move || session.run(op));
+        Ok(())
+    }
+
+    fn check_scan(&self) -> std::result::Result<(), Refused> {
+        let s = self.store.load();
+        if self.calibration().is_none() {
+            return not_available("Calibrate first");
+        }
+        let clash =
+            operations::existing_files(&expand_user(&s.out_dir), &s.name, s.start, s.frames);
+        if let Some(name) = clash.first().and_then(|f| f.file_name()) {
+            return not_available(&format!(
+                "{} already exists in that folder: change the roll name, or the first frame number",
+                name.to_string_lossy()
+            ));
+        }
+        Ok(())
+    }
+
+    fn run(&self, op: Operation) {
+        let mut hardware = lock(&self.hardware);
+        // a bug in there must never leave the app stuck in a busy state
+        let outcome = catch_unwind(AssertUnwindSafe(|| self.run_operation(op, &mut hardware)));
+        lock(&self.status).pause = None;
+        let wrong = |what: &dyn std::fmt::Display| {
+            format!("Something went wrong: {what}. Press Refresh to try again.")
+        };
+        match outcome {
+            Ok(Ok(())) => {}
+            Ok(Err(Error::Calibration(message))) => {
+                self.log(&message);
+                self.set_state(State::Idle, &message);
+                return;
+            }
+            Ok(Err(Error::Invalid(message))) => self.fail(&wrong(&message)),
+            Ok(Err(e)) => self.fail(&format!("{e}. Check the connections, then press Refresh.")),
+            Err(panic) => {
+                let what = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or(panic.downcast_ref::<&str>().copied());
+                self.fail(&wrong(&what.unwrap_or("a bug in the app")));
+            }
+        }
+        if self.state() == State::Error {
+            self.disconnect(&mut hardware);
+        } else {
+            self.set_state(State::Idle, "");
+        }
+    }
+
+    fn fail(&self, message: &str) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.log(&format!("Stopped: {message}"));
+        self.set_state(State::Error, message);
+    }
+
+    fn run_operation(&self, op: Operation, hardware: &mut Hardware) -> Result<()> {
+        let s = self.store.load();
+        let missing = |what: &str| Error::Camera(format!("the {what} is not connected"));
+        let arduino = hardware
+            .arduino
+            .as_mut()
+            .ok_or_else(|| Error::Arduino("the scanner is not connected".into()))?;
+        if op == Operation::TransportTest {
+            operations::transport_test(arduino)?;
+            self.log(TRANSPORT_TEST_DONE);
+            return Ok(());
+        }
+        let camera = hardware
+            .camera
+            .as_deref_mut()
+            .ok_or_else(|| missing("camera"))?;
+        match op {
+            Operation::Calibrate => {
+                let format = s.format();
+                let cal =
+                    operations::calibrate(camera, arduino, s.polarity, Some(&format), CAL_STEPS)?;
+                cal.save(&self.cal_path)?;
+                let width = cal
+                    .frame_width_px
+                    .map_or(String::new(), |w| format!(", frames {w:.0} px wide"));
+                self.log(&format!(
+                    "Calibrated for {format}: {:.3} px per motor step{width}. \
+                     The rig loses {} steps at the start of a move and {} on turning round.",
+                    cal.px_per_step,
+                    cal.dead_steps.unwrap_or(0),
+                    cal.play_steps.unwrap_or(0)
+                ));
+            }
+            Operation::TestShot => {
+                let (img, d) =
+                    operations::test_shot(camera, s.polarity, self.calibration().as_ref())?;
+                self.show(&img, &d)?;
+                match (d.status, d.offset_px) {
+                    (Status::Ok, Some(off)) => {
+                        self.log(&format!("Frame found, {off:+.0} px from the center."))
+                    }
+                    (Status::Empty, _) => self.log("No film in view."),
+                    _ => self.log(
+                        "Frame not found: frame the shot so the gaps on both sides are visible.",
+                    ),
+                }
+            }
+            Operation::Scan => {
+                let cal = self
+                    .calibration()
+                    .ok_or_else(|| Error::Calibration("Calibrate first".into()))?;
+                let format =
+                    formats::by_name(&s.format()).expect("every setting's format is a known one");
+                let out = expand_user(&s.out_dir);
+                let job = ScanJob {
+                    cal: &cal,
+                    format,
+                    frames: s.frames,
+                    out_dir: &out,
+                    name: &s.name,
+                    polarity: s.polarity,
+                    play: cal.play(),
+                    start: s.start,
+                };
+                let mut tracker = PitchTracker::new(format.pitch_steps());
+                let files = scan_strip(camera, arduino, &job, &mut tracker, &mut ScanReport(self))?;
+                self.log(&format!(
+                    "Done: {} file(s) saved in {}",
+                    files.len(),
+                    out.display()
+                ));
+            }
+            Operation::TransportTest => unreachable!("handled above"),
+        }
+        Ok(())
+    }
+
+    /// Puts the shot, with what was found in it drawn on, where the page can fetch it.
+    fn show(&self, img: &Gray, detection: &Detection) -> Result<()> {
+        let jpeg = operations::annotate(img, detection).to_jpeg(85)?;
+        let version = {
+            let mut status = lock(&self.status);
+            status.jpeg = Some(Arc::new(jpeg));
+            status.image_version += 1;
+            status.image_version
+        };
+        self.emit("image", json!({ "version": version }));
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------ pausing
+    /// Shoot the frame the paused scan is waiting on.
+    pub fn shoot(&self) -> std::result::Result<(), Refused> {
+        let _control = lock(&self.control); // waits for a nudge still moving the film
+        let status = lock(&self.status);
+        match (&status.pause, status.state) {
+            (Some(pause), State::WaitingForUser) => {
+                let _ = pause.answer.send(PauseAnswer::Shoot);
+                Ok(())
+            }
+            _ => not_available("The scan isn't waiting for you"),
+        }
+    }
+
+    pub fn stop(&self) -> std::result::Result<(), Refused> {
+        let _control = lock(&self.control);
+        {
+            let status = lock(&self.status);
+            if !matches!(status.state, State::Scanning | State::WaitingForUser) {
+                return not_available("No scan is running");
+            }
+            self.stop.store(true, Ordering::SeqCst);
+            if let Some(pause) = &status.pause {
+                let _ = pause.answer.send(PauseAnswer::Stop);
+            }
+        }
+        self.log("Stopping after the current frame…");
+        Ok(())
+    }
+
+    // ------------------------------------------------------------------ moving the film
+    /// Move the film by hand: `size` is small, big or frame; `direction` 1 or -1. Moved as a
+    /// scan moves it, so the film goes as far as asked whatever the rig loses on the way.
+    pub fn move_film(&self, size: &str, direction: i64) -> std::result::Result<(), Refused> {
+        let pitch = formats::by_name(&self.store.load().format()).map_or(0, |f| f.pitch_steps());
+        let steps = match (size, direction) {
+            ("small", 1 | -1) => NUDGE_STEPS,
+            ("big", 1 | -1) => pitch / 5,
+            ("frame", 1 | -1) => pitch,
+            _ => return not_available("Unknown move"),
+        } * direction;
+        let _control = lock(&self.control);
+        let state = self.state();
+        if !matches!(state, State::Idle | State::Error | State::WaitingForUser) {
+            return Err(Refused::Busy(
+                "Wait for the current operation to finish".into(),
+            ));
+        }
+        self.require(false)?;
+        if state == State::WaitingForUser {
+            // the paused scan has the Arduino: it makes the move, and deals with a failure
+            let (done, wait) = mpsc::channel();
+            let asked = lock(&self.status)
+                .pause
+                .as_ref()
+                .map(|p| p.answer.send(PauseAnswer::Nudge(steps, done)));
+            if asked.is_some() {
+                let _ = wait.recv();
+            }
+            return Ok(());
+        }
+        let play = self.play();
+        self.set_state(State::Moving, "");
+        let mut hardware = lock(&self.hardware);
+        match hardware
+            .arduino
+            .as_mut()
+            .map(|arduino| arduino.move_settled(steps, play))
+        {
+            Some(Err(e)) => {
+                self.stop.store(true, Ordering::SeqCst);
+                self.disconnect(&mut hardware);
+                self.set_state(
+                    State::Error,
+                    &format!("{e}. Check the connections, then press Refresh."),
+                );
+            }
+            _ => self.set_state(State::Idle, ""),
+        }
+        Ok(())
+    }
+}
+
+/// A scan's line back to the session.
+struct ScanReport<'a>(&'a Session);
+
+impl ScanEvents for ScanReport<'_> {
+    fn ask_manual(&mut self, n: u32, arduino: &mut Arduino) -> bool {
+        let session = self.0;
+        let (answer, answers) = mpsc::channel();
+        lock(&session.status).pause = Some(Pause { n, answer });
+        session.set_state(State::WaitingForUser, PAUSE_REASON);
+        let shoot = loop {
+            match answers.recv_timeout(Duration::from_millis(200)) {
+                Ok(PauseAnswer::Shoot) => break true,
+                Ok(PauseAnswer::Stop) | Err(RecvTimeoutError::Disconnected) => break false,
+                Ok(PauseAnswer::Nudge(steps, done)) => {
+                    let moved = arduino.move_settled(steps, session.play());
+                    if let Err(e) = &moved {
+                        // the scan ends here; the page is told before the button's request returns
+                        session.stop.store(true, Ordering::SeqCst);
+                        {
+                            let mut status = lock(&session.status);
+                            status.pause = None;
+                            status.camera = false;
+                            status.arduino = None;
+                        }
+                        session.set_state(
+                            State::Error,
+                            &format!("{e}. Check the connections, then press Refresh."),
+                        );
+                    }
+                    let _ = done.send(());
+                    if moved.is_err() {
+                        break false;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) if session.stop.load(Ordering::SeqCst) => {
+                    break false;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        };
+        lock(&session.status).pause = None;
+        if session.state() == State::WaitingForUser {
+            session.set_state(State::Scanning, "");
+        }
+        shoot
+    }
+
+    fn log(&mut self, text: &str) {
+        self.0.log(text);
+    }
+
+    fn should_stop(&self) -> bool {
+        self.0.stop.load(Ordering::SeqCst)
+    }
+
+    fn on_frame(&mut self, n: u32, files: &[PathBuf], result: &CenterResult) {
+        let of = {
+            let mut status = lock(&self.0.status);
+            status.progress = status.progress.map(|(saved, of)| (saved + 1, of));
+            status.progress.map(|(_, of)| of)
+        };
+        let _ = self.0.show(&result.image, &result.detection); // the scan matters more than its picture
+        let names: Vec<_> = files
+            .iter()
+            .filter_map(|f| f.file_name())
+            .map(|f| f.to_string_lossy())
+            .collect();
+        self.0
+            .emit("frame", json!({ "n": n, "of": of, "files": names }));
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::time::Instant;
+
+    use super::*;
+    use crate::testing::rig::{Rig, RigSpec};
+    use crate::testing::tmp_dir;
+
+    pub(crate) fn arduino_port() -> Vec<Port> {
+        vec![Port {
+            device: "/dev/ttyACM0".into(),
+            description: "Arduino Uno".into(),
+            is_arduino: true,
+        }]
+    }
+
+    pub(crate) struct Setup {
+        pub camera: bool,
+        pub ports: Vec<Port>,
+        pub calibrated: Option<&'static str>,
+        pub settings: Value,
+    }
+
+    impl Default for Setup {
+        fn default() -> Self {
+            Setup {
+                camera: true,
+                ports: arduino_port(),
+                calibrated: Some("35mm"),
+                settings: json!({}),
+            }
+        }
+    }
+
+    pub(crate) fn session_with(rig: &Rig, setup: Setup) -> (Arc<Session>, PathBuf) {
+        let dir = tmp_dir();
+        let store = SettingsStore::new(dir.join("settings.json"));
+        let mut settings = setup.settings;
+        settings["out_dir"] = json!(dir.join("scans"));
+        store.update(settings.as_object().unwrap()).unwrap();
+        let cal_path = dir.join("calibration.json");
+        if let Some(format) = setup.calibrated {
+            let cal = Calibration {
+                px_per_step: 0.5,
+                frame_width_px: Some(772.0),
+                format: Some(format.into()),
+                gap_px: None,
+                play_steps: None,
+                dead_steps: None,
+            };
+            cal.save(&cal_path).unwrap();
+        }
+        let session = Session::new(store, cal_path, rig.devices(setup.camera, setup.ports));
+        session.refresh().unwrap();
+        (session, dir)
+    }
+
+    pub(crate) fn session(rig: &Rig) -> Arc<Session> {
+        session_with(rig, Setup::default()).0
+    }
+
+    /// A session about to scan `frames` frames.
+    pub(crate) fn scan_session(rig: &Rig, frames: u32) -> Arc<Session> {
+        session_with(
+            rig,
+            Setup {
+                settings: json!({ "frames": frames }),
+                ..Default::default()
+            },
+        )
+        .0
+    }
+
+    pub(crate) fn strip_of(n_frames: usize, undetectable: &'static [usize]) -> Rig {
+        Rig::new(RigSpec {
+            n_frames,
+            undetectable,
+            ..Default::default()
+        })
+    }
+
+    pub(crate) fn wait_for(s: &Session, state: State) {
+        let end = Instant::now() + Duration::from_secs(10);
+        while s.state() != state {
+            assert!(
+                Instant::now() < end,
+                "state stayed {:?}, expected {state:?}: {}",
+                s.state(),
+                s.message()
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn refusal<T: std::fmt::Debug>(result: std::result::Result<T, Refused>) -> (bool, String) {
+        match result.unwrap_err() {
+            Refused::Busy(m) => (true, m),
+            Refused::NotAvailable(m) => (false, m),
+            Refused::Failed(e) => panic!("failed: {e}"),
+        }
+    }
+
+    pub(crate) fn captured(rig: &Rig) -> usize {
+        rig.state().captured.len()
+    }
+
+    #[test]
+    fn starts_without_camera_and_allows_transport_test() {
+        let rig = Rig::new(RigSpec::default());
+        let (s, _) = session_with(
+            &rig,
+            Setup {
+                camera: false,
+                ..Default::default()
+            },
+        );
+        let snap = s.snapshot();
+        assert_eq!(
+            (&snap["camera"], &snap["arduino"]),
+            (&Value::Null, &json!("/dev/ttyACM0"))
+        );
+        s.start("transport_test").unwrap();
+        wait_for(&s, State::Idle);
+        assert_eq!(rig.state().moves, [20, -20]);
+    }
+
+    #[test]
+    fn snapshot_has_what_the_page_reads() {
+        let rig = Rig::new(RigSpec::default());
+        let (s, dir) = session_with(&rig, Setup::default());
+        let snap = s.snapshot();
+        let date = snap["calibration"]["date"].as_str().unwrap().to_string();
+        assert_eq!(
+            snap,
+            json!({
+                "state": "idle", "message": "", "camera": "Fake camera", "arduino": "/dev/ttyACM0",
+                "ports": [{ "device": "/dev/ttyACM0", "description": "Arduino Uno", "is_arduino": true }],
+                "settings": {
+                    "film": "35mm", "frame": "standard", "polarity": "negative", "name": "roll",
+                    "out_dir": dir.join("scans"), "frames": 36, "start": 1, "port": null, "format": "35mm",
+                },
+                "calibration": { "format": "35mm", "date": date, "matches_selection": true },
+                "progress": null, "image_version": 0, "waiting": null,
+                "last_event_id": snap["last_event_id"],
+            })
+        );
+        assert_eq!(
+            (date.len(), &date[4..5], &date[10..11], &date[19..]),
+            (20, "-", "T", "Z")
+        );
+        let events = s.events_after(0, Duration::ZERO);
+        assert_eq!(
+            events[0],
+            json!({ "id": 1, "type": "state", "state": "idle", "message": "" })
+        );
+        assert_eq!(events[1], json!({ "id": 2, "type": "devices" }));
+        assert_eq!(snap["last_event_id"], 2);
+    }
+
+    #[test]
+    fn dates_are_written_as_the_page_reads_them() {
+        let at = |secs| iso_utc(UNIX_EPOCH + Duration::from_secs(secs));
+        assert_eq!(at(0), "1970-01-01T00:00:00Z");
+        assert_eq!(at(951_782_399), "2000-02-28T23:59:59Z");
+        assert_eq!(at(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(at(1_794_839_130), "2026-11-16T14:25:30Z");
+    }
+
+    #[test]
+    fn camera_actions_need_camera() {
+        let (s, _) = session_with(
+            &Rig::new(RigSpec::default()),
+            Setup {
+                camera: false,
+                ..Default::default()
+            },
+        );
+        for op in ["test_shot", "calibrate", "scan"] {
+            assert_eq!(
+                refusal(s.start(op)),
+                (false, "Connect the camera, then press Refresh".into())
+            );
+        }
+    }
+
+    #[test]
+    fn transport_test_needs_the_arduino() {
+        let (s, _) = session_with(
+            &Rig::new(RigSpec::default()),
+            Setup {
+                ports: vec![],
+                ..Default::default()
+            },
+        );
+        assert_eq!(s.message(), "Scanner not found: is the Arduino plugged in?");
+        let (busy, message) = refusal(s.start("transport_test"));
+        assert_eq!(
+            (busy, message.as_str()),
+            (false, "Connect the scanner (Arduino), then press Refresh")
+        );
+        assert_eq!(refusal(s.start("defrost")).1, "Unknown action 'defrost'");
+    }
+
+    #[test]
+    fn transport_test_logs_what_to_check() {
+        let s = session(&Rig::new(RigSpec::default()));
+        s.start("transport_test").unwrap();
+        wait_for(&s, State::Idle);
+        let events = s.events_after(0, Duration::ZERO);
+        assert!(events.iter().any(|e| {
+            let text = e["text"].as_str().unwrap_or("");
+            text.contains("GND") && text.contains("jumper")
+        }));
+    }
+
+    #[test]
+    fn calibrate_saves_and_test_shot_shows_the_frame() {
+        let rig = Rig::new(RigSpec::default());
+        let (s, dir) = session_with(
+            &rig,
+            Setup {
+                calibrated: None,
+                ..Default::default()
+            },
+        );
+        assert_eq!(s.snapshot()["calibration"], Value::Null);
+        s.start("calibrate").unwrap();
+        wait_for(&s, State::Idle);
+        let cal = Calibration::load(&dir.join("calibration.json")).unwrap();
+        assert!((cal.px_per_step - 0.5).abs() < 0.02);
+        assert_eq!(cal.format.as_deref(), Some("35mm"));
+        s.start("test_shot").unwrap();
+        wait_for(&s, State::Idle);
+        let texts: Vec<Value> = s
+            .events_after(0, Duration::ZERO)
+            .iter()
+            .map(|e| e["text"].clone())
+            .collect();
+        assert!(
+            texts.contains(&json!(
+                "Calibrated for 35mm: 0.500 px per motor step, frames 772 px wide. The rig loses 0 steps at the start of a move and 6 on turning round."
+            )),
+            "{texts:?}"
+        );
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.as_str().is_some_and(|t| t.starts_with("Frame found, "))),
+            "{texts:?}"
+        );
+        assert_eq!(s.snapshot()["image_version"], 1);
+        assert_eq!(s.latest_jpeg().unwrap()[..2], [0xff, 0xd8]);
+    }
+
+    #[test]
+    fn calibration_that_measures_nothing_is_explained_not_an_error() {
+        let rig = Rig::new(RigSpec {
+            px_per_step: 0.0,
+            ..Default::default()
+        });
+        let s = session(&rig);
+        s.start("calibrate").unwrap();
+        wait_for(&s, State::Idle);
+        assert!(s.message().starts_with("The picture only moved 0.0 px"));
+        assert_eq!(s.snapshot()["arduino"], "/dev/ttyACM0");
+    }
+
+    #[test]
+    fn scan_runs_and_emits_frame_events() {
+        let rig = strip_of(3, &[]);
+        let (s, dir) = session_with(
+            &rig,
+            Setup {
+                settings: json!({ "frames": 3 }),
+                ..Default::default()
+            },
+        );
+        s.start("scan").unwrap();
+        wait_for(&s, State::Idle);
+        let events = s.events_after(0, Duration::ZERO);
+        let frames: Vec<&Value> = events.iter().filter(|e| e["type"] == "frame").collect();
+        assert_eq!(frames.len(), 3);
+        assert_eq!(frames[1]["n"], 2);
+        assert_eq!(
+            (&frames[2]["of"], &frames[2]["files"]),
+            (&json!(3), &json!(["roll_03.RAF"]))
+        );
+        assert_eq!(s.latest_jpeg().unwrap()[..2], [0xff, 0xd8]);
+        assert_eq!(s.snapshot()["progress"], json!({ "n": 3, "of": 3 }));
+        let done = format!("Done: 3 file(s) saved in {}", dir.join("scans").display());
+        assert!(events.iter().any(|e| e["text"] == done.as_str()));
+    }
+
+    #[test]
+    fn scan_pause_then_shoot() {
+        let rig = strip_of(3, &[1]);
+        let s = scan_session(&rig, 3);
+        s.start("scan").unwrap();
+        wait_for(&s, State::WaitingForUser);
+        assert_eq!(
+            s.snapshot()["waiting"],
+            json!({ "n": 2, "reason": PAUSE_REASON })
+        );
+        s.move_film("small", 1).unwrap(); // jogging is allowed while paused
+        assert_eq!(rig.state().moves.last(), Some(&20));
+        s.shoot().unwrap();
+        wait_for(&s, State::Idle);
+        assert_eq!(captured(&rig), 3);
+    }
+
+    #[test]
+    fn scan_pause_then_stop() {
+        let rig = strip_of(3, &[1]);
+        let s = scan_session(&rig, 3);
+        s.start("scan").unwrap();
+        wait_for(&s, State::WaitingForUser);
+        s.stop().unwrap();
+        wait_for(&s, State::Idle);
+        assert_eq!(captured(&rig), 1);
+    }
+
+    #[test]
+    fn stop_mid_scan() {
+        let rig = strip_of(5, &[]);
+        let s = scan_session(&rig, 5);
+        let stopper = s.clone();
+        rig.on_capture(move |n, _| {
+            if n == 1 {
+                stopper.stop().unwrap();
+            }
+        });
+        s.start("scan").unwrap();
+        wait_for(&s, State::Idle);
+        assert_eq!(captured(&rig), 1);
+    }
+
+    #[test]
+    fn second_start_while_busy_is_refused() {
+        let rig = strip_of(3, &[1]);
+        let s = scan_session(&rig, 3);
+        assert_eq!(refusal(s.stop()), (false, "No scan is running".into()));
+        assert_eq!(
+            refusal(s.shoot()),
+            (false, "The scan isn't waiting for you".into())
+        );
+        s.start("scan").unwrap();
+        wait_for(&s, State::WaitingForUser);
+        assert_eq!(
+            refusal(s.start("transport_test")),
+            (true, "Wait for the current operation to finish".into())
+        );
+        assert!(refusal(s.refresh()).0);
+        assert!(!s.quit_allowed());
+        s.stop().unwrap();
+        wait_for(&s, State::Idle);
+        assert!(s.quit_allowed());
+    }
+
+    #[test]
+    fn scan_needs_calibration() {
+        let rig = Rig::new(RigSpec::default());
+        let (s, _) = session_with(
+            &rig,
+            Setup {
+                calibrated: None,
+                ..Default::default()
+            },
+        );
+        assert_eq!(refusal(s.start("scan")), (false, "Calibrate first".into()));
+    }
+
+    #[test]
+    fn scan_refuses_existing_files() {
+        let rig = Rig::new(RigSpec::default());
+        let (s, dir) = session_with(
+            &rig,
+            Setup {
+                settings: json!({ "frames": 3 }),
+                ..Default::default()
+            },
+        );
+        std::fs::create_dir(dir.join("scans")).unwrap();
+        std::fs::write(dir.join("scans").join("roll_02.RAF"), b"earlier").unwrap();
+        let (_, message) = refusal(s.start("scan"));
+        assert!(
+            message.starts_with("roll_02.RAF already exists in that folder"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn calibration_mismatch_reported() {
+        let settings = json!({ "film": "120", "frame": "6x7" });
+        let (s, _) = session_with(
+            &Rig::new(RigSpec::default()),
+            Setup {
+                settings,
+                ..Default::default()
+            },
+        );
+        let cal = &s.snapshot()["calibration"];
+        assert_eq!(
+            (&cal["format"], &cal["matches_selection"]),
+            (&json!("35mm"), &json!(false))
+        );
+    }
+
+    #[test]
+    fn arduino_error_sets_error_state_and_refresh_recovers() {
+        let rig = Rig::new(RigSpec::default());
+        let s = session(&rig);
+        rig.state().unplugged = true;
+        s.start("transport_test").unwrap();
+        wait_for(&s, State::Error);
+        assert_eq!(
+            s.message(),
+            "no answer from the Arduino after M20. Check the connections, then press Refresh."
+        );
+        let snap = s.snapshot();
+        assert_eq!(
+            (&snap["arduino"], &snap["camera"]),
+            (&Value::Null, &Value::Null)
+        );
+        rig.state().unplugged = false;
+        s.refresh().unwrap();
+        assert_eq!(
+            (s.state(), &s.snapshot()["arduino"]),
+            (State::Idle, &json!("/dev/ttyACM0"))
+        );
+    }
+
+    #[test]
+    fn a_port_that_will_not_open_is_explained() {
+        let rig = Rig::new(RigSpec::default());
+        let mut devices = rig.devices(true, arduino_port());
+        devices.make_arduino =
+            Box::new(|port| Err(Error::Arduino(format!("could not open port {port}: busy"))));
+        let dir = tmp_dir();
+        let s = Session::new(
+            SettingsStore::new(dir.join("settings.json")),
+            dir.join("calibration.json"),
+            devices,
+        );
+        s.refresh().unwrap();
+        assert_eq!(s.state(), State::Idle);
+        assert_eq!(
+            s.message(),
+            "Couldn't connect to the scanner on /dev/ttyACM0: could not open port /dev/ttyACM0: busy"
+        );
+        assert_eq!(s.snapshot()["arduino"], Value::Null);
+    }
+
+    #[test]
+    fn unexpected_error_does_not_leave_app_stuck() {
+        let rig = Rig::new(RigSpec::default());
+        let s = session(&rig);
+        rig.state().camera_bug = Some("bad calibration");
+        s.start("test_shot").unwrap();
+        wait_for(&s, State::Error);
+        assert_eq!(
+            s.message(),
+            "Something went wrong: bad calibration. Press Refresh to try again."
+        );
+        assert!(s.quit_allowed());
+        rig.state().camera_bug = None;
+        s.refresh().unwrap();
+        assert_eq!(s.state(), State::Idle);
+    }
+
+    #[test]
+    fn nudge_failure_during_pause_ends_the_scan() {
+        let rig = strip_of(3, &[1]);
+        let s = scan_session(&rig, 3);
+        s.start("scan").unwrap();
+        wait_for(&s, State::WaitingForUser);
+        rig.state().unplugged = true;
+        s.move_film("small", 1).unwrap();
+        assert_eq!(s.state(), State::Error); // already, when the button's request returns
+        std::thread::sleep(Duration::from_millis(500)); // give the scan thread time to finish
+        assert_eq!(
+            (s.state(), &s.snapshot()["waiting"]),
+            (State::Error, &Value::Null)
+        );
+        assert!(
+            s.message()
+                .starts_with("no answer from the Arduino after M20.")
+        );
+        rig.state().unplugged = false;
+        s.refresh().unwrap();
+        assert_eq!(s.state(), State::Idle);
+        s.start("transport_test").unwrap();
+        wait_for(&s, State::Idle);
+    }
+
+    #[test]
+    fn nudge_failure_when_idle_is_an_error_too() {
+        let rig = Rig::new(RigSpec::default());
+        let s = session(&rig);
+        rig.state().unplugged = true;
+        s.move_film("big", -1).unwrap();
+        assert_eq!(s.state(), State::Error);
+        assert_eq!(s.snapshot()["arduino"], Value::Null);
+        assert_eq!(
+            refusal(s.move_film("big", -1)).1,
+            "Connect the scanner (Arduino), then press Refresh"
+        );
+    }
+
+    #[test]
+    fn shoot_waits_for_a_nudge_in_progress() {
+        let rig = strip_of(3, &[1]);
+        let s = scan_session(&rig, 3);
+        s.start("scan").unwrap();
+        wait_for(&s, State::WaitingForUser);
+        rig.state().move_takes = Duration::from_millis(400);
+        let nudging = s.clone();
+        let nudge = std::thread::spawn(move || nudging.move_film("small", 1).unwrap());
+        std::thread::sleep(Duration::from_millis(50));
+        s.shoot().unwrap();
+        let shot_at = Instant::now();
+        nudge.join().unwrap();
+        let moved_at = rig.state().last_move_at.unwrap();
+        rig.state().move_takes = Duration::ZERO;
+        assert!(shot_at >= moved_at);
+        wait_for(&s, State::Idle);
+        assert_eq!(captured(&rig), 3);
+    }
+
+    #[test]
+    fn port_change_refused_while_scanning() {
+        let rig = strip_of(3, &[1]);
+        let s = scan_session(&rig, 3);
+        s.start("scan").unwrap();
+        wait_for(&s, State::WaitingForUser);
+        assert!(refusal(s.set_port("/dev/ttyACM1")).0);
+        assert_eq!(s.snapshot()["arduino"], "/dev/ttyACM0");
+        s.stop().unwrap();
+        wait_for(&s, State::Idle);
+    }
+
+    #[test]
+    fn port_chosen_in_the_settings_is_the_one_connected() {
+        let rig = Rig::new(RigSpec::default());
+        let mut ports = arduino_port();
+        ports.push(Port {
+            device: "/dev/ttyUSB0".into(),
+            description: "USB Serial".into(),
+            is_arduino: false,
+        });
+        let (s, _) = session_with(
+            &rig,
+            Setup {
+                ports,
+                ..Default::default()
+            },
+        );
+        assert_eq!(s.snapshot()["arduino"], "/dev/ttyACM0");
+        s.set_port("/dev/ttyUSB0").unwrap();
+        assert_eq!(s.snapshot()["arduino"], "/dev/ttyUSB0");
+        assert_eq!(s.store.load().port.as_deref(), Some("/dev/ttyUSB0"));
+    }
+
+    #[test]
+    fn move_a_whole_frame_follows_the_format() {
+        let rig = Rig::new(RigSpec::default());
+        let settings = json!({ "film": "120", "frame": "6x7" });
+        let (s, _) = session_with(
+            &rig,
+            Setup {
+                settings,
+                ..Default::default()
+            },
+        );
+        s.move_film("frame", 1).unwrap();
+        s.move_film("frame", -1).unwrap();
+        s.move_film("big", 1).unwrap();
+        let pitch = formats::by_name("6x7").unwrap().pitch_steps();
+        // backwards: further back by the take-up, then forwards again by as much
+        assert_eq!(rig.state().moves, [pitch, -pitch - 30, 30, pitch / 5]);
+        assert_eq!(refusal(s.move_film("huge", 1)).1, "Unknown move");
+        assert_eq!(refusal(s.move_film("small", 2)).1, "Unknown move");
+    }
+
+    #[test]
+    fn arrows_move_the_film_as_far_as_asked_on_a_rig_that_loses_steps() {
+        // Measured on the real scanner: 53 steps lost on turning round, 6 at the start of a
+        // move. A nudge of 20 steps backwards used to move nothing.
+        let rig = Rig::new(RigSpec {
+            slop: 53,
+            dead: 6,
+            ..Default::default()
+        });
+        let (s, dir) = session_with(&rig, Setup::default());
+        let measured = Calibration {
+            px_per_step: 0.5,
+            frame_width_px: Some(772.0),
+            format: Some("35mm".into()),
+            gap_px: None,
+            play_steps: Some(53),
+            dead_steps: Some(6),
+        };
+        measured.save(&dir.join("calibration.json")).unwrap();
+        s.move_film("big", 1).unwrap(); // the play is taken up forwards
+        let start = rig.state().film_pos;
+        s.move_film("small", -1).unwrap();
+        assert_eq!(rig.state().film_pos - start, -20.0);
+        s.move_film("small", 1).unwrap();
+        assert_eq!(rig.state().film_pos - start, 0.0);
+        assert_eq!(rig.state().moves[1..], [-20 - 79, 79, 20 + 6]);
+    }
+
+    #[test]
+    fn only_the_last_events_are_kept_and_a_wait_ends_when_one_comes() {
+        let s = session(&Rig::new(RigSpec::default()));
+        for i in 0..MAX_EVENTS + 10 {
+            s.log(&format!("line {i}"));
+        }
+        let events = s.events_after(0, Duration::ZERO);
+        assert_eq!(events.len(), MAX_EVENTS);
+        let last = events.last().unwrap()["id"].as_u64().unwrap();
+        assert!(s.events_after(last, Duration::from_millis(30)).is_empty());
+        let waiting = s.clone();
+        let waiter =
+            std::thread::spawn(move || waiting.events_after(last, Duration::from_secs(10)));
+        std::thread::sleep(Duration::from_millis(30));
+        s.log("news");
+        assert_eq!(waiter.join().unwrap()[0]["text"], "news");
+    }
+
+    #[test]
+    fn closing_stops_a_paused_scan_and_lets_go_of_the_hardware() {
+        let rig = strip_of(3, &[1]);
+        let s = scan_session(&rig, 3);
+        s.start("scan").unwrap();
+        wait_for(&s, State::WaitingForUser);
+        s.close();
+        let snap = s.snapshot();
+        assert_eq!(
+            (&snap["arduino"], &snap["camera"]),
+            (&Value::Null, &Value::Null)
+        );
+        assert_eq!(captured(&rig), 1);
+    }
+}

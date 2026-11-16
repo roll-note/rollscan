@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- A strip of film with one frame lined up on the center mark. -->
+  <rect width="1024" height="1024" rx="224" fill="#1c1a18"/>
+  <rect x="112" y="272" width="800" height="480" rx="40" fill="#34302c"/>
+  <g fill="#1c1a18">
+    <rect x="168" y="304" width="72" height="56" rx="14"/><rect x="320" y="304" width="72" height="56" rx="14"/>
+    <rect x="476" y="304" width="72" height="56" rx="14"/><rect x="632" y="304" width="72" height="56" rx="14"/>
+    <rect x="784" y="304" width="72" height="56" rx="14"/>
+    <rect x="168" y="664" width="72" height="56" rx="14"/><rect x="320" y="664" width="72" height="56" rx="14"/>
+    <rect x="476" y="664" width="72" height="56" rx="14"/><rect x="632" y="664" width="72" height="56" rx="14"/>
+    <rect x="784" y="664" width="72" height="56" rx="14"/>
+  </g>
+  <rect x="312" y="396" width="400" height="232" rx="16" fill="#f0a94a"/>
+  <rect x="504" y="176" width="16" height="672" rx="8" fill="#f4efe8"/>
+</svg>

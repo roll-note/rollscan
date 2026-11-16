@@ -32,16 +32,16 @@ thin shadow is nearly as bright but uneven, a clear sky is even but noticeably d
 (it's dense on the negative). Only the gap is both. For slides it's reversed: the gaps
 are the darkest columns.
 
-[`detect.py`](../src/film_scanner/detect.py) looks at the middle half of the rows,
+[`detect.rs`](../src/detect.rs) looks at the middle half of the rows,
 away from the sprocket holes, and for each column measures its average brightness and
 how much it varies. Columns that are both close to the brightest level and uniform are
 gap columns; runs of them are gaps. Two gaps the right distance apart frame a picture.
 Its center, minus the image center, is the offset in pixels.
 
 When only one gap is visible, for example at the start of a strip, the calibrated frame
-width tells it where the other edge should be. Calibration measures that width when it
-sees a whole frame, and otherwise works it out from the format's picture width (36 mm
-for 35mm) and the scale it just measured.
+width tells it where the other edge should be. Calibration works that width out, and the width of a gap, from the format (36 mm and
+2 mm for 35mm) and the scale it just measured. It doesn't measure them in the picture: on
+a thin negative, two bright bands can pass for the gaps on either side of a frame.
 
 Thin (underexposed) negatives are the hard case: large parts of the picture are nearly as
 clear and even as the bare base, and a frame edge can be invisible. So the detector is
@@ -50,9 +50,13 @@ careful about what it believes:
 - Two gaps must be the calibrated frame width apart to within 5%.
 - A bright run wider than any real gap (15% of the frame width) is a gap merged with clear
   picture, or blank film. Its edge counts only when another gap sits a frame width away.
-- One gap on its own is only believed if it puts the frame near the center (within 15% of
-  the frame width), which is where the frame is after the film was advanced by a frame or
-  lined up by hand. If the gaps in view point to different places, it says so.
+- One gap on its own is only believed where dense picture borders it over most of its
+  height: that is a frame's edge. A clear band that fades into the picture is not.
+- When the edge of the frame itself is clear but the neighbouring frame's is dense, the
+  frame is placed a gap's width from the neighbour (2 mm on 35mm film).
+- Either way it must put the frame near the center (within 15% of the frame width), which
+  is where the frame is after the film was advanced by a frame or lined up by hand. If the
+  edges in view point to different places, it says so.
 
 When it can't tell, the scan asks you to line the frame up rather than move the film on a
 guess.
@@ -62,10 +66,17 @@ guess.
 [`calibrate`](build-guide.md#9-calibrate) measures how many pixels the picture moves per
 motor step. An offset of +40 px then becomes a correction of `-40 / px_per_step` steps.
 
-The 28BYJ-48 has noticeable play in its gearbox, so a correction that goes backwards
-would always fall a little short. Instead, every backwards correction overshoots and
-comes back forwards. The last movement is always in the same direction, and the play is
-always taken up the same way.
+Between the motor and the film there is play: in the 28BYJ-48's gearbox, and between the
+sprocket's teeth and the perforations. Calibration measures two things about it:
+
+- **On turning round**, the motor turns a while before the film follows (about 50 steps
+  on the prototype). So every move backwards goes further back than asked, then comes
+  forwards again: what is lost turning round is lost twice, once each way, and cancels out.
+  The last movement is always forwards.
+- **At the start of any move**, a few steps move nothing (6 to 14 on the prototype). So
+  every move forwards has that many steps added.
+
+The arrows in the app move the film the same way.
 
 ## Learning the frame spacing
 
@@ -103,6 +114,7 @@ obvious next step.
 
 ## Tests
 
-The tests run against a simulated scanner ([`tests/rig.py`](../tests/rig.py)): a film
-strip, a motor with gear play, and synthetic backlit previews
-([`tests/synth.py`](../tests/synth.py)). Run them with `uv run pytest`.
+The tests run against a simulated scanner
+([`src/testing/rig.rs`](../src/testing/rig.rs)): a film strip, a motor with gear play,
+and synthetic backlit previews ([`src/testing/synth.rs`](../src/testing/synth.rs)). Run
+them with `cargo test`.

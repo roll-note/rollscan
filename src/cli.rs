@@ -1,0 +1,680 @@
+//! film-scanner calibrate | preview | scan | app
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+
+use clap::{Parser, Subcommand};
+
+use crate::arduino::{Arduino, Play};
+use crate::camera::{Camera, Gphoto2ShotCamera};
+use crate::centering::{Calibration, PitchTracker, ScanEvents, ScanJob, scan_strip};
+use crate::detect::Polarity;
+use crate::operations::{self, CAL_STEPS};
+use crate::settings::config_dir;
+use crate::{Result, formats, server, window};
+
+#[derive(Parser)]
+#[command(
+    name = "film-scanner",
+    about = "Scan film: an Arduino advances it, the camera centers and shoots every frame"
+)]
+struct Args {
+    /// Arduino serial port
+    #[arg(long, global = true, default_value = "/dev/ttyACM0")]
+    port: String,
+    /// negative film or slides
+    #[arg(long, global = true, default_value = "negative", value_parser = ["negative", "positive"])]
+    polarity: String,
+    /// gear backlash take-up, steps [default: from the calibration, or 30]
+    #[arg(long, global = true)]
+    backlash: Option<i64>,
+    /// serve the app's page without opening a window, to open in a browser
+    #[arg(long, global = true)]
+    no_window: bool,
+    /// local port for the app
+    #[arg(long, global = true, default_value_t = server::DEFAULT_PORT)]
+    listen_port: u16,
+    /// what to do; nothing opens the app
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// measure how far the picture moves per motor step
+    Calibrate {
+        #[arg(long, default_value_t = CAL_STEPS)]
+        steps: i64,
+        /// the format this calibration is for (recorded in the file)
+        #[arg(long, value_parser = format_name)]
+        format: Option<String>,
+    },
+    /// take a test shot and save it with the detected frame drawn on it
+    Preview {
+        #[arg(long, default_value = "preview.png")]
+        out: PathBuf,
+    },
+    /// center, shoot and advance, frame after frame
+    Scan {
+        #[arg(value_parser = format_name)]
+        format: String,
+        frames: u32,
+        #[arg(long, default_value = "roll")]
+        name: String,
+        #[arg(long, default_value = ".")]
+        out: PathBuf,
+        /// number of the first file, to continue a roll scanned in several strips
+        #[arg(long, default_value_t = 1)]
+        start: u32,
+    },
+    /// open the scanner app (what the program does when run without a command)
+    App {
+        /// the old name of --no-window
+        #[arg(long, hide = true)]
+        no_browser: bool,
+    },
+}
+
+fn format_name(name: &str) -> std::result::Result<String, String> {
+    let known: Vec<&str> = formats::FORMATS.iter().map(|f| f.name).collect();
+    if known.contains(&name) {
+        Ok(name.to_string())
+    } else {
+        Err(format!("choose from {}", known.join(", ")))
+    }
+}
+
+/// What the commands reach the outside world through, so tests can stand in for it.
+#[allow(clippy::type_complexity)]
+pub struct Cli<'a> {
+    /// Connects to the camera and to the Arduino on a port.
+    pub make_rig: &'a dyn Fn(&str) -> Result<(Box<dyn Camera>, Arduino)>,
+    pub cal_path: PathBuf,
+    pub out: &'a mut dyn Write,
+    pub input: &'a mut dyn BufRead,
+    /// Runs the app on a port, in its window or not; its exit code.
+    pub run_app: &'a dyn Fn(u16, bool) -> i32,
+}
+
+pub fn default_make_rig(port: &str) -> Result<(Box<dyn Camera>, Arduino)> {
+    // The X-T5's USB live view stops after the first capture, so frames are centered
+    // from real shots (see Gphoto2ShotCamera).
+    Ok((Box::new(Gphoto2ShotCamera::new()?), Arduino::open(port)?))
+}
+
+/// The command line as typed by the user; the exit code.
+pub fn run_from_env() -> i32 {
+    let run_app = |port, window| {
+        let log = server::default_log_path();
+        if window {
+            window::run(port, Some(&log))
+        } else {
+            server::run(port, Some(&log), &server::Launch::REAL)
+        }
+    };
+    let mut cli = Cli {
+        make_rig: &default_make_rig,
+        cal_path: config_dir().join("calibration.json"),
+        out: &mut std::io::stdout(),
+        input: &mut std::io::stdin().lock(),
+        run_app: &run_app,
+    };
+    main(std::env::args(), &mut cli)
+}
+
+struct Console<'a, 'b>(&'a mut Cli<'b>);
+
+impl ScanEvents for Console<'_, '_> {
+    fn ask_manual(&mut self, n: u32, _arduino: &mut Arduino) -> bool {
+        let _ = write!(
+            self.0.out,
+            "Frame {n} not found: line it up with the buttons, then press Enter (q to stop) "
+        );
+        let _ = self.0.out.flush();
+        let mut answer = String::new();
+        self.0
+            .input
+            .read_line(&mut answer)
+            .is_ok_and(|read| read > 0)
+            && answer.trim().to_lowercase() != "q"
+    }
+
+    fn log(&mut self, text: &str) {
+        let _ = writeln!(self.0.out, "{text}");
+    }
+}
+
+pub fn main(argv: impl IntoIterator<Item = String>, cli: &mut Cli) -> i32 {
+    let args = match Args::try_parse_from(argv) {
+        Ok(args) => args,
+        Err(e) => {
+            let _ = e.print(); // usage errors to stderr, --help to stdout
+            return e.exit_code();
+        }
+    };
+    let window = !args.no_window;
+    let command = match &args.command {
+        None => return (cli.run_app)(args.listen_port, window),
+        Some(Command::App { no_browser }) => {
+            return (cli.run_app)(args.listen_port, window && !no_browser);
+        }
+        Some(command) => command,
+    };
+
+    let mut cal = None;
+    if let Command::Scan {
+        frames,
+        name,
+        out,
+        start,
+        ..
+    } = command
+    {
+        if !cli.cal_path.exists() {
+            let _ = writeln!(
+                cli.out,
+                "No calibration at {}: run film-scanner calibrate first.",
+                cli.cal_path.display()
+            );
+            return 1;
+        }
+        cal = match Calibration::load(&cli.cal_path) {
+            Ok(cal) => Some(cal),
+            Err(e) => {
+                let _ = writeln!(
+                    cli.out,
+                    "Can't read the calibration at {}: {e}",
+                    cli.cal_path.display()
+                );
+                return 1;
+            }
+        };
+        if let Some(clash) = operations::existing_files(out, name, *start, *frames).first() {
+            let _ = writeln!(
+                cli.out,
+                "{} already exists: pick another --name, or --start after the last frame you scanned.",
+                clash.display()
+            );
+            return 1;
+        }
+    }
+
+    match run_command(&args, command, cal, cli) {
+        Ok(code) => code,
+        Err(e) => {
+            let _ = writeln!(cli.out, "Stopped: {e}");
+            1
+        }
+    }
+}
+
+fn run_command(
+    args: &Args,
+    command: &Command,
+    cal: Option<Calibration>,
+    cli: &mut Cli,
+) -> Result<i32> {
+    let polarity = if args.polarity == "positive" {
+        Polarity::Positive
+    } else {
+        Polarity::Negative
+    };
+    let (mut camera, mut arduino) = (cli.make_rig)(&args.port)?;
+    let camera = camera.as_mut();
+    camera.setup()?;
+    match command {
+        Command::Calibrate { steps, format } => {
+            let cal = match operations::calibrate(
+                camera,
+                &mut arduino,
+                polarity,
+                format.as_deref(),
+                *steps,
+            ) {
+                Ok(cal) => cal,
+                Err(crate::Error::Calibration(why)) => {
+                    writeln!(cli.out, "{why}")?;
+                    return Ok(1);
+                }
+                Err(e) => return Err(e),
+            };
+            cal.save(&cli.cal_path)?;
+            let width = cal
+                .frame_width_px
+                .map_or("unknown".to_string(), |w| format!("{w:?}"));
+            let saved = cli.cal_path.display();
+            writeln!(
+                cli.out,
+                "Saved {saved}: {:.4} px/step, frame width {width} px, \
+                 {} steps lost at the start of a move, {} on turning round",
+                cal.px_per_step,
+                cal.dead_steps.unwrap_or(0),
+                cal.play_steps.unwrap_or(0)
+            )?;
+        }
+        Command::Preview { out } => {
+            let cal = Calibration::load(&cli.cal_path).ok();
+            let (img, d) = operations::test_shot(camera, polarity, cal.as_ref())?;
+            save_picture(&operations::annotate(&img, &d), out)?;
+            let offset = d
+                .offset_px
+                .map_or("-".to_string(), |off| format!("{off:+.1} px"));
+            let status = d.status.as_str();
+            writeln!(
+                cli.out,
+                "{status}: frame offset {offset}, gaps {:?} -> {}",
+                d.gaps,
+                out.display()
+            )?;
+        }
+        Command::Scan {
+            format,
+            frames,
+            name,
+            out,
+            start,
+        } => {
+            let cal = cal.expect("loaded before the hardware was touched");
+            let format = formats::by_name(format).expect("checked when the command line was read");
+            let job = ScanJob {
+                cal: &cal,
+                format,
+                frames: *frames,
+                out_dir: out,
+                name,
+                polarity,
+                play: Play {
+                    backlash: args.backlash.unwrap_or(cal.play().backlash),
+                    ..cal.play()
+                },
+                start: *start,
+            };
+            let mut tracker = PitchTracker::new(format.pitch_steps());
+            let files = scan_strip(camera, &mut arduino, &job, &mut tracker, &mut Console(cli))?;
+            writeln!(
+                cli.out,
+                "{} file(s) saved in {}",
+                files.len(),
+                out.display()
+            )?;
+        }
+        Command::App { .. } => unreachable!("handled before the hardware was touched"),
+    }
+    Ok(0)
+}
+
+/// A JPEG if the name says so, a PNG otherwise.
+fn save_picture(picture: &operations::Rgb, path: &Path) -> Result<()> {
+    let jpeg = path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg"));
+    Ok(std::fs::write(
+        path,
+        if jpeg {
+            picture.to_jpeg(90)?
+        } else {
+            picture.to_png()
+        },
+    )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+
+    use super::*;
+    use crate::testing::rig::{Rig, RigSpec};
+    use crate::testing::tmp_dir;
+
+    /// Runs the command line against a simulated rig; the exit code and what was printed.
+    fn run(rig: &Rig, cal_path: &Path, args: &[&str], typed: &str) -> (i32, String) {
+        let mut out = Vec::new();
+        let mut cli = Cli {
+            make_rig: &|_port| Ok(rig.connect()),
+            cal_path: cal_path.to_path_buf(),
+            out: &mut out,
+            input: &mut typed.as_bytes(),
+            run_app: &|_, _| panic!("the app is not wanted here"),
+        };
+        let argv = ["film-scanner"].iter().chain(args).map(|a| a.to_string());
+        let code = main(argv, &mut cli);
+        (code, String::from_utf8(out).unwrap())
+    }
+
+    fn calibrated() -> (PathBuf, PathBuf) {
+        let dir = tmp_dir();
+        let cal = dir.join("c.json");
+        Calibration {
+            px_per_step: 0.5,
+            frame_width_px: Some(772.0),
+            format: None,
+            gap_px: None,
+            play_steps: None,
+            dead_steps: None,
+        }
+        .save(&cal)
+        .unwrap();
+        (dir, cal)
+    }
+
+    #[test]
+    fn scan_without_calibration_exits_1() {
+        let dir = tmp_dir();
+        let rig = Rig::new(RigSpec::default());
+        let (code, out) = run(
+            &rig,
+            &dir.join("missing.json"),
+            &["scan", "35mm", "3", "--out", dir.to_str().unwrap()],
+            "",
+        );
+        assert_eq!(code, 1);
+        assert!(out.contains("film-scanner calibrate"), "{out}");
+        assert!(rig.state().events.is_empty());
+    }
+
+    #[test]
+    fn bad_arguments_exit_2() {
+        let rig = Rig::new(RigSpec::default());
+        let cal = tmp_dir().join("c.json");
+        for args in [
+            &["scan", "110", "3"][..],
+            &["--polarity", "sepia", "preview"],
+            &["scan", "35mm"],
+            &["defrost"],
+        ] {
+            assert_eq!(run(&rig, &cal, args, "").0, 2, "{args:?}");
+        }
+        assert_eq!(run(&rig, &cal, &["--help"], "").0, 0);
+        assert!(rig.state().events.is_empty());
+    }
+
+    #[test]
+    fn calibrate_refuses_tiny_shift() {
+        let cal = tmp_dir().join("c.json");
+        let rig = Rig::new(RigSpec {
+            px_per_step: 0.0,
+            ..Default::default()
+        });
+        let (code, out) = run(&rig, &cal, &["calibrate"], "");
+        assert_eq!(code, 1);
+        assert!(
+            out.starts_with("The picture only moved 0.0 px for 200 motor steps."),
+            "{out}"
+        );
+        assert!(!cal.exists());
+    }
+
+    #[test]
+    fn calibrate_saves_px_per_step_and_frame_width() {
+        let cal = tmp_dir().join("c.json");
+        let (code, out) = run(&Rig::new(RigSpec::default()), &cal, &["calibrate"], "");
+        assert_eq!(code, 0);
+        let saved = Calibration::load(&cal).unwrap();
+        assert!((saved.px_per_step - 0.5).abs() <= 0.02);
+        assert!((saved.frame_width_px.unwrap() - 772.0).abs() <= 4.0);
+        assert_eq!(saved.format, None);
+        assert!(
+            out.starts_with(&format!("Saved {}: 0.5", cal.display())),
+            "{out}"
+        );
+        assert!(
+            out.trim_end()
+                .ends_with(" px, 0 steps lost at the start of a move, 6 on turning round"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn calibrate_format_and_steps_flags() {
+        let cal = tmp_dir().join("c.json");
+        let rig = Rig::new(RigSpec::default());
+        assert_eq!(
+            run(
+                &rig,
+                &cal,
+                &["calibrate", "--format", "6x6", "--steps", "100"],
+                ""
+            )
+            .0,
+            0
+        );
+        assert_eq!(
+            Calibration::load(&cal).unwrap().format.as_deref(),
+            Some("6x6")
+        );
+        assert_eq!(rig.state().moves, [100, 100, 300, -100, -436, 30]); // take up, near, far, back, and home again
+    }
+
+    #[test]
+    fn scan_runs_with_calibration() {
+        let (dir, cal) = calibrated();
+        let rig = Rig::new(RigSpec::default());
+        let args = [
+            "scan",
+            "35mm",
+            "3",
+            "--out",
+            dir.to_str().unwrap(),
+            "--name",
+            "t",
+            "--start",
+            "4",
+        ];
+        let (code, out) = run(&rig, &cal, &args, "");
+        assert_eq!(code, 0);
+        let stems: Vec<_> = rig
+            .state()
+            .captured
+            .iter()
+            .map(|(stem, _)| stem.clone())
+            .collect();
+        assert_eq!(
+            stems,
+            [dir.join("t_04"), dir.join("t_05"), dir.join("t_06")]
+        );
+        assert!(out.contains("frame 4: saved t_04.RAF\n"), "{out}");
+        assert!(
+            out.ends_with(&format!("3 file(s) saved in {}\n", dir.display())),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn scan_asks_when_a_frame_is_not_found() {
+        let (dir, cal) = calibrated();
+        let args = ["scan", "35mm", "3", "--out", dir.to_str().unwrap()];
+        let rig = Rig::new(RigSpec {
+            undetectable: &[1],
+            ..Default::default()
+        });
+        let (code, out) = run(&rig, &cal, &args, "\n");
+        assert_eq!((code, rig.state().captured.len()), (0, 3));
+        assert!(out.contains(
+            "Frame 2 not found: line it up with the buttons, then press Enter (q to stop) "
+        ));
+        for typed in [" Q\n", ""] {
+            let dir = tmp_dir();
+            let rig = Rig::new(RigSpec {
+                undetectable: &[1],
+                ..Default::default()
+            });
+            let (code, out) = run(
+                &rig,
+                &cal,
+                &["scan", "35mm", "3", "--out", dir.to_str().unwrap()],
+                typed,
+            );
+            assert_eq!((code, rig.state().captured.len()), (0, 1), "{typed:?}");
+            assert!(
+                out.ends_with(&format!("stopped\n1 file(s) saved in {}\n", dir.display())),
+                "{out}"
+            );
+        }
+    }
+
+    #[test]
+    fn options_can_come_before_or_after_the_command() {
+        let (dir, cal) = calibrated();
+        let out = dir.to_str().unwrap();
+        for args in [
+            [
+                "--backlash",
+                "10",
+                "--polarity",
+                "negative",
+                "scan",
+                "35mm",
+                "1",
+                "--out",
+                out,
+                "--name",
+                "a",
+            ],
+            [
+                "scan",
+                "35mm",
+                "1",
+                "--out",
+                out,
+                "--name",
+                "b",
+                "--backlash",
+                "10",
+                "--polarity",
+                "negative",
+            ],
+        ] {
+            assert_eq!(run(&Rig::new(RigSpec::default()), &cal, &args, "").0, 0);
+        }
+    }
+
+    #[test]
+    fn preview_writes_annotated_picture() {
+        let dir = tmp_dir();
+        let rig = Rig::new(RigSpec::default());
+        let png = dir.join("p.png");
+        let (code, out) = run(
+            &rig,
+            &dir.join("missing.json"),
+            &["preview", "--out", png.to_str().unwrap()],
+            "",
+        );
+        assert_eq!(code, 0);
+        assert_eq!(
+            out,
+            format!(
+                "ok: frame offset +0.0 px, gaps [(83, 126), (898, 1024)] -> {}\n",
+                png.display()
+            )
+        );
+        let written = std::fs::read(&png).unwrap();
+        assert_eq!(written[..8], *b"\x89PNG\r\n\x1a\n");
+        assert_eq!(written[16..24], [0, 0, 4, 0, 0, 0, 3, 0]); // 1024 x 768
+        let jpeg = dir.join("p.JPG");
+        run(
+            &rig,
+            &dir.join("missing.json"),
+            &["preview", "--out", jpeg.to_str().unwrap()],
+            "",
+        );
+        assert_eq!(std::fs::read(&jpeg).unwrap()[..2], [0xff, 0xd8]);
+    }
+
+    #[test]
+    fn scan_refuses_to_overwrite() {
+        let (dir, cal) = calibrated();
+        std::fs::write(dir.join("roll_02.RAF"), b"earlier scan").unwrap();
+        let rig = Rig::new(RigSpec::default());
+        let (code, out) = run(
+            &rig,
+            &cal,
+            &["scan", "35mm", "3", "--out", dir.to_str().unwrap()],
+            "",
+        );
+        assert_eq!(code, 1);
+        assert!(
+            out.contains("roll_02.RAF already exists") && out.contains("--start"),
+            "{out}"
+        );
+        assert!(rig.state().captured.is_empty());
+        assert_eq!(
+            std::fs::read(dir.join("roll_02.RAF")).unwrap(),
+            b"earlier scan"
+        );
+    }
+
+    #[test]
+    fn hardware_error_is_reported_not_raised() {
+        let (dir, cal) = calibrated();
+        let rig = Rig::new(RigSpec::default());
+        rig.state().unplugged = true;
+        let (code, out) = run(
+            &rig,
+            &cal,
+            &["scan", "35mm", "3", "--out", dir.to_str().unwrap()],
+            "",
+        );
+        assert_eq!(code, 1);
+        assert!(
+            out.ends_with("Stopped: no answer from the Arduino after M1630\n"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_rig_that_will_not_connect_is_reported() {
+        let mut out = Vec::new();
+        let mut cli = Cli {
+            make_rig: &|port| {
+                Err(crate::Error::Arduino(format!(
+                    "could not open port {port}: no such device"
+                )))
+            },
+            cal_path: tmp_dir().join("c.json"),
+            out: &mut out,
+            input: &mut "".as_bytes(),
+            run_app: &|_, _| 0,
+        };
+        let argv = ["film-scanner", "--port", "/dev/ttyUSB7", "preview"].map(String::from);
+        assert_eq!(main(argv, &mut cli), 1);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "Stopped: could not open port /dev/ttyUSB7: no such device\n"
+        );
+    }
+
+    #[test]
+    fn app_opens_in_its_window_unless_told_not_to() {
+        let calls = RefCell::new(Vec::new());
+        let run_app = |port, window| {
+            calls.borrow_mut().push((port, window));
+            0
+        };
+        let mut cli = Cli {
+            make_rig: &|_| panic!("the app connects by itself"),
+            cal_path: PathBuf::new(),
+            out: &mut Vec::new(),
+            input: &mut "".as_bytes(),
+            run_app: &run_app,
+        };
+        for args in [
+            &[][..],
+            &["app"],
+            &["--no-window"],
+            &["app", "--no-window", "--listen-port", "9999"],
+            &["--listen-port", "9999", "--no-window"],
+            &["app", "--no-browser"],
+        ] {
+            let argv = ["film-scanner"].iter().chain(args).map(|a| a.to_string());
+            assert_eq!(main(argv, &mut cli), 0);
+        }
+        let expected = [
+            (8765, true),
+            (8765, true),
+            (8765, false),
+            (9999, false),
+            (9999, false),
+            (8765, false),
+        ];
+        assert_eq!(*calls.borrow(), expected);
+    }
+}

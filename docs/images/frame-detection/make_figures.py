@@ -1,9 +1,11 @@
 """Draw the figures for docs/frame-detection.md.
 
-    uv run --with matplotlib python docs/images/frame-detection/make_figures.py
+    uv run --no-project --with matplotlib --with numpy --with pillow --with pyserial \
+        python docs/images/frame-detection/make_figures.py
 
-The plots run the real detector (src/film_scanner) on synthetic shots from tests/synth.py,
-so they change if the detector does.
+The plots run the Python detector kept in reference/ (the one the app's Rust was ported
+from, and is checked against by tools/parity.py) on synthetic shots from
+reference/tests/synth.py.
 """
 import sys
 from pathlib import Path
@@ -17,7 +19,7 @@ from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Polygon, Rectang
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
+sys.path[:0] = [str(ROOT / "reference"), str(ROOT / "reference" / "tests")]
 from synth import strip
 
 from film_scanner import detect as D
@@ -392,6 +394,53 @@ def fig_pairs():
     save(fig, "pairs.png")
 
 
+# --- 7b. what counts as an edge ------------------------------------------------------------
+
+def _dense_share(img, x0, x1, base):
+    band = img[H // 4: 3 * H // 4]
+    return float((band[:, x0:x1].mean(axis=1) < base - D.BASE_MARGIN).mean())
+
+
+def fig_edges():
+    gap = 40
+    # The previous frame ends at 100; then the gap and a part of this frame as clear as the
+    # base, in one run. A clear band inside the picture, fading out. A real gap at 840.
+    img = strip(W, H, gaps=[(100, 300), (520, 545), (840, 880)], seed=31)
+    rng = np.random.default_rng(4)
+    for x0, x1 in ((490, 520), (545, 575)):
+        img[:500, x0:x1] = np.clip(0.9 + rng.normal(0, 0.008, (500, x1 - x0)), 0, 1)
+    d = D.detect_frame(img, "negative", FRAME_W, gap)
+    mean, _ = D._profiles(img, "negative")
+    base = np.percentile(mean, 99)
+    fig, ax = plt.subplots(figsize=(11.5, 6.3))
+    image_axes(ax, img)
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for s, e in d.gaps:
+        ax.add_patch(Rectangle((s, 0), e - s, H, fill=False, ec=RED, lw=1.6))
+        for x, side, x0 in ((s, "right", s - D.EDGE_PROBE), (e, "left", e)):
+            share = _dense_share(img, x0, x0 + D.EDGE_PROBE, base)
+            ok = share >= D.DENSE_SHARE
+            ax.text(x + (-6 if side == "right" else 6), 60 if side == "right" else 130,
+                    f"dense in\n{share:.0%} of rows\n" + ("edge ✓" if ok else "no edge ✗"),
+                    ha=side, va="center", fontsize=8.5, color=GREEN if ok else RED,
+                    bbox=WHITE_BOX)
+    left = W / 2 + d.offset_px - d.frame_width_px / 2
+    right = left + d.frame_width_px
+    for x in (left, right):
+        ax.axvline(x, color=GREEN, lw=2.2)
+    arrow(ax, (100, H - 70), (left, H - 70), color=GREEN, style="<|-|>", lw=1.6)
+    ax.text((100 + left) / 2, H - 92, "one gap", ha="center", va="bottom", color=GREEN,
+            fontsize=9, bbox=WHITE_BOX)
+    ax.text(left + 8, H - 30, "this frame starts here: a gap's width after the previous one ends",
+            color=GREEN, fontsize=9.5, va="center", bbox=WHITE_BOX)
+    ax.text(right - 8, H - 150, "and ends here", color=GREEN, fontsize=9.5, va="center",
+            ha="right", bbox=WHITE_BOX)
+    ax.set_title(f"status {d.status}: the two edges are {d.frame_width_px:.0f} px apart "
+                 f"(calibrated width {FRAME_W})", fontsize=11)
+    save(fig, "edges.png")
+
+
 # --- 8. one gap only ---------------------------------------------------------------------
 
 def fig_lone():
@@ -441,8 +490,8 @@ def fig_decision():
     xd, xo, dw, dh, ow, oh = 3.3, 8.7, 5.4, 1.6, 3.6, 0.95
     ys = [7.4, 5.4, 3.4]
     qs = ["≥ 90% of the columns\nare gap columns?",
-          "two gaps one frame width\napart (± 5%)?",
-          "a narrow lone gap that puts\nthe frame near the center,\nand all readings agree?"]
+          "a start and an end one frame\nwidth apart (± 5%)?",
+          "edges on one side that put\nthe frame near the center,\nand all readings agree?"]
     outs = [("EMPTY", "no film in view", TINT["gray"], GRAY),
             ("OK", "the pair closest to the center", TINT["green"], GREEN),
             ("PARTIAL", "one edge + the calibrated width", TINT["yellow"], GOLD)]
@@ -463,35 +512,31 @@ def fig_decision():
 
 # --- 9. calibration ----------------------------------------------------------------------
 
-def fig_calibration():
-    shift = 91
-    big = strip(W + 200, H, gaps=[(160, 200), (900, 940)], seed=21)
-    a, b = big[:, 100:100 + W], big[:, 100 - shift:100 - shift + W]
-    da, db = D.detect_frame(a, "negative"), D.detect_frame(b, "negative")
-    fig, axes = plt.subplots(2, 1, figsize=(7.4, 8.2))
-    for ax, img, d, title in ((axes[0], a, da, "Shot A"),
-                              (axes[1], b, db, "Shot B, after the motor moved 200 steps")):
-        image_axes(ax, img)
-        ax.set_xticks([])
-        for s, e in d.gaps:
-            ax.add_patch(Rectangle((s, 0), e - s, H, fill=False, ec=RED, lw=1.8))
-        fc = W / 2 + d.offset_px
-        ax.axvline(fc, color=GREEN, lw=2.6)
-        ax.axvline(W / 2, color=BLUE, lw=2, ls="--")
-        ax.set_title(f"{title}: frame center {fc:.0f}, offset {d.offset_px:+.0f} px", fontsize=11)
-    fa = W / 2 + da.offset_px
-    axes[1].axvline(fa, color=GREEN, lw=1.5, ls=":")
-    arrow(axes[1], (fa, H / 2), (W / 2 + db.offset_px, H / 2), color=INK, lw=2)
-    axes[1].text((fa + W / 2 + db.offset_px) / 2, H / 2 - 20,
-                 f"{db.offset_px - da.offset_px:.0f} px", ha="center", va="bottom",
-                 weight="bold", bbox=WHITE_BOX)
-    pps = (db.offset_px - da.offset_px) / 200
-    fig.text(0.5, 0.02, f"shift = ({db.offset_px:+.0f}) − ({da.offset_px:+.0f}) = "
-             f"{db.offset_px - da.offset_px:.0f} px for 200 steps\n"
-             f"px_per_step = {db.offset_px - da.offset_px:.0f} / 200 = {pps:.3f}",
-             ha="center", fontsize=11.5, weight="bold", linespacing=1.6)
-    fig.subplots_adjust(bottom=0.1, hspace=0.18)
-    save(fig, "calibration.png")
+def fig_two_distances():
+    scale, lost = 0.491, 12                       # about what the prototype measures
+    steps = np.array([200, 600])
+    shift = scale * (steps - lost)
+    fig, ax = plt.subplots(figsize=(8.6, 4.6))
+    xs = np.array([0, 660])
+    ax.plot(xs, scale * (xs - lost), color=GREEN, lw=2.2,
+            label=f"through both points: {scale:.3f} px per step")
+    naive = shift[0] / steps[0]
+    ax.plot(xs, naive * xs, color=RED, lw=1.6, ls="--",
+            label=f"from zero through the first point only: {naive:.3f} px per step")
+    ax.plot(steps, shift, "o", color=INK, ms=8, zorder=5)
+    for n, y in zip(steps, shift):
+        ax.annotate(f"{n} steps: {y:.0f} px", (n, y), xytext=(n - 12, y + 16), ha="right",
+                    fontsize=10)
+    ax.plot([lost], [0], "o", color=ORANGE, ms=8, zorder=5)
+    ax.annotate(f"the line crosses zero at {lost} steps:\nlost at the start of every move",
+                (lost, 0), xytext=(28, 200), color=ORANGE, fontsize=9.5,
+                arrowprops={"arrowstyle": "-|>", "color": ORANGE})
+    ax.set_xlabel("motor steps sent in one move")
+    ax.set_ylabel("how far the picture moved (px)")
+    ax.set_xlim(0, 660)
+    ax.set_ylim(-10, 330)
+    ax.legend(loc="lower right", fontsize=9)
+    save(fig, "two-distances.png")
 
 
 def fig_shift():
@@ -625,7 +670,8 @@ def fig_backlash():
     axes[0].set_ylabel("position (steps)")
     axes[0].legend(loc="lower left", fontsize=8.5)
     axes[0].set_ylim(-110, 10)
-    fig.suptitle("Gear play of 20 steps (for illustration); the scanner overshoots by 30",
+    fig.suptitle("Gear play of 20 steps and an overshoot of 30, for illustration: the scanner "
+                 "overshoots by 1.5 times the play it measured",
                  fontsize=10, color=GRAY, y=0.0)
     fig.tight_layout()
     save(fig, "backlash.png")
@@ -691,6 +737,7 @@ def fig_annotate():
 
 if __name__ == "__main__":
     for f in (fig_pipeline, fig_offset, fig_film, fig_columns, fig_profiles, fig_quadrant,
-              fig_runs, fig_pairs, fig_lone, fig_decision, fig_calibration, fig_shift, fig_mask,
+              fig_runs, fig_pairs, fig_edges, fig_lone, fig_decision, fig_two_distances, fig_shift,
+              fig_mask,
               fig_centering_loop, fig_backlash, fig_pitch, fig_annotate):
         f()

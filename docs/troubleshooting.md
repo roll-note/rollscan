@@ -52,9 +52,10 @@ terminal. Close it (Ctrl+C) and try again. Only one program can use the port at 
 
 ### macOS: "Could not claim the USB device"
 
-macOS has taken control of the camera. Run `killall PTPCamera ptpcamerad`, quit Photos
-and Image Capture, and try again (see [installation on macOS](installation.md#macos);
-untested).
+macOS has taken control of the camera. The app stops the process that does it each time
+it looks for the camera, so quit Photos and Image Capture and press **Refresh**. From
+the command line, run `killall PTPCamera ptpcamerad` first (see
+[installation on macOS](installation.md#macos); untested).
 
 ### Windows (WSL2): the camera or the Arduino isn't visible
 
@@ -87,7 +88,7 @@ The scanner analyses the JPEG of each shot. Set image quality to RAW+JPEG (or JP
 
 ### The frame isn't found
 
-Run `uv run film-scanner preview` (or press Test shot in the app) and look at the
+Run `film-scanner preview` (or press Test shot in the app) and look at the
 picture: red boxes are the gaps the frame was placed by, faint boxes are bright bands it
 looked at and didn't use, and the green lines are the frame's edges and center.
 
@@ -99,14 +100,20 @@ looked at and didn't use, and the green lines are the frame's edges and center.
 - **A red box inside a picture:** a very pale area was taken for a gap. Calibration
   saves the frame width, and with it the scanner only accepts gaps that are a frame's
   width apart. Re-run `calibrate` with a frame that is detected correctly.
-- **Thin negatives:** where the picture is as clear as the bare base, the frame's edge
-  can't be seen and the scanner asks you to line those frames up. Wider pressure-frame
-  windows help: more of each gap is in view.
+- **Thin negatives:** where the picture is as clear as the bare base, the frame's own
+  edge can't be seen. The scanner then goes by the edge of the frame before or after it,
+  if that one is dense; when neither is, it asks you to line the frame up. Wider
+  pressure-frame windows help: more of the neighbouring frames is in view.
+- **Frames found in the wrong place after an update:** calibrate again. Calibrations made
+  before the gap's width was recorded place thin frames less well.
 - **Slides:** add `--polarity positive` before the command.
 
 ### Frames come out slightly off-center
 
 - Re-run `calibrate` after any change to the lens, camera height or magnification.
+- Calibrating twice should give nearly the same numbers. If the pixels per motor step
+  change by more than a percent or two from one time to the next, the film is slipping
+  or catching somewhere between the motor and the camera.
 - The first frames of a roll are the least accurate while the scanner learns your
   camera's frame spacing.
 
@@ -121,13 +128,13 @@ Re-run `calibrate`.
 
 Look at the app's log: `~/.local/state/film-scanner/app.log` on Linux and inside WSL2,
 `~/Library/Logs/film-scanner.log` on macOS. The most common cause is the port: another
-copy of the app, or another program, already uses port 8765. Opening Film Scanner a
-second time just shows the copy that's already running.
+program already uses port 8765 (`film-scanner --listen-port 8766` uses another one).
+Opening Film Scanner a second time just shows the copy that's already running.
 
 ### "Port busy" when using the command line or uploading to the Arduino
 
-The app holds the camera and the scanner while it runs, even with its tab closed. Press
-**Quit** in the app first.
+The app holds the camera and the scanner while it runs. Press **Quit** in the app
+first.
 
 ### The app says "No scanner found" or "No camera found"
 
@@ -141,7 +148,15 @@ to it if there are several.
 The scanner never overwrites earlier scans. Use another `--name`, or continue the
 numbering with `--start`.
 
-### Errors about the serial port on Linux
+### Errors about the serial port on Linux ("Permission denied")
 
-Your user needs access to the serial port: add it to the `uucp` group (Arch) or
-`dialout` (Debian / Ubuntu), then log out and back in.
+Your user needs access to the Arduino's serial port. The `.deb` package installs a rule
+for that. With the AppImage, install the rule yourself (see
+[installation](installation.md#other-linux-appimage)), then unplug the Arduino and plug
+it back in.
+
+### `film-scanner: command not found`, or "couldn't run gphoto2"
+
+The first means the app was installed without the `.deb` (run the AppImage file itself
+instead). The second means gphoto2 isn't installed: see
+[installation](installation.md).

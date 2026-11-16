@@ -8,9 +8,9 @@ The code lives in three files:
 
 | File | What it does |
 |---|---|
-| [`detect.py`](../src/film_scanner/detect.py) | Looks at **one picture** and says where the frame is (`detect_frame`), or compares **two pictures** and says how far the film moved (`measure_shift`). Pure image analysis, no hardware. |
-| [`operations.py`](../src/film_scanner/operations.py) | `calibrate`: links pixels to motor steps. `annotate`: draws what the detector saw. |
-| [`centering.py`](../src/film_scanner/centering.py) | `center_frame`: the detect → move → detect loop. `scan_strip`: the whole strip, frame after frame. |
+| [`detect.rs`](../src/detect.rs) | Looks at **one picture** and says where the frame is (`detect_frame`), or compares **two pictures** and says how far the film moved (`measure_shift`). Pure image analysis, no hardware. |
+| [`operations.rs`](../src/operations.rs) | `calibrate`: links pixels to motor steps. `annotate`: draws what the detector saw. |
+| [`centering.rs`](../src/centering.rs) | `center_frame`: the detect → move → detect loop. `scan_strip`: the whole strip, frame after frame. |
 
 The plots below come from running the real detector on synthetic shots (see
 [Reproducing the figures](#14-reproducing-the-figures)).
@@ -36,12 +36,13 @@ means the frame is left of center, **positive** means right.
 ## 2. Getting a picture to analyse
 
 The camera takes a **real shot** (see [why not live view](how-it-works.md#shooting-why-not-live-view)).
-`ShotCamera.preview()` in [`camera.py`](../src/film_scanner/camera.py) then:
+`Gphoto2ShotCamera::preview()` in [`camera.rs`](../src/camera.rs), with
+[`image.rs`](../src/image.rs), then:
 
-1. opens the JPEG with PIL's `draft("L", …)`: the JPEG decoder itself decodes at reduced
-   size and in grayscale, which is much faster than decoding 40 Mpx and shrinking;
+1. reads the JPEG's brightness only, and averages it in blocks of 2×2, 4×4 or 8×8 pixels
+   to bring a 40 Mpx shot down to a size just above the one wanted;
 2. resizes to **1024 px wide**, keeping the aspect ratio;
-3. converts to a `float32` array with values from **0.0 (black) to 1.0 (white)**.
+3. converts to 32-bit floats with values from **0.0 (black) to 1.0 (white)**.
 
 Color isn't needed: on a backlit strip, *how much light gets through* is all that matters.
 1024 px is plenty. A 2 mm gap between 35mm frames is still around 40 px wide.
@@ -135,28 +136,56 @@ view (past the end of the strip): status `empty`.
 ## 7. From gaps to a frame
 
 A frame is the stretch **between** two gaps: from the **end** of one to the **start**
-of the next.
+of the next. Before calibration that is all there is to go on: two gaps in a row, at least
+**30%** of the image width apart.
 
-### With a calibrated frame width (the normal case)
+Once calibrated, the detector knows how wide a frame is (`W`) and how wide a gap is (`g`),
+and it is much more careful about what it calls an edge.
+
+### An edge is where dense picture borders a bright run
+
+On a well-exposed negative every bright run is a gap, and both its ends are frame edges. On
+a **thin** negative that isn't true: the parts of a picture where the scene was dark are as
+clear and even as the bare base. They merge with the gap into one wide run, or show up as
+clear bands inside the picture. A run's end is then just the place where the picture slowly
+gets denser.
+
+So for each end of each run, the detector looks at the **4 columns just outside it** and
+counts in how many rows the picture is dense there (darker than the base by more than
+0.04). A frame's edge is a straight line from top to bottom: wherever the picture next to
+it has any density, it shows. Measured on real thin negatives, a frame edge is dense in
+**60 to 100%** of the rows, and the fading end of a clear band in **35% or less**. The limit
+is **50%**.
+
+![A thin negative: the previous frame ends in dense picture, then one bright run holds the gap and the clear start of this frame. A clear band further in fades out on both sides. The real gap on the right is bordered by dense picture on both sides](images/frame-detection/edges.png)
+
+Two more rules:
+
+- **The window is not a frame.** The pressure frame's window is black beyond its edge,
+  like very dense picture. A run that starts within 1% of the picture's width of the lit
+  area's edge gets nothing from that side.
+- **A run wider than 1.5 gaps may belong to the neighbour.** It is a gap merged with clear
+  picture. Where dense picture borders it, a frame does end or start there, but it may be
+  the **previous or next** frame, and this one is then one gap's width further. Both
+  readings are kept, and the rest of the evidence decides.
+
+That gives two lists: places where this frame may **start**, and places where it may
+**end**.
+
+### Both edges: status `ok`
 
 ```python
-frames = [(a_end, b_start) for every pair of gaps a, b (a left of b)
-          if |(b_start − a_end) − expected_width| ≤ 5% of expected_width]
+frames = [(x0, x1) for x0 in starts for x1 in ends
+          if |(x1 − x0) − W| ≤ 5% of W]
 ```
 
-Every pair is tried, not just neighbours. That way a false gap *inside* the picture is
-skipped over:
+Every start is tried with every end, not just neighbours. That way a false edge *inside*
+the picture is skipped over:
 
 ![Gaps A, F and B: A to F is 0.41 W and F to B is 0.56 W, both rejected; A to B is exactly W, so it is the frame](images/frame-detection/pairs.png)
 
 **±5%** is roughly ±1.8 mm on a 36 mm frame. That's enough for cameras that space their
 frames slightly differently, and tight enough to reject coincidences.
-
-### Without calibration
-
-Only neighbouring gaps, at least **30%** of the image width apart.
-
-### Picking one
 
 There can be more than one candidate: a frame and a half of the next. The one **closest
 to the image center** wins:
@@ -167,63 +196,76 @@ offset_px      = (x0 + x1) / 2 − center
 frame_width_px = x1 − x0
 ```
 
-Status `ok`.
-
 ---
 
 ## 8. Only one edge visible: the fallback
 
-At the start of a strip, or with a pressure-frame window that hides one gap, there can be
-a single gap. It says *the frame starts here* or *the frame ends here*, but not which.
-Both readings are computed, and only one that puts the frame **within 15% of the frame
-width from the image center** is believed:
+At the start of a strip, with a window that hides one gap, or on a thin negative, there may
+be edges on one side only. Each gives a reading: a start puts the frame's center at
+`start + W/2`, an end at `end − W/2`. Only a reading that puts the frame **within 15% of
+the frame width from the image center** is believed:
 
 ![One gap at s–e. Reading 1 puts the frame to its right, 18 px from center: believed. Reading 2 puts it to its left, 722 px off: rejected](images/frame-detection/lone-gap.png)
 
 Why near the center? The film was just advanced by one frame (or lined up by hand), so the
 frame should be *roughly* centered. A reading that says "the frame is far off" is more
-likely a false gap.
+likely a false edge.
 
-More safeguards:
-
-- **Wide runs are excluded.** A bright run wider than **15%** of the frame width can't be a
-  real gap (35mm: 2 mm of 36; 6×6: 6 of 56). It's a gap merged with clear picture (a thin
-  negative, a sky at the edge) or blank film. Its edge is in the wrong place, so it can't
-  be used alone. (It *can* be used in step 7, if a real gap sits exactly a frame width away.)
-- **The readings must agree.** If several lone gaps give believable readings that differ
-  by more than **2%** of the frame width, nobody can tell which is right.
+**The readings must agree.** If several believable readings differ by more than **2%** of
+the frame width, nobody can tell which is right.
 
 If it passes: status `partial` (the average of the readings). If not: status `none`. The
-scan then asks you to line the frame up instead of moving film on a guess.
+scan then asks you to line the frame up instead of moving film on a guess. On a very thin
+roll that happens often: when neither this frame nor its neighbours are dense at their
+edges, there is nothing to see.
 
 ### The whole decision tree
 
-![Decision tree: mostly gap columns means EMPTY; two gaps a frame width apart means OK; a believable lone gap means PARTIAL; otherwise NONE](images/frame-detection/decision.png)
+![Decision tree: mostly gap columns means EMPTY; a start and an end a frame width apart means OK; believable edges on one side that agree means PARTIAL; otherwise NONE](images/frame-detection/decision.png)
 
 ---
 
 ## 9. Calibration: pixels ↔ motor steps
 
 The detector gives pixels. The motor wants steps. `calibrate()` in
-[`operations.py`](../src/film_scanner/operations.py) measures the ratio once per setup:
-shoot A, move the film **200 steps**, shoot B, and measure how far the picture moved.
-`px_per_step = shift / 200`.
+[`operations.rs`](../src/operations.rs) measures the ratio once per setup, and at the same
+time what the rig loses between the motor and the film.
 
 The sign matters. Depending on how the camera is mounted, a positive motor move can push
 the picture left or right in the image. Keeping the sign means the scanner doesn't care.
 
-### Method a: frame edges, when both shots have a whole frame
+### Four shots, two distances
 
-![Shot A has its frame center at 450, shot B at 541: the film moved 91 px for 200 steps, so px_per_step is 0.455](images/frame-detection/calibration.png)
+The obvious way is to shoot, move 200 steps, shoot again, and divide. On the prototype that
+reads **5% too low**, because every move loses a few steps at its start whatever its length:
+while the motor is at rest the film relaxes, and the first steps only take that up. Over
+200 steps a loss of 10 steps is 5%; over 600 it is under 2%.
 
-`shift = B.offset_px − A.offset_px`. The gaps are sharp, so this is precise, and it isn't
-fooled by uneven lighting.
+So calibration moves **twice**, and uses the difference:
 
-### Method b: cross-correlation, otherwise (`measure_shift`)
+1. forwards 100 steps, further than any play, so the film starts from a known state;
+2. shot A, forwards **200 steps**, shot B;
+3. forwards **600 steps**, shot C;
+4. backwards 200 steps, shot D; then the film is brought back to about where it started.
 
-If the edges aren't visible, compare the **whole brightness profile**. Reduce each shot to
-its column means (as in step 4, but using all rows), subtract the average, and slide B
-over A to find the lag where they match best:
+![The picture's shift against the steps sent, for 200 and 600 steps: the line through the two points gives the true scale and crosses zero at the steps lost; a line from zero through the first point alone is too flat](images/frame-detection/two-distances.png)
+
+```python
+px_per_step = (shift_BC − shift_AB) / (600 − 200)        # the loss cancels out
+dead_steps  = 200 − |shift_AB / px_per_step|              # lost at the start of a move
+play_steps  = 200 − |shift_CD / px_per_step|              # lost on turning round
+```
+
+**Measured on the prototype:** 0.4625 px per step over 200 steps alone, 0.4867 over 600
+alone, and **0.491** from the two together, which agrees with the film itself (the spacing
+between two frames in the picture is 38 mm). The rig loses 6 to 14 steps at the start of a
+move and 45 to 53 on turning round.
+
+### Measuring a shift (`measure_shift`)
+
+Each shift is measured on the **whole brightness profile**. Reduce each shot to its column
+means (as in step 4, but using all rows), subtract the average, and slide one over the
+other to find the lag where they match best:
 
 ![Top: the column brightness curves of shots A and B, the same shape shifted. Bottom: the match score for each lag peaks at +37 px, the true shift](images/frame-detection/shift.png)
 
@@ -239,28 +281,38 @@ Two refinements:
 
 ![A shot with the dark pressure-frame mask on both sides; only the lit columns between them are compared](images/frame-detection/mask.png)
 
-### Frame width
+The frame found in each shot isn't used for this: over 600 steps the frame nearest the
+center isn't the same one in both, and on a thin negative it may not be a frame at all.
 
-The calibration also stores `frame_width_px`, which steps 7 and 8 need. It's measured
-directly when shot A shows a whole frame. Otherwise it's calculated from the format:
+### Frame and gap width
 
-`frame_width_px = |px_per_step| × steps_per_mm × frame_mm`
+The calibration also stores `frame_width_px` and `gap_px`, which steps 7 and 8 need. Both
+come from the format and the scale just measured:
 
-**Worked example** (35mm, sprocket drive): `steps_per_mm = 2038 / 47.5 ≈ 42.9`. If 200
-steps moved the picture 91 px, `px_per_step = 0.455`, and a 36 mm frame is
-`0.455 × 42.9 × 36 ≈ 703 px` wide in a 1024 px shot.
+```
+frame_width_px = |px_per_step| × steps_per_mm × frame_mm
+gap_px         = |px_per_step| × steps_per_mm × (pitch_mm − frame_mm)
+```
+
+They are **not** measured in the picture. On a thin negative, the two "gaps" on either side
+of a frame can be any two bright bands: on the prototype that gave 954 px, then 510 px, for
+a frame of 758.
+
+**Worked example** (35mm, sprocket drive): `steps_per_mm = 2038 / 47.5 ≈ 42.9`. With
+`px_per_step = 0.491`, a 36 mm frame is `0.491 × 42.9 × 36 ≈ 758 px` wide in a 1024 px shot,
+and the 2 mm gap `≈ 42 px`.
 
 ---
 
 ## 10. Centering: closing the loop
 
-`center_frame()` in [`centering.py`](../src/film_scanner/centering.py):
+`center_frame()` in [`centering.rs`](../src/centering.rs):
 
 ![Centering loop: shoot and detect; stop if empty or none; done if within 4 px; give up after 4 corrections; otherwise move by −offset / px_per_step and shoot again](images/frame-detection/centering-loop.png)
 
 **The correction:** the frame is `offset_px` away from the center, so the film must move
-`−offset_px`. Divided by `px_per_step`, that's steps. With the numbers above: frame at
-−32 px, `px_per_step = 0.455`, so `steps = round(32 / 0.455) = +70`.
+`−offset_px`. Divided by `px_per_step`, that's steps. For example: frame at −32 px and
+`px_per_step = 0.455` give `steps = round(32 / 0.455) = +70`.
 
 **Why a loop, and not one move?** The calibration is never perfect, the motor's gears have
 play, and the film can slip a little. Shooting again after each move checks the result,
@@ -269,15 +321,27 @@ the limit.
 
 **Tolerance: 4 px.** In a 1024 px shot of a 36 mm frame, that's about 0.2 mm on the film.
 
-### Backlash: always arrive from the same side
+### Play: always arrive from the same side
 
-The 28BYJ-48's gearbox has play. When the motor reverses, the first few steps only take
+Between the motor and the film there is play, in the 28BYJ-48's gearbox and between the
+sprocket's teeth and the perforations. When the motor reverses, the first steps only take
 up that play and the film doesn't move. A backwards correction would always fall short.
 
-`move_settled()` in [`arduino.py`](../src/film_scanner/arduino.py) makes every move end
-going **forwards**: a backwards move of `n` steps becomes `n − 30`, then `+30`.
+`move_settled()` in [`arduino.rs`](../src/arduino.rs) makes every move end going
+**forwards**: a backwards move of `n` steps becomes `n − overshoot`, then `+overshoot`.
+What is lost turning round is lost twice, once each way, and cancels out. The overshoot is
+**one and a half times the play calibration measured** (30 steps if it wasn't measured), so
+it is always more than the play.
 
 ![Left: a plain −70 move leaves the film at −50 because of gear play. Right: −100 then +30 lands the film exactly at −70, with the last motion forwards](images/frame-detection/backlash.png)
+
+A move **forwards** has the steps lost at the start of a move (`dead_steps`) added to it.
+Without that, a correction of a few pixels asks for fewer steps than the rig loses, and the
+film doesn't move at all.
+
+The scanner counts what the film was asked to move, not what the motor turned, so the
+learned frame spacing isn't thrown off by any of this. The arrows in the app move the film
+the same way.
 
 ---
 
@@ -342,15 +406,20 @@ table in step 5 usually says why.
 | `GAP_MAX_STD` | 0.02 | detect | …and at most this uneven, top to bottom |
 | `EMPTY_FRACTION` | 0.9 | detect | this share of gap columns means no film |
 | `MIN_FRAME_FRACTION` | 0.3 | detect | uncalibrated: a frame is at least this share of the width |
-| `WIDTH_TOLERANCE` | 0.05 | detect | two gaps frame a picture if within ±5% of the calibrated width |
-| `MAX_GAP_FRACTION` | 0.15 | detect | a real gap is at most this share of the frame width |
-| `LONE_GAP_RANGE` | 0.15 | detect | one gap alone must put the frame this close to center |
-| `LONE_GAP_AGREEMENT` | 0.02 | detect | several lone gaps must agree to this |
+| `WIDTH_TOLERANCE` | 0.05 | detect | a start and an end frame a picture if within ±5% of the calibrated width |
+| `EDGE_PROBE` | 4 | detect | columns looked at just outside a run, to see what borders it |
+| `DENSE_SHARE` | 0.5 | detect | a run's end is a frame edge if the picture is dense there in this share of the rows |
+| `WIDE_RUN` | 1.5 | detect | a run wider than this many gaps may be bordered by the neighbouring frame |
+| `MAX_GAP_FRACTION` | 0.15 | detect | …or, without a gap width in the calibration, wider than this share of the frame |
+| `LONE_GAP_RANGE` | 0.15 | detect | edges on one side only must put the frame this close to center |
+| `LONE_GAP_AGREEMENT` | 0.02 | detect | several such readings must agree to this |
 | `MASK_LEVEL` | 0.04 | detect | columns darker than this are the pressure-frame mask |
 | `MAX_OFFSET_PX` | 4 | centering | centered when within this many pixels |
-| `max_iter` | 4 | centering | corrections before giving up |
+| `MAX_CORRECTIONS` | 4 | centering | corrections before giving up |
 | `MOSTLY_BARE` | 0.7 | centering | this share of bare film, frame not found: nothing here |
-| `backlash` | 30 | arduino | overshoot steps for backwards moves |
+| `BACKLASH` | 30 | arduino | overshoot steps for backwards moves, when the play wasn't measured (else 1.5 × the play) |
+| `TAKE_UP_STEPS` | 100 | arduino | calibration's first move forwards, longer than any play |
+| `CAL_STEPS` | 200 | operations | calibration's short move; the long one is three times that |
 | `MIN_CAL_SHIFT_PX` | 10 | operations | calibration refuses a smaller shift (motor not turning?) |
 
 All brightness values are on the 0–1 scale, after the slide flip.
@@ -361,19 +430,23 @@ All brightness values are on the 0–1 scale, after the slide flip.
 
 All the figures come from
 [`images/frame-detection/make_figures.py`](images/frame-detection/make_figures.py). It runs
-the real `detect.py`, `annotate()` and `PitchTracker` on synthetic strips from
-[`tests/synth.py`](../tests/synth.py), so after changing the detector, run it again to
-update them. matplotlib isn't a project dependency, so pull it in for the run:
+the Python the app was ported from, kept in [`reference/`](../reference/README.md), on
+synthetic strips from [`reference/tests/synth.py`](../reference/tests/synth.py). The code
+shown on this page is that Python too: it reads more easily than the loops of
+[`detect.rs`](../src/detect.rs), and [`tools/parity.py`](../tools/parity.py) checks that
+the two find the same thing. The script needs Python;
+[uv](https://docs.astral.sh/uv/) fetches what it imports:
 
 ```sh
-uv run --with matplotlib python docs/images/frame-detection/make_figures.py
+uv run --no-project --with matplotlib --with numpy --with pillow --with pyserial \
+    python docs/images/frame-detection/make_figures.py
 ```
 
-Any real shot can be explored the same way:
+Any real shot can be explored the same way, from the `reference/` folder:
 
 ```python
 from film_scanner.detect import load_gray, _profiles, detect_frame
 img = load_gray("shot.jpg")
 mean, std = _profiles(img, "negative")      # plot these two
-print(detect_frame(img, "negative", expected_width_px=700))
+print(detect_frame(img, "negative", expected_width_px=758, gap_px=42))
 ```

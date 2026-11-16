@@ -1,0 +1,559 @@
+//! Scan settings the app remembers between sessions (~/.config/film-scanner/settings.json).
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use crate::detect::Polarity;
+use crate::process::{self, Runner};
+use crate::{Error, Result};
+
+/// film -> frame sizes it can be scanned at, first = default
+pub const FILMS: [(&str, &[&str]); 2] = [
+    ("35mm", &["standard", "panoramic"]),
+    ("120", &["6x45", "6x6", "6x7", "6x9"]),
+];
+
+/// Frames on a typical roll, used as the starting frame count for each format.
+/// Panoramic depends on the camera: 21 is an XPan on a 36-exposure roll.
+pub const USUAL_FRAMES: [(&str, i64); 6] = [
+    ("35mm", 36),
+    ("pano", 21),
+    ("6x45", 15),
+    ("6x6", 12),
+    ("6x7", 10),
+    ("6x9", 8),
+];
+
+/// The user's home folder.
+pub fn home() -> PathBuf {
+    std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"))
+}
+
+/// Where the settings and the calibration are kept.
+pub fn config_dir() -> PathBuf {
+    home().join(".config").join("film-scanner")
+}
+
+/// A path as typed, with a leading ~ replaced by the home folder.
+pub fn expand_user(path: &str) -> PathBuf {
+    match path.strip_prefix('~') {
+        Some("") => home(),
+        Some(rest) if rest.starts_with('/') => home().join(&rest[1..]),
+        _ => PathBuf::from(path),
+    }
+}
+
+fn frames_of(film: &str) -> Option<&'static [&'static str]> {
+    FILMS
+        .iter()
+        .find(|(name, _)| *name == film)
+        .map(|(_, frames)| *frames)
+}
+
+/// The format name used by formats::FORMATS and the CLI.
+pub fn format_key(film: &str, frame: &str) -> Result<String> {
+    if !frames_of(film).is_some_and(|frames| frames.contains(&frame)) {
+        return Err(Error::Invalid(format!(
+            "'{frame}' is not a frame size for '{film}' film"
+        )));
+    }
+    Ok(match (film, frame) {
+        ("35mm", "standard") => "35mm",
+        ("35mm", "panoramic") => "pano",
+        _ => frame,
+    }
+    .to_string())
+}
+
+pub fn is_wsl() -> bool {
+    std::fs::read_to_string("/proc/version").is_ok_and(|v| v.to_lowercase().contains("microsoft"))
+}
+
+/// The Windows user's Pictures folder, seen from WSL2.
+fn windows_pictures(runner: &Runner) -> Option<PathBuf> {
+    let limit = Some(Duration::from_secs(10));
+    let profile = runner(&["cmd.exe", "/c", "echo %USERPROFILE%"], limit)
+        .ok()?
+        .stdout;
+    let unix = runner(&["wslpath", "-u", profile.trim()], limit)
+        .ok()?
+        .stdout;
+    let unix = unix.trim();
+    (!unix.is_empty()).then(|| Path::new(unix).join("Pictures"))
+}
+
+pub fn default_out_dir(is_wsl: bool, runner: &Runner) -> PathBuf {
+    if is_wsl && let Some(pictures) = windows_pictures(runner) {
+        return pictures.join("Film scans"); // where a Windows user looks for pictures
+    }
+    home().join("Pictures").join("film-scans")
+}
+
+/// Worked out once: under WSL2 it takes two commands to find.
+static DEFAULT_OUT_DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    pub film: String,
+    pub frame: String,
+    pub polarity: Polarity,
+    pub name: String,
+    pub out_dir: String,
+    pub frames: u32,
+    pub start: u32,
+    pub port: Option<String>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            film: "35mm".into(),
+            frame: "standard".into(),
+            polarity: Polarity::Negative,
+            name: "roll".into(),
+            out_dir: DEFAULT_OUT_DIR
+                .get_or_init(|| {
+                    default_out_dir(is_wsl(), &process::run)
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .clone(),
+            frames: 36,
+            start: 1,
+            port: None,
+        }
+    }
+}
+
+impl Settings {
+    pub fn format(&self) -> String {
+        format_key(&self.film, &self.frame).expect("settings are validated when loaded and saved")
+    }
+
+    fn to_map(&self) -> Map<String, Value> {
+        match serde_json::to_value(self) {
+            Ok(Value::Object(map)) => map,
+            _ => unreachable!("settings are a JSON object"),
+        }
+    }
+
+    /// The settings in a JSON object, if every one of them makes sense.
+    fn from_map(map: &Map<String, Value>) -> Result<Settings> {
+        let invalid = |message: &str| Error::Invalid(message.to_string());
+        let shown = |v: &Value| {
+            v.as_str()
+                .map_or_else(|| v.to_string(), |s| format!("'{s}'"))
+        };
+        let film = map["film"].as_str().filter(|f| frames_of(f).is_some());
+        let film =
+            film.ok_or_else(|| Error::Invalid(format!("unknown film {}", shown(&map["film"]))))?;
+        format_key(film, map["frame"].as_str().unwrap_or(&shown(&map["frame"])))?;
+        if !matches!(map["polarity"].as_str(), Some("negative" | "positive")) {
+            return Err(Error::Invalid(format!(
+                "unknown film type {}",
+                shown(&map["polarity"])
+            )));
+        }
+        if !map["frames"]
+            .as_i64()
+            .is_some_and(|n| (1..=99).contains(&n))
+        {
+            return Err(invalid("frames must be a number from 1 to 99"));
+        }
+        if !map["start"]
+            .as_i64()
+            .is_some_and(|n| (1..=u32::MAX as i64).contains(&n))
+        {
+            return Err(invalid("the first frame number must be 1 or more"));
+        }
+        if !map["name"]
+            .as_str()
+            .is_some_and(|name| !name.trim().is_empty() && !name.contains('/'))
+        {
+            return Err(invalid("the roll name can't be empty or contain '/'"));
+        }
+        if !map["out_dir"]
+            .as_str()
+            .is_some_and(|dir| !dir.trim().is_empty())
+        {
+            return Err(invalid("choose a folder for the scans"));
+        }
+        if !(map["port"].is_null() || map["port"].is_string()) {
+            return Err(invalid("invalid port"));
+        }
+        serde_json::from_value(Value::Object(map.clone()))
+            .map_err(|e| Error::Invalid(e.to_string()))
+    }
+}
+
+pub struct SettingsStore {
+    pub path: PathBuf,
+}
+
+impl SettingsStore {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        SettingsStore { path: path.into() }
+    }
+
+    /// Saved settings; anything missing, unknown or invalid falls back to the default.
+    pub fn load(&self) -> Settings {
+        let mut settings = Settings::default();
+        let saved = std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok());
+        let Some(Value::Object(saved)) = saved else {
+            return settings;
+        };
+        // film and frame only make sense together, so they are taken (or dropped) as a pair
+        let groups: [&[&str]; 7] = [
+            &["film", "frame"],
+            &["polarity"],
+            &["name"],
+            &["out_dir"],
+            &["frames"],
+            &["start"],
+            &["port"],
+        ];
+        for group in groups {
+            let mut trial = settings.to_map();
+            for &key in group {
+                if let Some(value) = saved.get(key) {
+                    trial.insert(key.to_string(), value.clone());
+                }
+            }
+            if let Ok(valid) = Settings::from_map(&trial) {
+                settings = valid;
+            }
+        }
+        settings
+    }
+
+    pub fn save(&self, settings: &Settings) -> Result<()> {
+        let settings = Settings::from_map(&settings.to_map())?;
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let text = serde_json::to_string_pretty(&settings).map_err(std::io::Error::from)?;
+        Ok(std::fs::write(&self.path, text)?)
+    }
+
+    /// Apply changes, validate, save. Changing the film picks its first frame size if the
+    /// current one doesn't fit.
+    pub fn update(&self, changes: &Map<String, Value>) -> Result<Settings> {
+        let current = self.load();
+        let mut new = current.to_map();
+        let unknown: Vec<&str> = changes
+            .keys()
+            .filter(|k| !new.contains_key(*k))
+            .map(String::as_str)
+            .collect();
+        if !unknown.is_empty() {
+            return Err(Error::Invalid(format!(
+                "unknown setting(s): {}",
+                unknown.join(", ")
+            )));
+        }
+        new.extend(changes.clone());
+        if changes.contains_key("film")
+            && !changes.contains_key("frame")
+            && let Some(frames) = new["film"].as_str().and_then(frames_of)
+            && !new["frame"]
+                .as_str()
+                .is_some_and(|frame| frames.contains(&frame))
+        {
+            new.insert("frame".into(), frames[0].into());
+        }
+        // follow the format's usual frame count, unless the user typed their own number
+        // (any format's usual count counts as "not typed", e.g. 36 left over on panoramic)
+        let format_changed = (&new["film"], &new["frame"])
+            != (
+                &current.film.as_str().into(),
+                &current.frame.as_str().into(),
+            );
+        if format_changed
+            && !changes.contains_key("frames")
+            && USUAL_FRAMES
+                .iter()
+                .any(|&(_, usual)| usual == current.frames as i64)
+        {
+            let format = Settings::from_map(&new)?.format();
+            let usual = USUAL_FRAMES
+                .iter()
+                .find(|(name, _)| *name == format)
+                .map(|&(_, n)| n);
+            new.insert("frames".into(), usual.into());
+        }
+        let new = Settings::from_map(&new)?;
+        self.save(&new)?;
+        Ok(new)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::process::Output;
+    use crate::testing::tmp_dir;
+
+    fn store() -> SettingsStore {
+        SettingsStore::new(tmp_dir().join("settings.json"))
+    }
+
+    fn update(store: &SettingsStore, changes: Value) -> Result<Settings> {
+        store.update(changes.as_object().unwrap())
+    }
+
+    #[test]
+    fn format_key_maps_frames() {
+        assert_eq!(format_key("35mm", "standard").unwrap(), "35mm");
+        assert_eq!(format_key("35mm", "panoramic").unwrap(), "pano");
+        assert_eq!(format_key("120", "6x7").unwrap(), "6x7");
+    }
+
+    #[test]
+    fn frame_must_match_film() {
+        let err = format_key("35mm", "6x7").unwrap_err();
+        assert_eq!(err.to_string(), "'6x7' is not a frame size for '35mm' film");
+    }
+
+    #[test]
+    fn defaults_on_first_run() {
+        let s = store().load();
+        assert_eq!(
+            (s.film.as_str(), s.frame.as_str(), s.polarity),
+            ("35mm", "standard", Polarity::Negative)
+        );
+        assert_eq!(
+            (s.name.as_str(), s.frames, s.start, s.port),
+            ("roll", 36, 1, None)
+        );
+    }
+
+    #[test]
+    fn update_saves_and_reloads() {
+        let store = store();
+        update(
+            &store,
+            json!({"name": "roll42", "frames": 24, "port": "/dev/ttyACM1"}),
+        )
+        .unwrap();
+        let s = SettingsStore::new(&store.path).load();
+        assert_eq!(
+            (s.name.as_str(), s.frames, s.port.as_deref()),
+            ("roll42", 24, Some("/dev/ttyACM1"))
+        );
+    }
+
+    #[test]
+    fn saved_file_is_the_one_the_python_app_wrote() {
+        let store = store();
+        let saved = update(&store, json!({"out_dir": "/scans"})).unwrap();
+        let text = std::fs::read_to_string(&store.path).unwrap();
+        assert_eq!(
+            text,
+            "{\n  \"film\": \"35mm\",\n  \"frame\": \"standard\",\n  \"polarity\": \"negative\",\n  \
+             \"name\": \"roll\",\n  \"out_dir\": \"/scans\",\n  \"frames\": 36,\n  \"start\": 1,\n  \"port\": null\n}"
+        );
+        assert_eq!(store.load(), saved);
+    }
+
+    #[test]
+    fn update_rejects_what_makes_no_sense() {
+        let store = store();
+        for (changes, message) in [
+            (
+                json!({"frame": "6x7"}),
+                "'6x7' is not a frame size for '35mm' film",
+            ),
+            (json!({"film": "8mm"}), "unknown film '8mm'"),
+            (json!({"polarity": "sepia"}), "unknown film type 'sepia'"),
+            (json!({"frames": 0}), "frames must be a number from 1 to 99"),
+            (
+                json!({"frames": "12"}),
+                "frames must be a number from 1 to 99",
+            ),
+            (
+                json!({"frames": 12.5}),
+                "frames must be a number from 1 to 99",
+            ),
+            (
+                json!({"start": 0}),
+                "the first frame number must be 1 or more",
+            ),
+            (
+                json!({"name": " "}),
+                "the roll name can't be empty or contain '/'",
+            ),
+            (
+                json!({"name": "a/b"}),
+                "the roll name can't be empty or contain '/'",
+            ),
+            (json!({"out_dir": ""}), "choose a folder for the scans"),
+            (json!({"port": 3}), "invalid port"),
+            (
+                json!({"zoom": 2, "colour": 1}),
+                "unknown setting(s): colour, zoom",
+            ),
+        ] {
+            assert_eq!(update(&store, changes).unwrap_err().to_string(), message);
+        }
+        assert!(!store.path.exists());
+    }
+
+    #[test]
+    fn changing_film_resets_frame_to_first_size() {
+        let store = store();
+        update(&store, json!({"frame": "panoramic"})).unwrap();
+        assert_eq!(
+            update(&store, json!({"film": "120"})).unwrap().frame,
+            "6x45"
+        );
+    }
+
+    #[test]
+    fn corrupt_settings_fall_back_to_defaults() {
+        for content in [
+            "{not json",
+            r#"{"bogus": 1, "frames": "x", "film": "8mm"}"#,
+            "[1, 2]",
+        ] {
+            let store = store();
+            std::fs::write(&store.path, content).unwrap();
+            let s = store.load();
+            assert_eq!((s.film.as_str(), s.frames), ("35mm", 36));
+        }
+    }
+
+    #[test]
+    fn what_is_valid_in_a_damaged_file_is_kept() {
+        let store = store();
+        std::fs::write(
+            &store.path,
+            r#"{"film": "120", "frame": "standard", "name": "trip", "start": 0}"#,
+        )
+        .unwrap();
+        let s = store.load();
+        assert_eq!(
+            (s.film.as_str(), s.frame.as_str(), s.name.as_str(), s.start),
+            ("35mm", "standard", "trip", 1)
+        );
+    }
+
+    fn windows(
+        profile: &'static str,
+    ) -> impl Fn(&[&str], Option<Duration>) -> std::io::Result<Output> {
+        move |argv, _| {
+            let stdout = match argv[0] {
+                "cmd.exe" => "C:\\Users\\me\r\n".to_string(),
+                "wslpath" if argv[2] == "C:\\Users\\me" => format!("{profile}\n"),
+                _ => String::new(),
+            };
+            Ok(Output {
+                code: Some(0),
+                stdout,
+                stderr: String::new(),
+            })
+        }
+    }
+
+    #[test]
+    fn default_out_dir_under_wsl() {
+        let dir = default_out_dir(true, &windows("/mnt/c/Users/me"));
+        assert_eq!(dir, Path::new("/mnt/c/Users/me/Pictures/Film scans"));
+    }
+
+    #[test]
+    fn default_out_dir_wsl_without_windows_falls_back() {
+        let no_windows = |_: &[&str], _: Option<Duration>| Err(std::io::ErrorKind::NotFound.into());
+        assert_eq!(
+            default_out_dir(true, &no_windows),
+            home().join("Pictures").join("film-scans")
+        );
+        assert_eq!(
+            default_out_dir(true, &windows("")),
+            home().join("Pictures").join("film-scans")
+        );
+        assert_eq!(
+            default_out_dir(false, &windows("/mnt/c/Users/me")),
+            home().join("Pictures").join("film-scans")
+        );
+    }
+
+    #[test]
+    fn saved_120_frame_reloads() {
+        let store = store();
+        update(&store, json!({"film": "120", "frame": "6x7"})).unwrap();
+        let s = SettingsStore::new(&store.path).load();
+        assert_eq!(
+            (s.film.as_str(), s.frame.as_str(), s.format().as_str()),
+            ("120", "6x7", "6x7")
+        );
+    }
+
+    #[test]
+    fn changing_format_sets_its_usual_frame_count() {
+        let store = store();
+        assert_eq!(update(&store, json!({"film": "120"})).unwrap().frames, 15); // 6x4.5, the first 120 size
+        assert_eq!(update(&store, json!({"frame": "6x9"})).unwrap().frames, 8);
+        assert_eq!(
+            update(&store, json!({"film": "35mm", "frame": "panoramic"}))
+                .unwrap()
+                .frames,
+            21
+        );
+        assert_eq!(
+            update(&store, json!({"frame": "standard"})).unwrap().frames,
+            36
+        );
+    }
+
+    #[test]
+    fn a_frame_count_you_typed_is_kept() {
+        let store = store();
+        update(&store, json!({"frames": 20})).unwrap();
+        assert_eq!(
+            update(&store, json!({"film": "120", "frame": "6x6"}))
+                .unwrap()
+                .frames,
+            20
+        );
+    }
+
+    #[test]
+    fn frames_given_with_the_format_change_win() {
+        let frames = update(
+            &store(),
+            json!({"film": "120", "frame": "6x7", "frames": 5}),
+        )
+        .unwrap()
+        .frames;
+        assert_eq!(frames, 5);
+    }
+
+    #[test]
+    fn a_usual_count_from_another_format_still_follows() {
+        // settings saved before counts followed the format: panoramic with 35mm's 36
+        let store = store();
+        std::fs::write(
+            &store.path,
+            r#"{"film": "35mm", "frame": "panoramic", "frames": 36}"#,
+        )
+        .unwrap();
+        assert_eq!(update(&store, json!({"film": "120"})).unwrap().frames, 15);
+    }
+
+    #[test]
+    fn expand_user_replaces_a_leading_tilde() {
+        assert_eq!(expand_user("~"), home());
+        assert_eq!(
+            expand_user("~/Pictures/scans"),
+            home().join("Pictures/scans")
+        );
+        assert_eq!(expand_user("/mnt/~x"), Path::new("/mnt/~x"));
+        assert_eq!(expand_user("~other/scans"), Path::new("~other/scans"));
+    }
+}

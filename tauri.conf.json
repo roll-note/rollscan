@@ -1,0 +1,42 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Film Scanner",
+  "identifier": "fr.eliottbidault.film-scanner",
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb",
+      "appimage",
+      "dmg"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "category": "Photography",
+    "shortDescription": "Scan film with a 3D-printed scanner and a tethered camera",
+    "longDescription": "An Arduino advances the film, the camera centers and shoots every frame by itself.",
+    "license": "MIT",
+    "homepage": "https://forgejo.eliottbidault.fr/eliott/film-scanner",
+    "linux": {
+      "deb": {
+        "depends": [
+          "gphoto2"
+        ],
+        "files": {
+          "/usr/lib/udev/rules.d/60-film-scanner.rules": "packaging/60-film-scanner.rules"
+        },
+        "postInstallScript": "packaging/postinst.sh"
+      }
+    }
+  }
+}

@@ -11,14 +11,21 @@ contributions right now are **reports from real builds**:
 
 ## Development
 
+The app is written in Rust; [building it yourself](docs/installation.md#building-it-yourself)
+says what to install first.
+
 ```bash
-uv sync
-uv run pytest
+cargo test
+cargo run -- --no-window     # the app's page on http://127.0.0.1:8765/, without a window
 ```
 
 The tests don't need any hardware: they run against a simulated scanner
-([`tests/rig.py`](tests/rig.py)). New behavior comes with a test, ideally written first
-and seen failing.
+([`src/testing/rig.rs`](src/testing/rig.rs)). New behavior comes with a test, ideally
+written first and seen failing.
+
+After changing how frames are found or how pictures are read (`src/detect.rs`,
+`src/centering.rs`, `src/image.rs`), also run the comparison with the
+[Python it was ported from](reference/README.md).
 
 ## Changing the printed parts
 
@@ -30,4 +37,4 @@ the regenerated files together.
 ## Pull requests
 
 Keep them focused on one change, describe what you tested and on which hardware, and
-make sure `uv run pytest` passes.
+make sure `cargo test` passes.
