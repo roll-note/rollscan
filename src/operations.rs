@@ -21,12 +21,17 @@ pub fn calibrate(
     steps: i64,
     backlash: i64,
 ) -> Result<Calibration> {
+    // Take up the play in the gears and the sprocket first. If the film last moved backwards
+    // (the motor test ends that way), the first steps forwards would move nothing, and the
+    // scale would come out too small: 7% on the real scanner.
+    arduino.move_steps(-backlash)?;
+    arduino.move_steps(backlash)?;
     let a = camera.preview()?;
     arduino.move_settled(steps, backlash)?;
     let b = camera.preview()?;
     let (da, db) = (
-        detect_frame(&a, polarity, None),
-        detect_frame(&b, polarity, None),
+        detect_frame(&a, polarity, None, None),
+        detect_frame(&b, polarity, None, None),
     );
     let shift = match (da.status, da.offset_px, db.status, db.offset_px) {
         // frame edges: not fooled by uneven backlight
@@ -40,19 +45,25 @@ pub fn calibrate(
         )));
     }
     let px_per_step = shift / steps as f64;
-    let frame_width_px = if da.status == Status::Ok {
-        da.frame_width_px
-    } else {
-        // No whole frame in view (the mask can hide both gaps): the format's picture width,
-        // scaled by what was just measured.
-        format
-            .and_then(formats::by_name)
-            .map(|f| px_per_step.abs() * f.steps_per_mm * f.frame_mm)
+    let (frame_width_px, gap_px) = match format.and_then(formats::by_name) {
+        // The format says how wide a frame and a gap are; the scale just measured turns that
+        // into pixels. A width measured in the picture isn't trusted over it: on a thin
+        // negative the two "gaps" it was measured between can be anything bright.
+        Some(f) => {
+            let px_per_mm = px_per_step.abs() * f.steps_per_mm;
+            (
+                Some(px_per_mm * f.frame_mm),
+                Some(px_per_mm * (f.pitch_mm - f.frame_mm)),
+            )
+        }
+        None if da.status == Status::Ok => (da.frame_width_px, None),
+        None => (None, None),
     };
     Ok(Calibration {
         px_per_step,
         frame_width_px,
         format: format.map(String::from),
+        gap_px,
     })
 }
 
@@ -62,7 +73,12 @@ pub fn test_shot(
     cal: Option<&Calibration>,
 ) -> Result<(Gray, Detection)> {
     let img = camera.preview()?;
-    let detection = detect_frame(&img, polarity, cal.and_then(|c| c.frame_width_px));
+    let detection = detect_frame(
+        &img,
+        polarity,
+        cal.and_then(|c| c.frame_width_px),
+        cal.and_then(|c| c.gap_px),
+    );
     Ok((img, detection))
 }
 
@@ -188,9 +204,11 @@ pub fn annotate(img: &Gray, d: &Detection) -> Rgb {
         _ => None,
     };
     for &(x0, x1) in &d.gaps {
+        // used: one of the frame's edges is at this run's edge, or (a wide run) inside it
         let used = frame.is_some_and(|(frame_center, half)| {
-            (x1 as f64 - (frame_center - half)).abs() <= 2.0
-                || (x0 as f64 - (frame_center + half)).abs() <= 2.0
+            [frame_center - half, frame_center + half]
+                .iter()
+                .any(|&x| x0 as f64 - 2.0 <= x && x <= x1 as f64 + 2.0)
         });
         rgb.outline(
             x0 as i64,
@@ -248,6 +266,31 @@ mod tests {
         let cal = calibrate_rig(&mut Rig::new(RigSpec::default()), "6x7").unwrap();
         assert_eq!(cal.format.as_deref(), Some("6x7"));
         assert!((cal.px_per_step - 0.5).abs() <= 0.02);
+    }
+
+    #[test]
+    fn calibrate_is_not_fooled_by_the_play_in_the_gears() {
+        // The motor test ends backwards: the next steps forwards first take up the play
+        // (6 steps on this rig) and move nothing, which used to make the scale 3% too small.
+        let mut rig = Rig::new(RigSpec::default());
+        transport_test(&mut rig.arduino).unwrap();
+        let cal = calibrate_rig(&mut rig, "35mm").unwrap();
+        assert!(
+            (cal.px_per_step - 0.5).abs() <= 0.005,
+            "{}",
+            cal.px_per_step
+        );
+    }
+
+    #[test]
+    fn calibrate_takes_the_frame_and_gap_widths_from_the_format() {
+        // A whole frame is in view and measures 772 px, but what is measured in the picture
+        // isn't trusted (on a thin negative it can be anything): 36 mm and 2 mm at the scale.
+        let cal = calibrate_rig(&mut Rig::new(RigSpec::default()), "35mm").unwrap();
+        let px_per_mm = cal.px_per_step * formats::SPROCKET;
+        assert!((cal.frame_width_px.unwrap() - 36.0 * px_per_mm).abs() < 1e-9);
+        assert!((cal.gap_px.unwrap() - 2.0 * px_per_mm).abs() < 1e-9);
+        assert!((cal.frame_width_px.unwrap() - 772.0).abs() <= 12.0);
     }
 
     #[test]
@@ -335,6 +378,7 @@ mod tests {
             px_per_step: 0.5,
             frame_width_px: Some(772.0),
             format: None,
+            gap_px: None,
         };
         let (img, d) = test_shot(&mut rig.camera, Negative, Some(&cal)).unwrap();
         assert_eq!((img.w, img.h, d.status), (1024, 768, Status::Ok));
@@ -343,7 +387,7 @@ mod tests {
     #[test]
     fn annotate_tells_the_gaps_used_from_the_others() {
         let img = strip_1024(&[(0, 80), (300, 320), (944, 1024)]); // (300, 320): a stripe in the picture
-        let out = annotate(&img, &detect_frame(&img, Negative, Some(864.0)));
+        let out = annotate(&img, &detect_frame(&img, Negative, Some(864.0), None));
         let y = img.h / 2;
         assert_eq!(out.pixel(0, y), RED); // the frame's gaps: red
         assert_eq!(out.pixel(1023, y), RED);
@@ -357,7 +401,7 @@ mod tests {
     fn annotate_keeps_the_size_and_makes_a_jpeg() {
         let mut rig = Rig::new(RigSpec::default());
         let img = rig.camera.preview().unwrap();
-        let out = annotate(&img, &detect_frame(&img, Negative, None));
+        let out = annotate(&img, &detect_frame(&img, Negative, None, None));
         assert_eq!((out.w, out.h, out.px.len()), (1024, 768, 1024 * 768 * 3));
         assert_eq!(out.to_jpeg(85).unwrap()[..2], [0xff, 0xd8]);
     }

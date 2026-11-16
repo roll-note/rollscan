@@ -37,7 +37,12 @@ fn detection(case: &Value, img: &Gray) -> Value {
         offset_px,
         frame_width_px,
         gaps,
-    } = detect_frame(img, polarity, case["expected_width"].as_f64());
+    } = detect_frame(
+        img,
+        polarity,
+        case["expected_width"].as_f64(),
+        case["gap"].as_f64(),
+    );
     json!({ "status": status.as_str(), "offset_px": offset_px, "frame_width_px": frame_width_px, "gaps": gaps })
 }
 

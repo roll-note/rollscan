@@ -20,6 +20,11 @@ class CalibrationError(RuntimeError):
 def calibrate(camera, arduino, polarity: str, fmt_key: str | None, steps: int = 200,
               backlash: int = 30) -> Calibration:
     """Measure how far the picture moves per motor step, for the format being scanned."""
+    # Take up the play in the gears and the sprocket first. If the film last moved backwards
+    # (the motor test ends that way), the first steps forwards would move nothing, and the
+    # scale would come out too small: 7% on the real scanner.
+    arduino.move(-backlash)
+    arduino.move(backlash)
     a = camera.preview()
     arduino.move_settled(steps, backlash)
     b = camera.preview()
@@ -33,21 +38,27 @@ def calibrate(camera, arduino, polarity: str, fmt_key: str | None, steps: int = 
             f"The picture only moved {shift:.1f} px for {steps} motor steps. "
             "Is film loaded and the motor turning? Calibration not saved.")
     px_per_step = shift / steps
-    if da.status == "ok":
-        frame_width_px = da.frame_width_px
-    elif fmt_key in FORMATS:
-        # No whole frame in view (the mask can hide both gaps): the format's picture width,
-        # scaled by what was just measured.
+    gap_px = None
+    if fmt_key in FORMATS:
+        # The format says how wide a frame and a gap are; the scale just measured turns that
+        # into pixels. A width measured in the picture isn't trusted over it: on a thin
+        # negative the two "gaps" it was measured between can be anything bright.
         fmt = FORMATS[fmt_key]
-        frame_width_px = abs(px_per_step) * fmt.steps_per_mm * fmt.frame_mm
+        px_per_mm = abs(px_per_step) * fmt.steps_per_mm
+        frame_width_px = px_per_mm * fmt.frame_mm
+        gap_px = px_per_mm * (fmt.pitch_mm - fmt.frame_mm)
+    elif da.status == "ok":
+        frame_width_px = da.frame_width_px
     else:
         frame_width_px = None
-    return Calibration(px_per_step=px_per_step, frame_width_px=frame_width_px, format=fmt_key)
+    return Calibration(px_per_step=px_per_step, frame_width_px=frame_width_px, format=fmt_key,
+                       gap_px=gap_px)
 
 
 def test_shot(camera, polarity: str, cal: Calibration | None) -> tuple[np.ndarray, Detection]:
     img = camera.preview()
-    return img, detect_frame(img, polarity, cal.frame_width_px if cal else None)
+    return img, detect_frame(img, polarity, cal.frame_width_px if cal else None,
+                             cal.gap_px if cal else None)
 
 
 test_shot.__test__ = False    # not a pytest test, despite the name
@@ -65,7 +76,8 @@ def annotate(img: np.ndarray, d: Detection) -> Image.Image:
         c = w / 2 + d.offset_px
         edges = (c - d.frame_width_px / 2, c + d.frame_width_px / 2)
     for x0, x1 in d.gaps:
-        used = edges is not None and (abs(x1 - edges[0]) <= 2 or abs(x0 - edges[1]) <= 2)
+        # used: one of the frame's edges is at this run's edge, or (a wide run) inside it
+        used = edges is not None and any(x0 - 2 <= x <= x1 + 2 for x in edges)
         draw.rectangle([x0, 0, x1 - 1, h - 1], outline=(255, 0, 0) if used else (150, 120, 120),
                        width=2 if used else 1)
     draw.line([w / 2, 0, w / 2, h], fill=(255, 255, 255), width=1)

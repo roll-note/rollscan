@@ -578,8 +578,11 @@ impl Session {
                     BACKLASH,
                 )?;
                 cal.save(&self.cal_path)?;
+                let width = cal
+                    .frame_width_px
+                    .map_or(String::new(), |w| format!(", frames {w:.0} px wide"));
                 self.log(&format!(
-                    "Calibrated for {format}: {:.3} px per motor step.",
+                    "Calibrated for {format}: {:.3} px per motor step{width}.",
                     cal.px_per_step
                 ));
             }
@@ -839,6 +842,7 @@ pub(crate) mod tests {
                 px_per_step: 0.5,
                 frame_width_px: Some(772.0),
                 format: Some(format.into()),
+                gap_px: None,
             };
             cal.save(&cal_path).unwrap();
         }
@@ -1029,7 +1033,9 @@ pub(crate) mod tests {
             .map(|e| e["text"].clone())
             .collect();
         assert!(
-            texts.contains(&json!("Calibrated for 35mm: 0.500 px per motor step.")),
+            texts.contains(&json!(
+                "Calibrated for 35mm: 0.500 px per motor step, frames 772 px wide."
+            )),
             "{texts:?}"
         );
         assert!(

@@ -16,6 +16,7 @@ class Calibration:
     px_per_step: float                    # preview pixels the strip moves per motor step (signed)
     frame_width_px: float | None = None   # frame width in the preview, for half-visible frames
     format: str | None = None             # the format it was made for (35mm, 6x7...)
+    gap_px: float | None = None           # width of the gap between two frames in the preview
 
     def save(self, path: Path) -> None:
         path = Path(path)
@@ -54,7 +55,7 @@ def center_frame(camera, arduino, cal: Calibration, polarity: str,
     corrections = 0
     while True:
         img = camera.preview()
-        d = detect_frame(img, polarity, cal.frame_width_px)
+        d = detect_frame(img, polarity, cal.frame_width_px, cal.gap_px)
         if d.status == "empty":
             return CenterResult("empty", d, corrections, img)
         if d.status == "none":

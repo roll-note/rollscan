@@ -100,9 +100,12 @@ looked at and didn't use, and the green lines are the frame's edges and center.
 - **A red box inside a picture:** a very pale area was taken for a gap. Calibration
   saves the frame width, and with it the scanner only accepts gaps that are a frame's
   width apart. Re-run `calibrate` with a frame that is detected correctly.
-- **Thin negatives:** where the picture is as clear as the bare base, the frame's edge
-  can't be seen and the scanner asks you to line those frames up. Wider pressure-frame
-  windows help: more of each gap is in view.
+- **Thin negatives:** where the picture is as clear as the bare base, the frame's own
+  edge can't be seen. The scanner then goes by the edge of the frame before or after it,
+  if that one is dense; when neither is, it asks you to line the frame up. Wider
+  pressure-frame windows help: more of the neighbouring frames is in view.
+- **Frames found in the wrong place after an update:** calibrate again. Calibrations made
+  before the gap's width was recorded place thin frames less well.
 - **Slides:** add `--polarity positive` before the command.
 
 ### Frames come out slightly off-center

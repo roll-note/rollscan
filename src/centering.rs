@@ -16,6 +16,8 @@ pub struct Calibration {
     pub frame_width_px: Option<f64>, // frame width in the preview, for half-visible frames
     #[serde(default)]
     pub format: Option<String>, // the format it was made for (35mm, 6x7...)
+    #[serde(default)]
+    pub gap_px: Option<f64>, // width of the gap between two frames in the preview
 }
 
 impl Calibration {
@@ -67,7 +69,7 @@ pub fn center_frame(
     let mut corrections = 0;
     loop {
         let image = camera.preview()?;
-        let detection = detect_frame(&image, polarity, cal.frame_width_px);
+        let detection = detect_frame(&image, polarity, cal.frame_width_px, cal.gap_px);
         let offset = detection.offset_px.unwrap_or(0.0);
         let status = match detection.status {
             Status::Empty => CenterStatus::Empty,
@@ -266,6 +268,7 @@ mod tests {
             px_per_step,
             frame_width_px: Some(frame_width_px),
             format: None,
+            gap_px: None,
         }
     }
 
@@ -375,6 +378,7 @@ mod tests {
             px_per_step: -0.4553,
             frame_width_px: None,
             format: Some("6x7".into()),
+            gap_px: None,
         };
         assert_eq!(Calibration::load(&path).unwrap(), expected);
         std::fs::write(&path, "{\"px_per_step\": 0.5}").unwrap();

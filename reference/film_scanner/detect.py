@@ -23,6 +23,11 @@ MASK_LEVEL = 0.04        # columns darker than this get no light: the pressure f
 MAX_GAP_FRACTION = 0.15  # a gap is at most this share of the frame width (35mm: 2 of 36 mm, 6x6: 6 of 56)
 LONE_GAP_RANGE = 0.15    # one gap alone is trusted only if it puts the frame this close to center
 LONE_GAP_AGREEMENT = 0.02  # ...and other lone gaps agree with it to this share of the frame width
+WIDE_RUN = 1.5           # a bright run wider than this many gap widths is a gap merged with clear picture
+EDGE_PROBE = 4           # columns looked at just outside a run, to see what borders it
+DENSE_SHARE = 0.5        # a run borders a picture's edge if the picture is dense there in this share of
+                         # the rows (measured on real thin negatives: a frame's edge 0.6-1.0, the fading
+                         # edge of a clear area inside a picture 0.35 or less)
 
 
 @dataclass
@@ -58,9 +63,27 @@ def _runs(mask: np.ndarray, min_width: int, merge: int = 3) -> list[tuple[int, i
     return [(s, e) for s, e in merged if e - s >= min_width]
 
 
+def _lit_columns(a: np.ndarray, b: np.ndarray) -> slice:
+    """The columns the light reaches in both previews, a little inside the edges. Outside
+    them is the pressure frame's window (the mask), which doesn't move with the film."""
+    w = a.shape[1]
+    lo, hi = 0, w
+    for img in (a, b):
+        cols = img.mean(axis=0)
+        lit = np.flatnonzero(cols > max(MASK_LEVEL, 0.15 * np.percentile(cols, 95)))
+        if lit.size:
+            lo, hi = max(lo, int(lit[0])), min(hi, int(lit[-1]) + 1)
+    margin = int(0.01 * w)
+    if hi - lo - 2 * margin < w // 4:      # too little left to compare: use everything
+        return slice(0, w)
+    return slice(lo + margin, hi - margin)
+
+
 def detect_frame(img: np.ndarray, polarity: Literal["negative", "positive"] = "negative",
-                 expected_width_px: float | None = None) -> Detection:
-    w = img.shape[1]
+                 expected_width_px: float | None = None, gap_px: float | None = None) -> Detection:
+    """`expected_width_px` and `gap_px` come from the calibration: how wide a frame is in
+    the picture, and how wide the gap between two frames."""
+    h, w = img.shape
     mean, std = _profiles(img, polarity)
     base = np.percentile(mean, 99)
     gap_cols = (mean > base - BASE_MARGIN) & (std < GAP_MAX_STD)
@@ -81,38 +104,44 @@ def detect_frame(img: np.ndarray, polarity: Literal["negative", "positive"] = "n
         x0, x1 = min(frames, key=lambda f: abs((f[0] + f[1]) / 2 - center))
         return Detection("ok", (x0 + x1) / 2 - center, float(x1 - x0), gaps)
 
-    # A run wider than any real gap is either blank film (end of the strip, an unexposed
-    # frame) or a gap merged with picture as clear as the base (thin negative, sky). Paired
-    # with a gap a frame width away it is the first; alone there is no telling, so it is
-    # not used to place the frame.
-    lone = [g for g in gaps if g[1] - g[0] <= MAX_GAP_FRACTION * (expected_width_px or 0)]
-    if lone and expected_width_px:
-        # One edge to go on. The frame is on one side of the gap or the other; only a reading
-        # that puts it near the center is believable (the film was just moved by a frame, or
-        # lined up by hand). Several that disagree: no telling which gap is the real one.
+    if expected_width_px:
+        # One edge to go on. A bright run only says where a frame's edge is on a side where
+        # dense picture borders it: on a thin negative the clear parts of a picture look like
+        # the gap, and a run fades out where the picture slowly gets denser, not at an edge.
+        band = img[h // 4: 3 * h // 4]
+        if polarity == "positive":
+            band = 1.0 - band
+        lit = _lit_columns(img, img)
+
+        def dense(x0: int, x1: int) -> bool:
+            if x0 < lit.start or x1 > lit.stop:
+                return False                  # the window's edge or the picture's: no frame there
+            return float((band[:, x0:x1].mean(axis=1) < base - BASE_MARGIN).mean()) >= DENSE_SHARE
+
         half, near = expected_width_px / 2, LONE_GAP_RANGE * expected_width_px
-        readings = [c - center for s, e in lone for c in (e + half, s - half)
-                    if abs(c - center) <= near]
+        readings = []
+        for s, e in gaps:
+            # A run wider than any real gap is a gap merged with picture as clear as the base
+            # (or blank film). Its edges aren't this frame's; but where dense picture borders
+            # it, that is the neighbouring frame, and this one is a gap's width further.
+            wide = e - s > (WIDE_RUN * gap_px if gap_px else MAX_GAP_FRACTION * expected_width_px)
+            if dense(s - EDGE_PROBE, s):      # a picture ends where the run starts:
+                if not wide:
+                    readings.append(s - half)                  # this frame
+                elif gap_px:
+                    readings.append(s + gap_px + half)         # the previous one
+            if dense(e, e + EDGE_PROBE):      # a picture starts where the run ends:
+                if not wide:
+                    readings.append(e + half)                  # this frame
+                elif gap_px:
+                    readings.append(e - gap_px - half)         # the next one
+        # Only a reading that puts the frame near the center is believable (the film was just
+        # moved by a frame, or lined up by hand). Several that disagree: no telling.
+        readings = [c - center for c in readings if abs(c - center) <= near]
         if readings and max(readings) - min(readings) <= LONE_GAP_AGREEMENT * expected_width_px:
             return Detection("partial", float(np.mean(readings)), float(expected_width_px), gaps)
 
     return Detection("none", gaps=gaps)
-
-
-def _lit_columns(a: np.ndarray, b: np.ndarray) -> slice:
-    """The columns the light reaches in both previews, a little inside the edges. Outside
-    them is the pressure frame's window (the mask), which doesn't move with the film."""
-    w = a.shape[1]
-    lo, hi = 0, w
-    for img in (a, b):
-        cols = img.mean(axis=0)
-        lit = np.flatnonzero(cols > max(MASK_LEVEL, 0.15 * np.percentile(cols, 95)))
-        if lit.size:
-            lo, hi = max(lo, int(lit[0])), min(hi, int(lit[-1]) + 1)
-    margin = int(0.01 * w)
-    if hi - lo - 2 * margin < w // 4:      # too little left to compare: use everything
-        return slice(0, w)
-    return slice(lo + margin, hi - margin)
 
 
 def measure_shift(a: np.ndarray, b: np.ndarray) -> float:

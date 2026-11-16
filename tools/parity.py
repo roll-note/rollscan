@@ -6,9 +6,10 @@ Runs the app's code and the Python kept in reference/ on the same pictures and c
   2. the bicubic resize against Pillow's, byte for byte;
   3. reading a camera JPEG (decode at reduced size, luma, resize), then detection on it.
 
-    uv run --no-project --with numpy --with pillow --with pyserial python tools/parity.py [--jpeg shot.jpg ...]
+    uv run --no-project --with numpy --with pillow --with pyserial python tools/parity.py \\
+        [--jpeg shot.jpg ... --width 758 --gap 40]
 
---jpeg adds real camera shots to part 3. Exits 1 if any status, gap or resize differs.
+--jpeg adds real camera shots to part 3, read with the frame and gap widths given. Exits 1 if any status, gap or resize differs.
 """
 import argparse
 import json
@@ -46,11 +47,12 @@ class Cases:
         img.astype("<f4").tofile(self.folder / name)
         return name
 
-    def detect(self, name, img, polarity="negative", expected=None):
+    def detect(self, name, img, polarity="negative", expected=None, gap=None):
         h, w = img.shape
         self.manifest.append({"kind": "detect", "name": name, "file": self._save(f"{name}.f32", img),
-                              "w": w, "h": h, "polarity": polarity, "expected_width": expected})
-        self.python.append(detection(detect_frame(img, polarity, expected)))
+                              "w": w, "h": h, "polarity": polarity, "expected_width": expected,
+                              "gap": gap})
+        self.python.append(detection(detect_frame(img, polarity, expected, gap)))
 
     def shift(self, name, a, b):
         h, w = a.shape
@@ -65,7 +67,7 @@ class Cases:
                               "h": img.height, "out_w": size[0], "out_h": size[1]})
         self.python.append({"bytes": img.resize(size).tobytes()})
 
-    def jpeg(self, kind, name, path: Path, polarity="negative", expected=None):
+    def jpeg(self, kind, name, path: Path, polarity="negative", expected=None, gap=None):
         """kind "shot": the way Gphoto2ShotCamera reads its shots. "preview": load_gray."""
         if kind == "shot":
             def gphoto2(argv, **kw):          # stands in for the camera: "downloads" the JPEG
@@ -78,8 +80,8 @@ class Cases:
         else:
             img = load_gray(path)
         self.manifest.append({"kind": kind, "name": name, "jpeg": str(path), "polarity": polarity,
-                              "expected_width": expected})
-        self.python.append({**detection(detect_frame(img, polarity, expected)), "image": img,
+                              "expected_width": expected, "gap": gap})
+        self.python.append({**detection(detect_frame(img, polarity, expected, gap)), "image": img,
                             "polarity": polarity})
 
 
@@ -94,8 +96,22 @@ def synthetic_cases(c: Cases) -> None:
     for i, (gaps, expected) in enumerate(suite):
         for seed in (0, 1):
             c.detect(f"suite{i}_s{seed}", strip(gaps=gaps, seed=seed), expected=expected)
+            if expected:
+                c.detect(f"suite{i}_s{seed}_gap", strip(gaps=gaps, seed=seed), expected=expected,
+                         gap=expected * 2 / 36)
     c.detect("positive", strip(gaps=[(0, 80), (944, 1024)], polarity="positive"), "positive")
     c.detect("positive_cal", strip(gaps=[(0, 60)], polarity="positive"), "positive", 900)
+    # a neighbouring frame's edge; a clear band that fades into the picture; the window's edge
+    c.detect("neighbour", strip(gaps=[(100, 300)]), expected=700, gap=40)
+    c.detect("neighbour_no_gap", strip(gaps=[(100, 300)]), expected=700)
+    faded = strip(gaps=[(130, 150)])
+    for x0, x1 in ((100, 130), (150, 180)):
+        faded[:460, x0:x1] = 0.9
+    c.detect("faded_stripe", faded, expected=700, gap=40)
+    window = strip(gaps=[(60, 260)])
+    window[:, :60] = 0.0
+    window[:, 1000:] = 0.0
+    c.detect("window_edge", window, expected=700, gap=40)
 
     # thin negatives and skies: columns close to the thresholds
     rng = np.random.default_rng(7)
@@ -110,6 +126,7 @@ def synthetic_cases(c: Cases) -> None:
         img = np.clip(img, 0, 1).astype(np.float32)
         c.detect(f"thin{i}", img)
         c.detect(f"thin{i}_cal", img, expected=904)
+        c.detect(f"thin{i}_gap", img, expected=904, gap=50)
     for i in range(8):
         img = strip(gaps=[(0, 60)], seed=i)
         img[:, 0:60] = 0.73 + rng.normal(0, 0.003, (768, 60))
@@ -124,6 +141,7 @@ def synthetic_cases(c: Cases) -> None:
             rig.film_pos = offset
             img = rig.render()
             c.detect(f"rig{frame_px}_{offset}", img, expected=frame_px)
+            c.detect(f"rig{frame_px}_{offset}_gap", img, expected=frame_px, gap=frame_px * 2 / 36)
             if offset % 2 == 0:
                 c.detect(f"rig{frame_px}_{offset}_nocal", img)
 
@@ -168,7 +186,7 @@ def camera_jpeg(path: Path, size, gaps, grain: float, tint, polarity="negative",
 NEUTRAL, ORANGE = (1.0, 1.0, 1.0), (1.0, 0.72, 0.5)     # B&W film; color negative's orange mask
 
 
-def jpeg_cases(c: Cases, real: list[Path]) -> None:
+def jpeg_cases(c: Cases, real: list[Path], width: float, gap: float | None) -> None:
     xt5, x26 = (7728, 5152), (6240, 4160)
     shots = [("xt5_clean", xt5, [(0, 80), (944, 1024)], 0.0, NEUTRAL, None),
              ("xt5_grain", xt5, [(0, 80), (944, 1024)], 0.03, NEUTRAL, None),
@@ -192,7 +210,7 @@ def jpeg_cases(c: Cases, real: list[Path]) -> None:
         c.jpeg("preview", name, path)
     for i, path in enumerate(real):
         c.jpeg("shot", f"real{i}_{path.stem}", path.resolve())
-        c.jpeg("shot", f"real{i}_{path.stem}_cal", path.resolve(), expected=864)
+        c.jpeg("shot", f"real{i}_{path.stem}_cal", path.resolve(), expected=width, gap=gap)
 
 
 # ---------------------------------------------------------------- comparing
@@ -265,12 +283,15 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--jpeg", type=Path, action="append", default=[],
                     help="a real camera shot to add to part 3 (repeatable)")
+    ap.add_argument("--width", type=float, default=864,
+                    help="frame width in the 1024 px picture, for the real shots (calibration.json)")
+    ap.add_argument("--gap", type=float, help="gap width in the 1024 px picture, for the real shots")
     args = ap.parse_args()
     with tempfile.TemporaryDirectory(prefix="film-scanner-parity-") as tmp:
         cases = Cases(Path(tmp))
         print("making the pictures and running the Python reference on them...")
         synthetic_cases(cases)
-        jpeg_cases(cases, args.jpeg)
+        jpeg_cases(cases, args.jpeg, args.width, args.gap)
         (cases.folder / "manifest.json").write_text(json.dumps(cases.manifest))
         print(f"running the app's code on {len(cases.manifest)} cases...")
         subprocess.run(["cargo", "run", "--release", "--quiet", "--example", "parity", "--", tmp],

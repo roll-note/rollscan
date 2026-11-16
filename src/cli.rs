@@ -342,6 +342,7 @@ mod tests {
             px_per_step: 0.5,
             frame_width_px: Some(772.0),
             format: None,
+            gap_px: None,
         }
         .save(&cal)
         .unwrap();
@@ -429,7 +430,7 @@ mod tests {
             Calibration::load(&cal).unwrap().format.as_deref(),
             Some("6x6")
         );
-        assert_eq!(rig.state().moves, [100]);
+        assert_eq!(rig.state().moves, [-30, 30, 100]); // the play is taken up first
     }
 
     #[test]
