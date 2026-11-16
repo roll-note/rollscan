@@ -32,7 +32,7 @@ thin shadow is nearly as bright but uneven, a clear sky is even but noticeably d
 (it's dense on the negative). Only the gap is both. For slides it's reversed: the gaps
 are the darkest columns.
 
-[`detect.py`](../src/film_scanner/detect.py) looks at the middle half of the rows,
+[`detect.rs`](../src/detect.rs) looks at the middle half of the rows,
 away from the sprocket holes, and for each column measures its average brightness and
 how much it varies. Columns that are both close to the brightest level and uniform are
 gap columns; runs of them are gaps. Two gaps the right distance apart frame a picture.
@@ -103,6 +103,7 @@ obvious next step.
 
 ## Tests
 
-The tests run against a simulated scanner ([`tests/rig.py`](../tests/rig.py)): a film
-strip, a motor with gear play, and synthetic backlit previews
-([`tests/synth.py`](../tests/synth.py)). Run them with `uv run pytest`.
+The tests run against a simulated scanner
+([`src/testing/rig.rs`](../src/testing/rig.rs)): a film strip, a motor with gear play,
+and synthetic backlit previews ([`src/testing/synth.rs`](../src/testing/synth.rs)). Run
+them with `cargo test`.

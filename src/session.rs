@@ -132,7 +132,17 @@ impl Devices {
             make_camera: Box::new(|| Ok(Box::new(Gphoto2ShotCamera::new()?))),
             make_arduino: Box::new(Arduino::open),
             list_ports: Box::new(devices::list_ports),
-            detect_camera: Box::new(|| devices::detect_camera(&process::run)),
+            detect_camera: Box::new(|| {
+                if cfg!(target_os = "macos") {
+                    // macOS grabs cameras for Photos / Image Capture; stop that so gphoto2
+                    // can use the camera.
+                    let _ = process::run(
+                        &["killall", "PTPCamera", "ptpcamerad"],
+                        Some(Duration::from_secs(5)),
+                    );
+                }
+                devices::detect_camera(&process::run)
+            }),
         }
     }
 }

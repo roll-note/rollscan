@@ -8,9 +8,9 @@ The code lives in three files:
 
 | File | What it does |
 |---|---|
-| [`detect.py`](../src/film_scanner/detect.py) | Looks at **one picture** and says where the frame is (`detect_frame`), or compares **two pictures** and says how far the film moved (`measure_shift`). Pure image analysis, no hardware. |
-| [`operations.py`](../src/film_scanner/operations.py) | `calibrate`: links pixels to motor steps. `annotate`: draws what the detector saw. |
-| [`centering.py`](../src/film_scanner/centering.py) | `center_frame`: the detect → move → detect loop. `scan_strip`: the whole strip, frame after frame. |
+| [`detect.rs`](../src/detect.rs) | Looks at **one picture** and says where the frame is (`detect_frame`), or compares **two pictures** and says how far the film moved (`measure_shift`). Pure image analysis, no hardware. |
+| [`operations.rs`](../src/operations.rs) | `calibrate`: links pixels to motor steps. `annotate`: draws what the detector saw. |
+| [`centering.rs`](../src/centering.rs) | `center_frame`: the detect → move → detect loop. `scan_strip`: the whole strip, frame after frame. |
 
 The plots below come from running the real detector on synthetic shots (see
 [Reproducing the figures](#14-reproducing-the-figures)).
@@ -36,12 +36,13 @@ means the frame is left of center, **positive** means right.
 ## 2. Getting a picture to analyse
 
 The camera takes a **real shot** (see [why not live view](how-it-works.md#shooting-why-not-live-view)).
-`ShotCamera.preview()` in [`camera.py`](../src/film_scanner/camera.py) then:
+`Gphoto2ShotCamera::preview()` in [`camera.rs`](../src/camera.rs), with
+[`image.rs`](../src/image.rs), then:
 
-1. opens the JPEG with PIL's `draft("L", …)`: the JPEG decoder itself decodes at reduced
-   size and in grayscale, which is much faster than decoding 40 Mpx and shrinking;
+1. reads the JPEG's brightness only, and averages it in blocks of 2×2, 4×4 or 8×8 pixels
+   to bring a 40 Mpx shot down to a size just above the one wanted;
 2. resizes to **1024 px wide**, keeping the aspect ratio;
-3. converts to a `float32` array with values from **0.0 (black) to 1.0 (white)**.
+3. converts to 32-bit floats with values from **0.0 (black) to 1.0 (white)**.
 
 Color isn't needed: on a backlit strip, *how much light gets through* is all that matters.
 1024 px is plenty. A 2 mm gap between 35mm frames is still around 40 px wide.
@@ -205,7 +206,7 @@ scan then asks you to line the frame up instead of moving film on a guess.
 ## 9. Calibration: pixels ↔ motor steps
 
 The detector gives pixels. The motor wants steps. `calibrate()` in
-[`operations.py`](../src/film_scanner/operations.py) measures the ratio once per setup:
+[`operations.rs`](../src/operations.rs) measures the ratio once per setup:
 shoot A, move the film **200 steps**, shoot B, and measure how far the picture moved.
 `px_per_step = shift / 200`.
 
@@ -254,7 +255,7 @@ steps moved the picture 91 px, `px_per_step = 0.455`, and a 36 mm frame is
 
 ## 10. Centering: closing the loop
 
-`center_frame()` in [`centering.py`](../src/film_scanner/centering.py):
+`center_frame()` in [`centering.rs`](../src/centering.rs):
 
 ![Centering loop: shoot and detect; stop if empty or none; done if within 4 px; give up after 4 corrections; otherwise move by −offset / px_per_step and shoot again](images/frame-detection/centering-loop.png)
 
@@ -274,7 +275,7 @@ the limit.
 The 28BYJ-48's gearbox has play. When the motor reverses, the first few steps only take
 up that play and the film doesn't move. A backwards correction would always fall short.
 
-`move_settled()` in [`arduino.py`](../src/film_scanner/arduino.py) makes every move end
+`move_settled()` in [`arduino.rs`](../src/arduino.rs) makes every move end
 going **forwards**: a backwards move of `n` steps becomes `n − 30`, then `+30`.
 
 ![Left: a plain −70 move leaves the film at −50 because of gear play. Right: −100 then +30 lands the film exactly at −70, with the last motion forwards](images/frame-detection/backlash.png)

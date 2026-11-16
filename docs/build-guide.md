@@ -175,13 +175,12 @@ top of the sketch (servo angles in degrees) and upload again.
 
 ## 7. Install the software
 
-Download the project as a zip, unzip it, and run the installer for your system:
-`./install.sh` on Linux (tested on Arch Linux), `install.command` on macOS,
-`install-windows.bat` on Windows (both untested). See
-**[installing the software](installation.md)** for what they do and for the manual steps.
+Install the app for your system: the `.deb` package on Debian and Ubuntu, the AppImage
+on other Linux, the `.dmg` on macOS, `install-windows.bat` on Windows (the last two
+untested). See **[installing the software](installation.md)** for each of them.
 
-Then open **Film Scanner** from your applications menu or your Desktop. The app opens in
-your browser and shows whether it found the camera and the scanner.
+Then open **Film Scanner** from your applications. Its window shows whether it found the
+camera and the scanner.
 
 ---
 
@@ -225,8 +224,8 @@ new one.
 From the command line, the same thing is:
 
 ```bash
-uv run film-scanner calibrate
-uv run film-scanner preview
+film-scanner calibrate
+film-scanner preview
 ```
 
 `calibrate` shoots, moves the film 200 steps, shoots again and saves the result to
@@ -250,7 +249,7 @@ up, then **Shoot it**.
 From the command line:
 
 ```bash
-uv run film-scanner scan 35mm 36 --name roll42 --out ~/scans/roll42
+film-scanner scan 35mm 36 --name roll42 --out ~/scans/roll42
 ```
 
 For every frame, the scanner shoots, checks the frame position and either keeps the shot

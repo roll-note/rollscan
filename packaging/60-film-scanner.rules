@@ -1,0 +1,21 @@
+# Film Scanner: lets every user of this computer use the scanner, with no group to join.
+# Installed by the .deb package; with the AppImage, copy it to /etc/udev/rules.d/ yourself
+# (see docs/installation.md).
+
+# The Arduino's serial port: Arduino (2341), Arduino.org (2a03), CH340 clones (1a86).
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2341", MODE="0666"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="2a03", MODE="0666"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", MODE="0666"
+
+# Cameras, for Windows: USB devices passed through to WSL2 (usbipd) are only usable by
+# root unless a rule says otherwise, so gphoto2 couldn't open the camera. On an ordinary
+# Linux desktop, gphoto2's own rules already give access.
+# Fujifilm, Canon, Nikon, Sony, Panasonic, OM System, Ricoh/Pentax, Leica.
+SUBSYSTEM=="usb", ATTR{idVendor}=="04cb", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="04a9", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="04b0", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="054c", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="04da", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="07b4", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="25fb", MODE="0666"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1a98", MODE="0666"

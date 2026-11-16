@@ -21,8 +21,9 @@ if (Test-App) { Start-Process $Url; exit }
 
 # ----------------------------------------------------------------- start the app
 # Start it first: "usbipd attach --wsl" needs WSL2 to be running already.
+# --no-window: the app only serves its page; it is shown in the Windows browser.
 $app = Start-Process wsl.exe -WindowStyle Hidden -PassThru -ArgumentList "-d", $Distro, "--",
-    "~/.local/share/film-scanner/.venv/bin/film-scanner", "app", "--no-browser"
+    "film-scanner", "--no-window"
 for ($i = 0; $i -lt 120 -and -not (Test-App); $i++) { Start-Sleep -Milliseconds 500 }
 
 # ----------------------------------------------------------------- share USB devices

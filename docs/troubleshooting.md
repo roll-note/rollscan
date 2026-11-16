@@ -52,9 +52,10 @@ terminal. Close it (Ctrl+C) and try again. Only one program can use the port at 
 
 ### macOS: "Could not claim the USB device"
 
-macOS has taken control of the camera. Run `killall PTPCamera ptpcamerad`, quit Photos
-and Image Capture, and try again (see [installation on macOS](installation.md#macos);
-untested).
+macOS has taken control of the camera. The app stops the process that does it each time
+it looks for the camera, so quit Photos and Image Capture and press **Refresh**. From
+the command line, run `killall PTPCamera ptpcamerad` first (see
+[installation on macOS](installation.md#macos); untested).
 
 ### Windows (WSL2): the camera or the Arduino isn't visible
 
@@ -87,7 +88,7 @@ The scanner analyses the JPEG of each shot. Set image quality to RAW+JPEG (or JP
 
 ### The frame isn't found
 
-Run `uv run film-scanner preview` (or press Test shot in the app) and look at the
+Run `film-scanner preview` (or press Test shot in the app) and look at the
 picture: red boxes are the gaps the frame was placed by, faint boxes are bright bands it
 looked at and didn't use, and the green lines are the frame's edges and center.
 
@@ -121,13 +122,13 @@ Re-run `calibrate`.
 
 Look at the app's log: `~/.local/state/film-scanner/app.log` on Linux and inside WSL2,
 `~/Library/Logs/film-scanner.log` on macOS. The most common cause is the port: another
-copy of the app, or another program, already uses port 8765. Opening Film Scanner a
-second time just shows the copy that's already running.
+program already uses port 8765 (`film-scanner --listen-port 8766` uses another one).
+Opening Film Scanner a second time just shows the copy that's already running.
 
 ### "Port busy" when using the command line or uploading to the Arduino
 
-The app holds the camera and the scanner while it runs, even with its tab closed. Press
-**Quit** in the app first.
+The app holds the camera and the scanner while it runs. Press **Quit** in the app
+first.
 
 ### The app says "No scanner found" or "No camera found"
 
@@ -141,7 +142,15 @@ to it if there are several.
 The scanner never overwrites earlier scans. Use another `--name`, or continue the
 numbering with `--start`.
 
-### Errors about the serial port on Linux
+### Errors about the serial port on Linux ("Permission denied")
 
-Your user needs access to the serial port: add it to the `uucp` group (Arch) or
-`dialout` (Debian / Ubuntu), then log out and back in.
+Your user needs access to the Arduino's serial port. The `.deb` package installs a rule
+for that. With the AppImage, install the rule yourself (see
+[installation](installation.md#other-linux-appimage)), then unplug the Arduino and plug
+it back in.
+
+### `film-scanner: command not found`, or "couldn't run gphoto2"
+
+The first means the app was installed without the `.deb` (run the AppImage file itself
+instead). The second means gphoto2 isn't installed: see
+[installation](installation.md).

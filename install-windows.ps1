@@ -39,11 +39,19 @@ if (Get-Command usbipd -ErrorAction SilentlyContinue) {
 
 # ----------------------------------------------------------------- the scanner, inside Ubuntu
 Say "The scanner software, inside $Distro"
-Note "Linux may ask for the password of your $Distro user (for sudo)."
+$deb = Get-ChildItem -Path $PSScriptRoot -Filter "*.deb" | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+if (-not $deb) {
+    Note "The Film Scanner package (a file ending in .deb) isn't in this folder."
+    Note "Download it from the releases page, put it next to this installer, and run it again."
+    Finish
+}
+Note "Installing $($deb.Name). Linux asks for the password of your $Distro user (for sudo)."
 # -e: no shell in between (a shell would eat the backslashes); wslpath accepts C:/... too
-$src = "$(wsl.exe -d $Distro -e wslpath -u ($PSScriptRoot -replace '\\', '/'))".Trim()
+$src = "$(wsl.exe -d $Distro -e wslpath -u ($deb.FullName -replace '\\', '/'))".Trim()
 if (-not $src) { Note "Couldn't find this folder from inside $Distro."; Finish }
-wsl.exe -d $Distro -- bash -lc "cd '$src' && bash ./install.sh"
+# Copied into Linux first, where apt's own user can read it.
+# The package brings gphoto2 with it, and the rule that gives access to the camera and the Arduino.
+wsl.exe -d $Distro -- bash -lc "cp '$src' /tmp/film-scanner.deb && sudo apt-get update && sudo apt-get install -y /tmp/film-scanner.deb"
 if ($LASTEXITCODE -ne 0) { Note "The Linux part of the installation failed (see above)."; Finish }
 
 # ----------------------------------------------------------------- Desktop shortcut

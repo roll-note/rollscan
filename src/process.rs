@@ -1,5 +1,7 @@
 //! Running the command-line tools the app leans on (gphoto2, and wslpath under WSL2).
+use std::ffi::OsString;
 use std::io::{self, Read};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,8 +22,26 @@ impl Output {
 /// running when it is up is an error.
 pub type Runner = dyn Fn(&[&str], Option<Duration>) -> io::Result<Output> + Send + Sync;
 
+/// Where commands are looked for. An app opened from the Finder on macOS doesn't get the
+/// PATH a terminal has, so Homebrew's folders (where gphoto2 is) are put in front.
+fn search_path(path: Option<OsString>, macos: bool) -> Option<OsString> {
+    if !macos {
+        return path;
+    }
+    let mut folders = vec![
+        PathBuf::from("/opt/homebrew/bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
+    folders.extend(path.iter().flat_map(std::env::split_paths));
+    std::env::join_paths(folders).ok()
+}
+
 pub fn run(argv: &[&str], timeout: Option<Duration>) -> io::Result<Output> {
-    let mut child = Command::new(argv[0])
+    let mut command = Command::new(argv[0]);
+    if let Some(path) = search_path(std::env::var_os("PATH"), cfg!(target_os = "macos")) {
+        command.env("PATH", path);
+    }
+    let mut child = command
         .args(&argv[1..])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -85,6 +105,20 @@ mod tests {
             .unwrap();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn homebrew_is_searched_first_on_macos() {
+        let path = Some(OsString::from("/usr/bin:/bin"));
+        assert_eq!(search_path(path.clone(), false), path);
+        assert_eq!(
+            search_path(path, true).unwrap(),
+            "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        );
+        assert_eq!(
+            search_path(None, true).unwrap(),
+            "/opt/homebrew/bin:/usr/local/bin"
+        );
     }
 
     #[test]
