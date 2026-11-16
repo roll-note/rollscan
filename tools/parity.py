@@ -1,12 +1,12 @@
-"""Does the Rust port see what the Python app sees?
+"""Does the app see what the Python it was ported from saw?
 
-Runs both on the same pictures and compares:
+Runs the app's code and the Python kept in reference/ on the same pictures and compares:
 
   1. frame detection and shift measurement on identical pixel values (synthetic strips);
   2. the bicubic resize against Pillow's, byte for byte;
   3. reading a camera JPEG (decode at reduced size, luma, resize), then detection on it.
 
-    uv run python tools/parity.py [--jpeg shot.jpg ...]
+    uv run --no-project --with numpy --with pillow --with pyserial python tools/parity.py [--jpeg shot.jpg ...]
 
 --jpeg adds real camera shots to part 3. Exits 1 if any status, gap or resize differs.
 """
@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "reference"))
 
 from film_scanner.camera import Gphoto2ShotCamera  # noqa: E402
 from film_scanner.detect import (BASE_MARGIN, GAP_MAX_STD, _profiles, detect_frame,  # noqa: E402
@@ -268,11 +268,11 @@ def main() -> int:
     args = ap.parse_args()
     with tempfile.TemporaryDirectory(prefix="film-scanner-parity-") as tmp:
         cases = Cases(Path(tmp))
-        print("making the pictures and running the Python app on them...")
+        print("making the pictures and running the Python reference on them...")
         synthetic_cases(cases)
         jpeg_cases(cases, args.jpeg)
         (cases.folder / "manifest.json").write_text(json.dumps(cases.manifest))
-        print(f"running the Rust port on {len(cases.manifest)} cases...")
+        print(f"running the app's code on {len(cases.manifest)} cases...")
         subprocess.run(["cargo", "run", "--release", "--quiet", "--example", "parity", "--", tmp],
                        cwd=ROOT, check=True)
         ok = report(cases, json.loads((cases.folder / "results.json").read_text()))

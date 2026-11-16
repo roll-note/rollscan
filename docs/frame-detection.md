@@ -362,15 +362,19 @@ All brightness values are on the 0–1 scale, after the slide flip.
 
 All the figures come from
 [`images/frame-detection/make_figures.py`](images/frame-detection/make_figures.py). It runs
-the real `detect.py`, `annotate()` and `PitchTracker` on synthetic strips from
-[`tests/synth.py`](../tests/synth.py), so after changing the detector, run it again to
-update them. matplotlib isn't a project dependency, so pull it in for the run:
+the Python the app was ported from, kept in [`reference/`](../reference/README.md), on
+synthetic strips from [`reference/tests/synth.py`](../reference/tests/synth.py). The code
+shown on this page is that Python too: it reads more easily than the loops of
+[`detect.rs`](../src/detect.rs), and [`tools/parity.py`](../tools/parity.py) checks that
+the two find the same thing. The script needs Python;
+[uv](https://docs.astral.sh/uv/) fetches what it imports:
 
 ```sh
-uv run --with matplotlib python docs/images/frame-detection/make_figures.py
+uv run --no-project --with matplotlib --with numpy --with pillow --with pyserial \
+    python docs/images/frame-detection/make_figures.py
 ```
 
-Any real shot can be explored the same way:
+Any real shot can be explored the same way, from the `reference/` folder:
 
 ```python
 from film_scanner.detect import load_gray, _profiles, detect_frame

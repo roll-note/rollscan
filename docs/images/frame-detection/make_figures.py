@@ -1,9 +1,11 @@
 """Draw the figures for docs/frame-detection.md.
 
-    uv run --with matplotlib python docs/images/frame-detection/make_figures.py
+    uv run --no-project --with matplotlib --with numpy --with pillow --with pyserial \
+        python docs/images/frame-detection/make_figures.py
 
-The plots run the real detector (src/film_scanner) on synthetic shots from tests/synth.py,
-so they change if the detector does.
+The plots run the Python detector kept in reference/ (the one the app's Rust was ported
+from, and is checked against by tools/parity.py) on synthetic shots from
+reference/tests/synth.py.
 """
 import sys
 from pathlib import Path
@@ -17,7 +19,7 @@ from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Polygon, Rectang
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests")]
+sys.path[:0] = [str(ROOT / "reference"), str(ROOT / "reference" / "tests")]
 from synth import strip
 
 from film_scanner import detect as D

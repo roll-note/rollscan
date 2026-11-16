@@ -121,7 +121,9 @@ Something not working? See [troubleshooting](docs/troubleshooting.md).
 | [`hardware/`](hardware/) | STL (print), STEP (edit), the CadQuery source, renders |
 | [`firmware/`](firmware/) | Arduino sketch |
 | [`src/`](src/) | The app (Rust), with its tests, run against a simulated scanner |
+| [`ui/`](ui/) | The app's page |
 | [`packaging/`](packaging/), [`icons/`](icons/) | What goes into the installable packages |
+| [`reference/`](reference/), [`tools/`](tools/) | The Python the app was ported from, and the check that both find the same frames |
 | [`docs/`](docs/) | Build guide, installation, how it works, troubleshooting |
 
 ## License

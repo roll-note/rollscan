@@ -23,6 +23,10 @@ The tests don't need any hardware: they run against a simulated scanner
 ([`src/testing/rig.rs`](src/testing/rig.rs)). New behavior comes with a test, ideally
 written first and seen failing.
 
+After changing how frames are found or how pictures are read (`src/detect.rs`,
+`src/centering.rs`, `src/image.rs`), also run the comparison with the
+[Python it was ported from](reference/README.md).
+
 ## Changing the printed parts
 
 Edit [`hardware/cad/film_scanner_parts.py`](hardware/cad/film_scanner_parts.py), not the

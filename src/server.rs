@@ -41,37 +41,37 @@ const PAGE: [(&str, &str, &[u8]); 7] = [
     (
         "index.html",
         "text/html; charset=utf-8",
-        include_bytes!("film_scanner/app/static/index.html"),
+        include_bytes!("../ui/index.html"),
     ),
     (
         "app.js",
         "text/javascript; charset=utf-8",
-        include_bytes!("film_scanner/app/static/app.js"),
+        include_bytes!("../ui/app.js"),
     ),
     (
         "style.css",
         "text/css; charset=utf-8",
-        include_bytes!("film_scanner/app/static/style.css"),
+        include_bytes!("../ui/style.css"),
     ),
     (
         "tokens.css",
         "text/css; charset=utf-8",
-        include_bytes!("film_scanner/app/static/tokens.css"),
+        include_bytes!("../ui/tokens.css"),
     ),
     (
         "fonts/geist-latin-wght-normal.woff2",
         "font/woff2",
-        include_bytes!("film_scanner/app/static/fonts/geist-latin-wght-normal.woff2"),
+        include_bytes!("../ui/fonts/geist-latin-wght-normal.woff2"),
     ),
     (
         "fonts/geist-mono-latin-wght-normal.woff2",
         "font/woff2",
-        include_bytes!("film_scanner/app/static/fonts/geist-mono-latin-wght-normal.woff2"),
+        include_bytes!("../ui/fonts/geist-mono-latin-wght-normal.woff2"),
     ),
     (
         "fonts/OFL-Geist.txt",
         "text/plain; charset=utf-8",
-        include_bytes!("film_scanner/app/static/fonts/OFL-Geist.txt"),
+        include_bytes!("../ui/fonts/OFL-Geist.txt"),
     ),
 ];
 
@@ -1013,7 +1013,7 @@ mod tests {
 
     #[test]
     fn every_file_the_page_asks_for_is_built_in() {
-        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/film_scanner/app/static");
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
         let mut on_disk = Vec::new();
         for folder in [dir.clone(), dir.join("fonts")] {
             for entry in std::fs::read_dir(folder)
