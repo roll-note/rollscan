@@ -14,6 +14,7 @@ pub mod process;
 pub mod server;
 pub mod session;
 pub mod settings;
+pub mod window;
 
 #[cfg(test)]
 mod testing;

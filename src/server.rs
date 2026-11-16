@@ -88,6 +88,15 @@ impl Log {
         Log(path.and_then(open).map(Mutex::new))
     }
 
+    /// From here on, a bug that stops a thread is written down before it does.
+    pub fn catch_panics(self: &Arc<Self>) {
+        let (log, usual) = (self.clone(), std::panic::take_hook());
+        std::panic::set_hook(Box::new(move |panic| {
+            log.write("ERROR", &panic.to_string().replace('\n', " "));
+            usual(panic);
+        }));
+    }
+
     pub fn write(&self, level: &str, message: &str) {
         if let Some(file) = &self.0 {
             let mut file = file
@@ -117,9 +126,27 @@ pub fn default_log_path() -> PathBuf {
 #[derive(Clone)]
 struct App {
     session: Arc<Session>,
-    on_quit: Arc<dyn Fn() + Send + Sync>,
+    shell: Shell,
     log: Arc<Log>,
     wsl: bool,
+}
+
+/// What surrounds the page: the app's window, or nothing when the page is in a browser.
+#[derive(Clone)]
+pub struct Shell {
+    /// Ends the app, once the page has had its answer to Quit.
+    pub quit: Arc<dyn Fn() + Send + Sync>,
+    /// Brings the app in front of the user: a second launch asks the running app for this.
+    pub show: Arc<dyn Fn() + Send + Sync>,
+}
+
+impl Shell {
+    pub fn none() -> Shell {
+        Shell {
+            quit: Arc::new(|| {}),
+            show: Arc::new(|| {}),
+        }
+    }
 }
 
 /// One event as a line of the live-update stream.
@@ -369,9 +396,14 @@ async fn quit(State(app): State<App>) -> Response {
     }
     tokio::spawn(async move {
         tokio::time::sleep(QUIT_DELAY).await;
-        let _ = tokio::task::spawn_blocking(move || (app.on_quit)()).await;
+        let _ = tokio::task::spawn_blocking(move || (app.shell.quit)()).await;
     });
     Json(json!({ "quitting": true })).into_response()
+}
+
+async fn show(State(app): State<App>) -> Response {
+    (app.shell.show)();
+    Json(json!({ "shown": true })).into_response()
 }
 
 async fn page(uri: Uri) -> Response {
@@ -390,14 +422,10 @@ async fn page(uri: Uri) -> Response {
     }
 }
 
-pub fn create_app(
-    session: Arc<Session>,
-    on_quit: Arc<dyn Fn() + Send + Sync>,
-    log: Arc<Log>,
-) -> Router {
+pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router {
     let app = App {
         session,
-        on_quit,
+        shell,
         log,
         wsl: is_wsl(),
     };
@@ -438,6 +466,7 @@ pub fn create_app(
         .route("/api/folders", get(list_folders).post(create_folder))
         .route("/api/open-folder", post(open_folder))
         .route("/api/quit", post(quit))
+        .route("/api/show", post(show))
         .fallback(get(page))
         .layer(middleware::from_fn(same_machine_only))
         .with_state(app)
@@ -445,25 +474,24 @@ pub fn create_app(
 
 // ---------------------------------------------------------------------- running it
 
+/// One request to an app on this machine; what it answered, headers and all.
+fn ask(port: u16, method: &str, path: &str) -> std::io::Result<String> {
+    let wait = Duration::from_millis(500);
+    let mut stream = TcpStream::connect_timeout(&SocketAddr::from((HOST, port)), wait)?;
+    stream.set_read_timeout(Some(wait))?;
+    stream.set_write_timeout(Some(wait))?;
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: {HOST}:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    )?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer)?;
+    Ok(answer)
+}
+
 /// Is the app already answering on this port?
 pub fn is_running(port: u16) -> bool {
-    let wait = Some(Duration::from_millis(500));
-    let ping = || -> std::io::Result<String> {
-        let mut stream = TcpStream::connect_timeout(
-            &SocketAddr::from((HOST, port)),
-            Duration::from_millis(500),
-        )?;
-        stream.set_read_timeout(wait)?;
-        stream.set_write_timeout(wait)?;
-        write!(
-            stream,
-            "GET /api/ping HTTP/1.1\r\nHost: {HOST}:{port}\r\nConnection: close\r\n\r\n"
-        )?;
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer)?;
-        Ok(answer)
-    };
-    let Ok(answer) = ping() else {
+    let Ok(answer) = ask(port, "GET", "/api/ping") else {
         return false;
     };
     let body = answer
@@ -474,13 +502,9 @@ pub fn is_running(port: u16) -> bool {
         .is_some_and(|v| v["app"] == "film-scanner")
 }
 
-pub fn open_in_browser(url: &str) {
-    let opener = if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    let _ = std::process::Command::new(opener).arg(url).spawn();
+/// Asks the app running on this port to come in front of the user.
+pub fn show_running(port: u16) {
+    let _ = ask(port, "POST", "/api/show");
 }
 
 pub fn default_session() -> Arc<Session> {
@@ -492,17 +516,55 @@ pub fn default_session() -> Arc<Session> {
     )
 }
 
+/// The app's port, open on this machine only. None (after saying why) if it can't be had.
+pub fn listen(port: u16, log: &Log) -> Option<TcpListener> {
+    TcpListener::bind((HOST, port))
+        .inspect_err(|e| {
+            eprintln!("Can't start the app on http://{HOST}:{port}/: {e}");
+            log.write("ERROR", &format!("can't listen on port {port}: {e}"));
+        })
+        .ok()
+}
+
 /// Serves the app on `listener` until Quit is pressed in the page, or Ctrl-C.
-pub fn serve(listener: TcpListener, session: Arc<Session>, log: Arc<Log>) -> std::io::Result<()> {
+pub fn serve(
+    listener: TcpListener,
+    session: Arc<Session>,
+    log: Arc<Log>,
+    shell: Shell,
+) -> std::io::Result<()> {
+    log.write(
+        "INFO",
+        &format!("film-scanner app on http://{}/", listener.local_addr()?),
+    );
+    {
+        // Looking for the camera and the Arduino takes a few seconds: the page is served
+        // meanwhile, and is told when they are found.
+        let (session, log) = (session.clone(), log.clone());
+        std::thread::spawn(move || {
+            if let Err(e) = session.refresh() {
+                // the page shows what's missing; never fail to start
+                log.write("WARNING", &format!("first device check failed: {e}"));
+            }
+        });
+    }
     let (quit, quitting) = watch::channel(false);
-    let on_quit = {
-        let session = session.clone();
+    let end = {
+        let (session, quit_shell) = (session.clone(), shell.quit.clone());
         Arc::new(move || {
             session.close();
             let _ = quit.send(true);
+            quit_shell();
         })
     };
-    let app = create_app(session, on_quit, log);
+    let app = create_app(
+        session,
+        Shell {
+            quit: end,
+            show: shell.show,
+        },
+        log,
+    );
     async fn stop_asked(mut quitting: watch::Receiver<bool>) {
         tokio::select! {
             _ = quitting.wait_for(|&quit| quit) => {}
@@ -523,50 +585,32 @@ pub fn serve(listener: TcpListener, session: Arc<Session>, log: Arc<Log>) -> std
 /// What `run` needs from the outside world, so tests can stand in for it.
 pub struct Launch<'a> {
     pub is_running: &'a (dyn Fn(u16) -> bool + Sync),
-    pub open_url: &'a (dyn Fn(&str) + Sync),
     pub make_session: &'a (dyn Fn() -> Arc<Session> + Sync),
 }
 
 impl Launch<'_> {
     pub const REAL: Launch<'static> = Launch {
         is_running: &is_running,
-        open_url: &open_in_browser,
         make_session: &default_session,
     };
 }
 
-/// Starts the app and serves it until it is quit. The exit code.
-pub fn run(port: u16, open_browser: bool, log_path: Option<&Path>, launch: &Launch) -> i32 {
+/// Serves the app's page to a browser on this machine until it is quit. The exit code.
+/// (The app's own window does the same and shows the page itself: see window.rs.)
+pub fn run(port: u16, log_path: Option<&Path>, launch: &Launch) -> i32 {
     let url = format!("http://{HOST}:{port}/");
     if (launch.is_running)(port) {
-        // already running (a second double-click): just show it again
-        if open_browser {
-            (launch.open_url)(&url);
-        }
+        println!("Film Scanner is already running: open {url} in your browser.");
         return 0;
     }
-
     let log = Arc::new(Log::to(log_path));
-    let listener = match TcpListener::bind((HOST, port)) {
-        Ok(listener) => listener,
-        Err(e) => {
-            eprintln!("Can't start the app on {url}: {e}");
-            log.write("ERROR", &format!("can't listen on {url}: {e}"));
-            return 1;
-        }
+    log.catch_panics();
+    let Some(listener) = listen(port, &log) else {
+        return 1;
     };
     let session = (launch.make_session)();
-    if let Err(e) = session.refresh() {
-        // the page shows what's missing; never fail to start
-        log.write("WARNING", &format!("first device check failed: {e}"));
-    }
-    log.write("INFO", &format!("film-scanner app on {url}"));
-    let served = std::thread::scope(|scope| {
-        if open_browser {
-            scope.spawn(|| (launch.open_url)(&url)); // the port is open already: the page will get its answer
-        }
-        serve(listener, session.clone(), log.clone())
-    });
+    println!("Film Scanner is running: open {url} in your browser. Ctrl-C stops it.");
+    let served = serve(listener, session.clone(), log.clone(), Shell::none());
     session.close();
     match served {
         Ok(()) => 0,
@@ -618,7 +662,11 @@ mod tests {
             let on_quit = Arc::new(move || {
                 counted.fetch_add(1, Ordering::SeqCst);
             });
-            let app = create_app(session.clone(), on_quit, Arc::new(Log::to(None)));
+            let shell = Shell {
+                quit: on_quit,
+                show: Arc::new(|| {}),
+            };
+            let app = create_app(session.clone(), shell, Arc::new(Log::to(None)));
             let runtime = tokio::runtime::Builder::new_multi_thread()
                 .enable_all()
                 .build()
@@ -1065,19 +1113,46 @@ mod tests {
     }
 
     #[test]
-    fn second_launch_opens_browser_instead_of_starting() {
-        let opened = Mutex::new(Vec::new());
+    fn second_launch_does_not_start_a_second_app() {
         let launch = Launch {
             is_running: &|_| true,
-            open_url: &|url| opened.lock().unwrap().push(url.to_string()),
             make_session: &|| panic!("a second app must not be started"),
         };
         let log = tmp_dir().join("app.log");
-        assert_eq!(run(8765, true, Some(&log), &launch), 0);
-        assert_eq!(*opened.lock().unwrap(), ["http://127.0.0.1:8765/"]);
-        assert_eq!(run(8765, false, Some(&log), &launch), 0);
-        assert_eq!(opened.lock().unwrap().len(), 1);
+        assert_eq!(run(8765, Some(&log), &launch), 0);
         assert!(!log.exists());
+    }
+
+    #[test]
+    fn a_running_app_can_be_asked_to_show_itself() {
+        let (mut client, _) = client();
+        let shown = Arc::new(AtomicU32::new(0));
+        let counted = shown.clone();
+        let show = Arc::new(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        });
+        client.app = create_app(
+            client.session.clone(),
+            Shell {
+                quit: Arc::new(|| {}),
+                show,
+            },
+            Arc::new(Log::to(None)),
+        );
+        assert_eq!(client.post("/api/show").json(), json!({ "shown": true }));
+        assert_eq!(shown.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            client
+                .send(
+                    Method::POST,
+                    "/api/show",
+                    None,
+                    &[("Origin", "http://evil.example")]
+                )
+                .status,
+            403
+        );
+        assert_eq!(shown.load(Ordering::SeqCst), 1);
     }
 
     /// One request over a real connection; the answer up to and including `until`.
@@ -1112,18 +1187,15 @@ mod tests {
         assert!(!is_running(port));
 
         let session = session_with(&rig, Setup::default()).0;
-        let opened = Mutex::new(Vec::new());
         let log = dir.join("logs").join("app.log");
         let started = std::time::Instant::now();
-        let record = |url: &str| opened.lock().unwrap().push(url.to_string());
         let same_session = || session.clone();
         let launch = Launch {
             is_running: &is_running,
-            open_url: &record,
             make_session: &same_session,
         };
         std::thread::scope(|scope| {
-            let app = scope.spawn(|| run(port, true, Some(&log), &launch));
+            let app = scope.spawn(|| run(port, Some(&log), &launch));
             while !is_running(port) {
                 assert!(
                     started.elapsed() < Duration::from_secs(10),
@@ -1153,13 +1225,8 @@ mod tests {
             );
         });
         assert!(!is_running(port));
-        assert_eq!(
-            *opened.lock().unwrap(),
-            [format!("http://127.0.0.1:{port}/")]
-        );
         let logged = std::fs::read_to_string(&log).unwrap();
-        assert!(logged.trim_end().ends_with(&format!(
-            "INFO film-scanner: film-scanner app on http://127.0.0.1:{port}/"
-        )));
+        let started = format!("INFO film-scanner: film-scanner app on http://127.0.0.1:{port}/\n");
+        assert!(logged.contains(&started), "{logged}");
     }
 }

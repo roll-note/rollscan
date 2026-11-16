@@ -10,7 +10,7 @@ use crate::centering::{Calibration, PitchTracker, ScanEvents, ScanJob, scan_stri
 use crate::detect::Polarity;
 use crate::operations::{self, CAL_STEPS};
 use crate::settings::config_dir;
-use crate::{Result, formats, server};
+use crate::{Result, formats, server, window};
 
 #[derive(Parser)]
 #[command(
@@ -27,8 +27,15 @@ struct Args {
     /// gear backlash take-up, steps
     #[arg(long, global = true, default_value_t = BACKLASH)]
     backlash: i64,
+    /// serve the app's page without opening a window, to open in a browser
+    #[arg(long, global = true)]
+    no_window: bool,
+    /// local port for the app
+    #[arg(long, global = true, default_value_t = server::DEFAULT_PORT)]
+    listen_port: u16,
+    /// what to do; nothing opens the app
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -59,14 +66,11 @@ enum Command {
         #[arg(long, default_value_t = 1)]
         start: u32,
     },
-    /// open the scanner app in your browser
+    /// open the scanner app (what the program does when run without a command)
     App {
-        /// don't open the browser
-        #[arg(long)]
+        /// the old name of --no-window
+        #[arg(long, hide = true)]
         no_browser: bool,
-        /// local port for the app
-        #[arg(long, default_value_t = server::DEFAULT_PORT)]
-        listen_port: u16,
     },
 }
 
@@ -87,7 +91,7 @@ pub struct Cli<'a> {
     pub cal_path: PathBuf,
     pub out: &'a mut dyn Write,
     pub input: &'a mut dyn BufRead,
-    /// Runs the app on a port, opening the browser or not; its exit code.
+    /// Runs the app on a port, in its window or not; its exit code.
     pub run_app: &'a dyn Fn(u16, bool) -> i32,
 }
 
@@ -99,13 +103,13 @@ pub fn default_make_rig(port: &str) -> Result<(Box<dyn Camera>, Arduino)> {
 
 /// The command line as typed by the user; the exit code.
 pub fn run_from_env() -> i32 {
-    let run_app = |port, open_browser| {
-        server::run(
-            port,
-            open_browser,
-            Some(&server::default_log_path()),
-            &server::Launch::REAL,
-        )
+    let run_app = |port, window| {
+        let log = server::default_log_path();
+        if window {
+            window::run(port, Some(&log))
+        } else {
+            server::run(port, Some(&log), &server::Launch::REAL)
+        }
     };
     let mut cli = Cli {
         make_rig: &default_make_rig,
@@ -147,13 +151,14 @@ pub fn main(argv: impl IntoIterator<Item = String>, cli: &mut Cli) -> i32 {
             return e.exit_code();
         }
     };
-    if let Command::App {
-        no_browser,
-        listen_port,
-    } = args.command
-    {
-        return (cli.run_app)(listen_port, !no_browser);
-    }
+    let window = !args.no_window;
+    let command = match &args.command {
+        None => return (cli.run_app)(args.listen_port, window),
+        Some(Command::App { no_browser }) => {
+            return (cli.run_app)(args.listen_port, window && !no_browser);
+        }
+        Some(command) => command,
+    };
 
     let mut cal = None;
     if let Command::Scan {
@@ -162,7 +167,7 @@ pub fn main(argv: impl IntoIterator<Item = String>, cli: &mut Cli) -> i32 {
         out,
         start,
         ..
-    } = &args.command
+    } = command
     {
         if !cli.cal_path.exists() {
             let _ = writeln!(
@@ -193,7 +198,7 @@ pub fn main(argv: impl IntoIterator<Item = String>, cli: &mut Cli) -> i32 {
         }
     }
 
-    match run_command(&args, cal, cli) {
+    match run_command(&args, command, cal, cli) {
         Ok(code) => code,
         Err(e) => {
             let _ = writeln!(cli.out, "Stopped: {e}");
@@ -202,7 +207,12 @@ pub fn main(argv: impl IntoIterator<Item = String>, cli: &mut Cli) -> i32 {
     }
 }
 
-fn run_command(args: &Args, cal: Option<Calibration>, cli: &mut Cli) -> Result<i32> {
+fn run_command(
+    args: &Args,
+    command: &Command,
+    cal: Option<Calibration>,
+    cli: &mut Cli,
+) -> Result<i32> {
     let polarity = if args.polarity == "positive" {
         Polarity::Positive
     } else {
@@ -211,7 +221,7 @@ fn run_command(args: &Args, cal: Option<Calibration>, cli: &mut Cli) -> Result<i
     let (mut camera, mut arduino) = (cli.make_rig)(&args.port)?;
     let camera = camera.as_mut();
     camera.setup()?;
-    match &args.command {
+    match command {
         Command::Calibrate { steps, format } => {
             let cal = match operations::calibrate(
                 camera,
@@ -362,7 +372,6 @@ mod tests {
             &["--polarity", "sepia", "preview"],
             &["scan", "35mm"],
             &["defrost"],
-            &[],
         ] {
             assert_eq!(run(&rig, &cal, args, "").0, 2, "{args:?}");
         }
@@ -622,10 +631,10 @@ mod tests {
     }
 
     #[test]
-    fn app_subcommand_starts_the_server() {
+    fn app_opens_in_its_window_unless_told_not_to() {
         let calls = RefCell::new(Vec::new());
-        let run_app = |port, open_browser| {
-            calls.borrow_mut().push((port, open_browser));
+        let run_app = |port, window| {
+            calls.borrow_mut().push((port, window));
             0
         };
         let mut cli = Cli {
@@ -635,21 +644,25 @@ mod tests {
             input: &mut "".as_bytes(),
             run_app: &run_app,
         };
-        assert_eq!(
-            main(
-                [
-                    "film-scanner",
-                    "app",
-                    "--no-browser",
-                    "--listen-port",
-                    "9999"
-                ]
-                .map(String::from),
-                &mut cli
-            ),
-            0
-        );
-        assert_eq!(main(["film-scanner", "app"].map(String::from), &mut cli), 0);
-        assert_eq!(*calls.borrow(), [(9999, false), (8765, true)]);
+        for args in [
+            &[][..],
+            &["app"],
+            &["--no-window"],
+            &["app", "--no-window", "--listen-port", "9999"],
+            &["--listen-port", "9999", "--no-window"],
+            &["app", "--no-browser"],
+        ] {
+            let argv = ["film-scanner"].iter().chain(args).map(|a| a.to_string());
+            assert_eq!(main(argv, &mut cli), 0);
+        }
+        let expected = [
+            (8765, true),
+            (8765, true),
+            (8765, false),
+            (9999, false),
+            (9999, false),
+            (8765, false),
+        ];
+        assert_eq!(*calls.borrow(), expected);
     }
 }
