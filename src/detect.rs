@@ -179,98 +179,101 @@ pub fn detect_frame(
     let gaps = runs(&gap_cols, ((0.01 * w as f64) as usize).max(4));
     let center = w as f64 / 2.0;
 
-    let mut frames: Vec<(usize, usize)> = Vec::new();
-    if let Some(width) = expected_width_px {
-        // Any two gaps the right distance apart: a false gap inside the picture is skipped over.
-        for (i, a) in gaps.iter().enumerate() {
-            for b in &gaps[i + 1..] {
-                if ((b.0 - a.1) as f64 - width).abs() <= WIDTH_TOLERANCE * width {
-                    frames.push((a.1, b.0));
-                }
-            }
-        }
-    } else {
-        for pair in gaps.windows(2) {
-            if (pair[1].0 - pair[0].1) as f64 >= MIN_FRAME_FRACTION * w as f64 {
-                frames.push((pair[0].1, pair[1].0));
-            }
-        }
-    }
-    let off_center = |f: &(usize, usize)| ((f.0 + f.1) as f64 / 2.0 - center).abs();
-    if let Some(&(x0, x1)) = frames
-        .iter()
-        .min_by(|a, b| off_center(a).total_cmp(&off_center(b)))
-    {
+    let Some(width) = expected_width_px else {
+        // Not calibrated yet: two gaps in a row far enough apart to hold a frame.
+        let frames = gaps
+            .windows(2)
+            .filter(|pair| (pair[1].0 - pair[0].1) as f64 >= MIN_FRAME_FRACTION * w as f64);
+        let off_center =
+            |pair: &&[(usize, usize)]| ((pair[0].1 + pair[1].0) as f64 / 2.0 - center).abs();
+        let Some(pair) = frames.min_by(|a, b| off_center(a).total_cmp(&off_center(b))) else {
+            return Detection::without_frame(Status::None, gaps);
+        };
+        let (x0, x1) = (pair[0].1, pair[1].0);
         return Detection {
             status: Status::Ok,
             offset_px: Some((x0 + x1) as f64 / 2.0 - center),
             frame_width_px: Some((x1 - x0) as f64),
             gaps,
         };
+    };
+
+    // A bright run only says where a frame's edge is on a side where dense picture borders
+    // it: on a thin negative the clear parts of a picture look like the gap, and a run fades
+    // out where the picture slowly gets denser, not at an edge.
+    let (r0, r1) = (img.h / 4, 3 * img.h / 4);
+    let lit = lit_columns(img, img);
+    let dense = |x0: i64, x1: i64| {
+        if x0 < lit.0 as i64 || x1 > lit.1 as i64 {
+            return false; // the window's edge or the picture's: no frame there
+        }
+        let (x0, x1) = (x0 as usize, x1 as usize);
+        let rows = (r0..r1).filter(|&y| {
+            let sum = img.row(y)[x0..x1]
+                .iter()
+                .fold(0f32, |sum, &v| sum + value(polarity, v));
+            (sum / (x1 - x0) as f32) < base - BASE_MARGIN
+        });
+        rows.count() as f64 / (r1 - r0) as f64 >= DENSE_SHARE
+    };
+    let (mut lefts, mut rights): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new()); // where this frame may start, and end
+    for &(s, e) in &gaps {
+        // Where dense picture borders a run, a frame ends or starts: this one. Or, if the
+        // run is wider than any real gap (a gap merged with picture as clear as the base, or
+        // with blank film), maybe its neighbour, and this one is a gap's width further.
+        let neighbour_gap = gap_px.filter(|&gap| (e - s) as f64 > WIDE_RUN * gap);
+        let (s, e) = (s as i64, e as i64);
+        if dense(s - EDGE_PROBE, s) {
+            // a picture ends where the run starts
+            rights.push(s as f64);
+            lefts.extend(neighbour_gap.map(|gap| s as f64 + gap));
+        }
+        if dense(e, e + EDGE_PROBE) {
+            // a picture starts where the run ends
+            lefts.push(e as f64);
+            rights.extend(neighbour_gap.map(|gap| e as f64 - gap));
+        }
     }
 
-    if let Some(width) = expected_width_px {
-        // One edge to go on. A bright run only says where a frame's edge is on a side where
-        // dense picture borders it: on a thin negative the clear parts of a picture look like
-        // the gap, and a run fades out where the picture slowly gets denser, not at an edge.
-        let (r0, r1) = (img.h / 4, 3 * img.h / 4);
-        let lit = lit_columns(img, img);
-        let dense = |x0: i64, x1: i64| {
-            if x0 < lit.0 as i64 || x1 > lit.1 as i64 {
-                return false; // the window's edge or the picture's: no frame there
+    // Both edges, the right distance apart: a false edge inside the picture is skipped over.
+    let mut frame: Option<(f64, f64)> = None;
+    for &x0 in &lefts {
+        for &x1 in &rights {
+            let fits = ((x1 - x0) - width).abs() <= WIDTH_TOLERANCE * width;
+            let off = |f: (f64, f64)| ((f.0 + f.1) / 2.0 - center).abs();
+            if fits && frame.is_none_or(|best| off((x0, x1)) < off(best)) {
+                frame = Some((x0, x1));
             }
-            let (x0, x1) = (x0 as usize, x1 as usize);
-            let rows = (r0..r1).filter(|&y| {
-                let sum = img.row(y)[x0..x1]
-                    .iter()
-                    .fold(0f32, |sum, &v| sum + value(polarity, v));
-                (sum / (x1 - x0) as f32) < base - BASE_MARGIN
-            });
-            rows.count() as f64 / (r1 - r0) as f64 >= DENSE_SHARE
+        }
+    }
+    if let Some((x0, x1)) = frame {
+        return Detection {
+            status: Status::Ok,
+            offset_px: Some((x0 + x1) / 2.0 - center),
+            frame_width_px: Some(x1 - x0),
+            gaps,
         };
-        let (half, near) = (width / 2.0, LONE_GAP_RANGE * width);
-        let mut readings: Vec<f64> = Vec::new();
-        for &(s, e) in &gaps {
-            // A run wider than any real gap is a gap merged with picture as clear as the base
-            // (or blank film). Its edges aren't this frame's; but where dense picture borders
-            // it, that is the neighbouring frame, and this one is a gap's width further.
-            let widest = gap_px.map_or(MAX_GAP_FRACTION * width, |gap| WIDE_RUN * gap);
-            let wide = (e - s) as f64 > widest;
-            let (s, e) = (s as f64, e as f64);
-            if dense(s as i64 - EDGE_PROBE, s as i64) {
-                // a picture ends where the run starts: this frame, or the previous one
-                match (wide, gap_px) {
-                    (false, _) => readings.push(s - half),
-                    (true, Some(gap)) => readings.push(s + gap + half),
-                    (true, None) => {}
-                }
-            }
-            if dense(e as i64, e as i64 + EDGE_PROBE) {
-                // a picture starts where the run ends: this frame, or the next one
-                match (wide, gap_px) {
-                    (false, _) => readings.push(e + half),
-                    (true, Some(gap)) => readings.push(e - gap - half),
-                    (true, None) => {}
-                }
-            }
-        }
-        // Only a reading that puts the frame near the center is believable (the film was just
-        // moved by a frame, or lined up by hand). Several that disagree: no telling.
-        let readings: Vec<f64> = readings
-            .iter()
-            .map(|c| c - center)
-            .filter(|offset| offset.abs() <= near)
-            .collect();
-        let min = readings.iter().copied().fold(f64::INFINITY, f64::min);
-        let max = readings.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        if !readings.is_empty() && max - min <= LONE_GAP_AGREEMENT * width {
-            return Detection {
-                status: Status::Partial,
-                offset_px: Some(readings.iter().sum::<f64>() / readings.len() as f64),
-                frame_width_px: Some(width),
-                gaps,
-            };
-        }
+    }
+
+    // One edge to go on. Only a reading that puts the frame near the center is believable
+    // (the film was just moved by a frame, or lined up by hand). Several that disagree: no
+    // telling.
+    let (half, near) = (width / 2.0, LONE_GAP_RANGE * width);
+    let readings: Vec<f64> = lefts
+        .iter()
+        .map(|x0| x0 + half - center)
+        .chain(rights.iter().map(|x1| x1 - half - center))
+        .filter(|offset| offset.abs() <= near)
+        .collect();
+    let min = readings.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = readings.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if !readings.is_empty() && max - min <= LONE_GAP_AGREEMENT * width {
+        return Detection {
+            status: Status::Partial,
+            offset_px: Some(readings.iter().sum::<f64>() / readings.len() as f64),
+            frame_width_px: Some(width),
+            gaps,
+        };
     }
 
     Detection::without_frame(Status::None, gaps)
@@ -462,12 +465,37 @@ mod tests {
     }
 
     #[test]
+    fn two_fading_bands_a_frame_apart_are_not_a_frame() {
+        // Seen on a real thin negative: a wide clear run on the left, ending where the picture
+        // slowly gets denser, and a thin clear stripe on the right, happened to be a frame's
+        // width apart. Neither is bordered by an edge, so they place nothing.
+        let mut img = strip_1024(&[(100, 200), (880, 895)]);
+        img.fill(0..768, 0..100, |_| 0.0); // the window's edge, not the previous frame
+        assert_eq!(
+            detect_frame(&img, Negative, Some(700.0), Some(40.0)).status,
+            Status::Ok
+        );
+        let mut rng = Rng::new(5);
+        for cols in [200..230, 850..880, 895..925] {
+            img.fill(0..460, cols, |_| 0.9 + rng.normal(0.0, 0.008));
+        }
+        let d = detect_frame(&img, Negative, Some(700.0), Some(40.0));
+        assert_eq!(d.gaps, [(100, 200), (880, 895)]);
+        assert_eq!(d.status, Status::None);
+    }
+
+    #[test]
     fn the_window_s_edge_is_not_a_frame_s() {
-        // The pressure frame's window is black beyond its edge, like very dense picture.
+        // Dense picture left of a wide run is the previous frame: this one starts a gap later.
         let mut img = strip_1024(&[(60, 260)]);
+        let d = detect_frame(&img, Negative, Some(864.0), Some(40.0));
+        assert_eq!(d.status, Status::Partial);
+        assert!(close(d.offset_px, 60.0 + 40.0 + 432.0 - 512.0, 1.0));
+        // The pressure frame's window is black beyond its edge, like very dense picture,
+        // but it is no frame.
         img.fill(0..768, 0..60, |_| 0.0);
         img.fill(0..768, 1000..1024, |_| 0.0);
-        let d = detect_frame(&img, Negative, Some(700.0), Some(40.0));
+        let d = detect_frame(&img, Negative, Some(864.0), Some(40.0));
         assert_eq!(d.gaps, [(60, 260)]);
         assert_eq!(d.status, Status::None);
     }

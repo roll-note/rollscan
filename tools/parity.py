@@ -111,7 +111,8 @@ def synthetic_cases(c: Cases) -> None:
     window = strip(gaps=[(60, 260)])
     window[:, :60] = 0.0
     window[:, 1000:] = 0.0
-    c.detect("window_edge", window, expected=700, gap=40)
+    c.detect("window_edge", window, expected=864, gap=40)
+    c.detect("no_window", strip(gaps=[(60, 260)]), expected=864, gap=40)
 
     # thin negatives and skies: columns close to the thresholds
     rng = np.random.default_rng(7)

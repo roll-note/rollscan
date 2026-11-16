@@ -93,53 +93,58 @@ def detect_frame(img: np.ndarray, polarity: Literal["negative", "positive"] = "n
     gaps = _runs(gap_cols, min_width=max(4, int(0.01 * w)))
     center = w / 2
 
-    if expected_width_px:
-        # Any two gaps the right distance apart: a false gap inside the picture is skipped over.
-        frames = [(a[1], b[0]) for i, a in enumerate(gaps) for b in gaps[i + 1:]
-                  if abs((b[0] - a[1]) - expected_width_px) <= WIDTH_TOLERANCE * expected_width_px]
-    else:
+    if not expected_width_px:
+        # Not calibrated yet: two gaps in a row far enough apart to hold a frame.
         frames = [(a_end, b_start) for (_, a_end), (b_start, _) in zip(gaps, gaps[1:])
                   if b_start - a_end >= MIN_FRAME_FRACTION * w]
+        if frames:
+            x0, x1 = min(frames, key=lambda f: abs((f[0] + f[1]) / 2 - center))
+            return Detection("ok", (x0 + x1) / 2 - center, float(x1 - x0), gaps)
+        return Detection("none", gaps=gaps)
+
+    # A bright run only says where a frame's edge is on a side where dense picture borders
+    # it: on a thin negative the clear parts of a picture look like the gap, and a run fades
+    # out where the picture slowly gets denser, not at an edge.
+    band = img[h // 4: 3 * h // 4]
+    if polarity == "positive":
+        band = 1.0 - band
+    lit = _lit_columns(img, img)
+
+    def dense(x0: int, x1: int) -> bool:
+        if x0 < lit.start or x1 > lit.stop:
+            return False                  # the window's edge or the picture's: no frame there
+        return float((band[:, x0:x1].mean(axis=1) < base - BASE_MARGIN).mean()) >= DENSE_SHARE
+
+    lefts, rights = [], []                # where this frame may start, and end
+    for s, e in gaps:
+        # Where dense picture borders a run, a frame ends or starts: this one. Or, if the
+        # run is wider than any real gap (a gap merged with picture as clear as the base, or
+        # with blank film), maybe its neighbour, and this one is a gap's width further.
+        wide = e - s > (WIDE_RUN * gap_px if gap_px else MAX_GAP_FRACTION * expected_width_px)
+        if dense(s - EDGE_PROBE, s):      # a picture ends where the run starts
+            rights.append(float(s))
+            if wide and gap_px:
+                lefts.append(s + gap_px)
+        if dense(e, e + EDGE_PROBE):      # a picture starts where the run ends
+            lefts.append(float(e))
+            if wide and gap_px:
+                rights.append(e - gap_px)
+
+    # Both edges, the right distance apart: a false edge inside the picture is skipped over.
+    frames = [(x0, x1) for x0 in lefts for x1 in rights
+              if abs((x1 - x0) - expected_width_px) <= WIDTH_TOLERANCE * expected_width_px]
     if frames:
         x0, x1 = min(frames, key=lambda f: abs((f[0] + f[1]) / 2 - center))
         return Detection("ok", (x0 + x1) / 2 - center, float(x1 - x0), gaps)
 
-    if expected_width_px:
-        # One edge to go on. A bright run only says where a frame's edge is on a side where
-        # dense picture borders it: on a thin negative the clear parts of a picture look like
-        # the gap, and a run fades out where the picture slowly gets denser, not at an edge.
-        band = img[h // 4: 3 * h // 4]
-        if polarity == "positive":
-            band = 1.0 - band
-        lit = _lit_columns(img, img)
-
-        def dense(x0: int, x1: int) -> bool:
-            if x0 < lit.start or x1 > lit.stop:
-                return False                  # the window's edge or the picture's: no frame there
-            return float((band[:, x0:x1].mean(axis=1) < base - BASE_MARGIN).mean()) >= DENSE_SHARE
-
-        half, near = expected_width_px / 2, LONE_GAP_RANGE * expected_width_px
-        readings = []
-        for s, e in gaps:
-            # A run wider than any real gap is a gap merged with picture as clear as the base
-            # (or blank film). Its edges aren't this frame's; but where dense picture borders
-            # it, that is the neighbouring frame, and this one is a gap's width further.
-            wide = e - s > (WIDE_RUN * gap_px if gap_px else MAX_GAP_FRACTION * expected_width_px)
-            if dense(s - EDGE_PROBE, s):      # a picture ends where the run starts:
-                if not wide:
-                    readings.append(s - half)                  # this frame
-                elif gap_px:
-                    readings.append(s + gap_px + half)         # the previous one
-            if dense(e, e + EDGE_PROBE):      # a picture starts where the run ends:
-                if not wide:
-                    readings.append(e + half)                  # this frame
-                elif gap_px:
-                    readings.append(e - gap_px - half)         # the next one
-        # Only a reading that puts the frame near the center is believable (the film was just
-        # moved by a frame, or lined up by hand). Several that disagree: no telling.
-        readings = [c - center for c in readings if abs(c - center) <= near]
-        if readings and max(readings) - min(readings) <= LONE_GAP_AGREEMENT * expected_width_px:
-            return Detection("partial", float(np.mean(readings)), float(expected_width_px), gaps)
+    # One edge to go on. Only a reading that puts the frame near the center is believable
+    # (the film was just moved by a frame, or lined up by hand). Several that disagree: no
+    # telling.
+    half, near = expected_width_px / 2, LONE_GAP_RANGE * expected_width_px
+    readings = [x0 + half - center for x0 in lefts] + [x1 - half - center for x1 in rights]
+    readings = [r for r in readings if abs(r) <= near]
+    if readings and max(readings) - min(readings) <= LONE_GAP_AGREEMENT * expected_width_px:
+        return Detection("partial", float(np.mean(readings)), float(expected_width_px), gaps)
 
     return Detection("none", gaps=gaps)
 
