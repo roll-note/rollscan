@@ -145,9 +145,10 @@ pub struct ScanJob<'a> {
 
 /// How a scan talks to whoever started it.
 pub trait ScanEvents {
-    /// Frame `n` can't be found or won't center: the user lines it up with the buttons.
+    /// Frame `n` can't be found or won't center: the user lines it up with the buttons
+    /// (the Arduino's own, or the app's, which move the film through `arduino`).
     /// True to shoot it, false to stop.
-    fn ask_manual(&mut self, n: u32) -> bool;
+    fn ask_manual(&mut self, n: u32, arduino: &mut Arduino) -> bool;
     fn log(&mut self, text: &str);
     fn should_stop(&self) -> bool {
         false
@@ -224,7 +225,7 @@ pub fn scan_strip(
             }
         }
         if lined_up_by_hand {
-            if !events.ask_manual(n) || events.should_stop() {
+            if !events.ask_manual(n, arduino) || events.should_stop() {
                 events.log("stopped");
                 break;
             }
@@ -254,6 +255,7 @@ pub fn scan_strip(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::arduino::BACKLASH;
     use crate::detect::Polarity::Negative;
     use crate::formats;
     use crate::testing::rig::{Rig, RigSpec};
@@ -403,7 +405,7 @@ mod tests {
     }
 
     impl ScanEvents for Events<'_> {
-        fn ask_manual(&mut self, n: u32) -> bool {
+        fn ask_manual(&mut self, n: u32, _arduino: &mut Arduino) -> bool {
             self.asked.push(n);
             (self.ask)(n)
         }
@@ -447,7 +449,7 @@ mod tests {
                 out_dir: &out_dir,
                 name: "roll",
                 polarity: Negative,
-                backlash: 30,
+                backlash: BACKLASH,
                 start: self.start,
             };
             let paths = scan_strip(

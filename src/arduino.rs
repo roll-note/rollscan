@@ -1,5 +1,6 @@
 //! Serial link to the Arduino that moves the film (firmware/film_scanner).
 use std::io::{self, Read, Write};
+use std::time::Duration;
 
 use crate::{Error, Result};
 
@@ -8,6 +9,11 @@ use crate::{Error, Result};
 pub trait Serial: Read + Write + Send {}
 impl<T: Read + Write + Send> Serial for T {}
 
+pub const BAUD_RATE: u32 = 9600;
+pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(30); // longest wait for OK after a move
+pub const BOOT_WAIT: Duration = Duration::from_secs(2);
+pub const BACKLASH: i64 = 30; // gear backlash take-up, steps
+
 pub struct Arduino {
     serial: Box<dyn Serial>,
     pub position: i64, // total steps moved since connecting
@@ -15,6 +21,17 @@ pub struct Arduino {
 }
 
 impl Arduino {
+    pub fn open(port: &str) -> Result<Self> {
+        let serial = serialport::new(port, BAUD_RATE)
+            .timeout(ANSWER_TIMEOUT)
+            .dtr_on_open(true) // the Uno restarts on DTR, which is what BOOT_WAIT waits out
+            .open()
+            .map_err(|e| Error::Arduino(format!("could not open port {port}: {e}")))?;
+        std::thread::sleep(BOOT_WAIT); // opening the port restarts the Uno
+        Ok(Self::over(Box::new(serial)))
+    }
+
+    /// The link over a port that is already open (or a stand-in for one).
     pub fn over(serial: Box<dyn Serial>) -> Self {
         Arduino {
             serial,
@@ -84,5 +101,97 @@ impl Arduino {
             }
         }
         Ok(line)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+
+    /// A serial line that answers with the lines it was given, and records what was sent.
+    struct FakeSerial {
+        answers: Vec<u8>,
+        written: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Write for FakeSerial {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.written
+                .lock()
+                .unwrap()
+                .push(String::from_utf8(buf.to_vec()).unwrap());
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Read for FakeSerial {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.answers.is_empty() {
+                return Err(io::ErrorKind::TimedOut.into()); // what the real port does when nothing comes
+            }
+            buf[0] = self.answers.remove(0);
+            Ok(1)
+        }
+    }
+
+    fn link(answers: &str) -> (Arduino, Arc<Mutex<Vec<String>>>) {
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let serial = FakeSerial {
+            answers: answers.as_bytes().to_vec(),
+            written: written.clone(),
+        };
+        (Arduino::over(Box::new(serial)), written)
+    }
+
+    #[test]
+    fn move_sends_command_and_waits_ok() {
+        let (mut a, written) = link("OK\r\n");
+        a.move_steps(1630).unwrap();
+        assert_eq!(*written.lock().unwrap(), ["M1630\n"]);
+        assert_eq!(a.position, 1630);
+    }
+
+    #[test]
+    fn move_counts_click_lines_and_skips_noise() {
+        let (mut a, _) = link("CLICK\r\nready\r\nCLICK\r\nOK\r\n");
+        a.move_steps(20).unwrap();
+        assert_eq!((a.position, a.clicks), (20, 2));
+    }
+
+    #[test]
+    fn move_timeout_is_an_error() {
+        let (mut a, _) = link("");
+        let err = a.move_steps(20).unwrap_err();
+        assert_eq!(err.to_string(), "no answer from the Arduino after M20");
+        assert_eq!(a.position, 0);
+    }
+
+    #[test]
+    fn backward_correction_finishes_forward() {
+        let (mut a, written) = link("OK\r\nOK\r\n");
+        a.move_settled(-25, 30).unwrap();
+        assert_eq!(*written.lock().unwrap(), ["M-55\n", "M30\n"]);
+        assert_eq!(a.position, -25);
+    }
+
+    #[test]
+    fn forward_correction_single_move() {
+        let (mut a, written) = link("OK\r\n");
+        a.move_settled(12, 30).unwrap();
+        assert_eq!(*written.lock().unwrap(), ["M12\n"]);
+    }
+
+    #[test]
+    fn zero_move_sends_nothing() {
+        let (mut a, written) = link("");
+        a.move_steps(0).unwrap();
+        a.move_settled(0, 30).unwrap();
+        assert!(written.lock().unwrap().is_empty());
+        assert_eq!(a.position, 0);
     }
 }

@@ -3,10 +3,13 @@ use std::collections::HashSet;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
 use super::synth::strip_sized;
 use crate::arduino::Arduino;
 use crate::camera::Camera;
+use crate::devices::Port;
+use crate::session::Devices;
 use crate::{Gray, Result};
 
 pub struct RigSpec {
@@ -58,6 +61,10 @@ pub struct RigState {
     pub captured: Vec<(PathBuf, f64)>, // (stem, offset of the frame nearest center at capture)
     pub events: Vec<&'static str>, // "preview", "capture", and whatever a test adds
     pub on_capture: Option<OnCapture>,
+    pub unplugged: bool,                  // the Arduino stops answering
+    pub move_takes: Duration,             // how long the motor takes over each move
+    pub last_move_at: Option<Instant>,    // when the last move finished
+    pub camera_bug: Option<&'static str>, // the camera code panics with this
     last_dir: i64,
 }
 
@@ -163,17 +170,27 @@ impl Rig {
             captured: Vec::new(),
             events: Vec::new(),
             on_capture: None,
+            unplugged: false,
+            move_takes: Duration::ZERO,
+            last_move_at: None,
+            camera_bug: None,
             last_dir: 0,
         }));
-        let serial = FakeSerial {
-            state: state.clone(),
-            command: Vec::new(),
-            answer: Vec::new(),
-        };
         Rig {
             camera: FakeCamera(state.clone()),
-            arduino: Arduino::over(Box::new(serial)),
+            arduino: fake_arduino(&state),
             state,
+        }
+    }
+
+    /// What a session needs to find and connect to this rig.
+    pub fn devices(&self, camera: bool, ports: Vec<Port>) -> Devices {
+        let (for_camera, for_arduino) = (self.state.clone(), self.state.clone());
+        Devices {
+            make_camera: Box::new(move || Ok(Box::new(FakeCamera(for_camera.clone())))),
+            make_arduino: Box::new(move |_port| Ok(fake_arduino(&for_arduino))),
+            list_ports: Box::new(move || ports.clone()),
+            detect_camera: Box::new(move || camera.then(|| "Fake camera".to_string())),
         }
     }
 
@@ -186,11 +203,23 @@ impl Rig {
     }
 }
 
+fn fake_arduino(state: &Arc<Mutex<RigState>>) -> Arduino {
+    Arduino::over(Box::new(FakeSerial {
+        state: state.clone(),
+        command: Vec::new(),
+        answer: Vec::new(),
+    }))
+}
+
 pub struct FakeCamera(Arc<Mutex<RigState>>);
 
 impl Camera for FakeCamera {
     fn preview(&mut self) -> Result<Gray> {
         let mut rig = self.0.lock().unwrap();
+        if let Some(bug) = rig.camera_bug {
+            drop(rig);
+            panic!("{bug}");
+        }
         rig.events.push("preview");
         Ok(rig.render())
     }
@@ -228,8 +257,16 @@ impl Write for FakeSerial {
                 .strip_prefix('M')
                 .and_then(|s| s.parse().ok())
                 .expect("an M<steps> command");
+            let rig = self.state.lock().unwrap();
+            if rig.unplugged {
+                continue;
+            }
+            let takes = rig.move_takes;
+            drop(rig);
+            std::thread::sleep(takes);
             let mut rig = self.state.lock().unwrap();
             rig.turn(steps);
+            rig.last_move_at = Some(Instant::now());
             for _ in 0..std::mem::take(&mut rig.button_presses) {
                 self.answer.extend(b"CLICK\n");
             }

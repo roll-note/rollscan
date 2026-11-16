@@ -4,8 +4,13 @@ pub mod arduino;
 pub mod camera;
 pub mod centering;
 pub mod detect;
+pub mod devices;
 pub mod formats;
 pub mod image;
+pub mod operations;
+pub mod process;
+pub mod session;
+pub mod settings;
 
 #[cfg(test)]
 mod testing;
@@ -31,6 +36,8 @@ pub enum Error {
     Arduino(String),
     Camera(String),
     Calibration(String),
+    /// A setting or a request that makes no sense; the message says what to change.
+    Invalid(String),
     Io(std::io::Error),
 }
 
@@ -39,7 +46,9 @@ pub type Result<T> = std::result::Result<T, Error>;
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Error::Arduino(m) | Error::Camera(m) | Error::Calibration(m) => f.write_str(m),
+            Error::Arduino(m) | Error::Camera(m) | Error::Calibration(m) | Error::Invalid(m) => {
+                f.write_str(m)
+            }
             Error::Io(e) => e.fmt(f),
         }
     }
