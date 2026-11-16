@@ -114,14 +114,37 @@ def test_manual_abort_stops_scan(tmp_path):
     assert len(rig.camera.captured) == 1
 
 
-def test_large_correction_not_recorded_in_pitch(tmp_path):
+def test_large_slip_with_one_gap_in_view_asks_the_user(tmp_path):
+    # The film slips 700 steps (~350 px) after the 2nd capture. Only one gap is in view and
+    # the frame could be on either side of it; the gap facing the center isn't proof (a bright
+    # stripe in a thin negative looks the same), so the scanner asks instead of guessing.
     rig = Rig(pitch_steps=1660, n_frames=6)
 
-    def slip(n):                     # film slips 700 steps after the 2nd capture
+    def slip(n):
         if n == 2:
             rig.film_pos += 700
     rig.on_capture = slip
-    _, _, tracker = run_scan(rig, 5, tmp_path)
+
+    def line_up(n):                  # the user centers the frame by hand
+        rig.film_pos -= rig.nearest_offset() / rig.px_per_step
+        return True
+    _, asked, tracker = run_scan(rig, 5, tmp_path, ask=line_up)
+    assert asked == [3]
+    assert all(abs(off) <= 4 for _, off in rig.camera.captured)
+    assert abs(tracker.next_steps - 1660) <= 4
+
+
+def test_large_correction_not_recorded_in_pitch(tmp_path):
+    # Both gaps in view: a slip is corrected without help, and not learned as the pitch.
+    rig = Rig(pitch_steps=1660, n_frames=6, frame_px=600)
+
+    def slip(n):
+        if n == 2:
+            rig.film_pos += 400
+    rig.on_capture = slip
+    cal = Calibration(px_per_step=0.5, frame_width_px=600)
+    _, asked, tracker = run_scan(rig, 5, tmp_path, cal=cal)
+    assert asked == []
     assert all(abs(off) <= 4 for _, off in rig.camera.captured)
     assert abs(tracker.next_steps - 1660) <= 4
 

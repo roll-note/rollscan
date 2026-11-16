@@ -54,17 +54,25 @@ test_shot.__test__ = False    # not a pytest test, despite the name
 
 
 def annotate(img: np.ndarray, d: Detection) -> Image.Image:
-    """The shot with the gaps found (red), the image center (white) and the frame center
-    (green) drawn on it."""
+    """The shot with the gaps the frame was placed by (red), other bright bands that were
+    looked at and not used (faint), the frame's edges and center (green) and the image
+    center (white) drawn on it."""
     rgb = Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8)).convert("RGB")
     draw = ImageDraw.Draw(rgb)
     h, w = img.shape
+    edges: tuple[float, float] | None = None
+    if d.offset_px is not None and d.frame_width_px:
+        c = w / 2 + d.offset_px
+        edges = (c - d.frame_width_px / 2, c + d.frame_width_px / 2)
     for x0, x1 in d.gaps:
-        draw.rectangle([x0, 0, x1 - 1, h - 1], outline=(255, 0, 0), width=2)
+        used = edges is not None and (abs(x1 - edges[0]) <= 2 or abs(x0 - edges[1]) <= 2)
+        draw.rectangle([x0, 0, x1 - 1, h - 1], outline=(255, 0, 0) if used else (150, 120, 120),
+                       width=2 if used else 1)
     draw.line([w / 2, 0, w / 2, h], fill=(255, 255, 255), width=1)
-    if d.offset_px is not None:
-        x = w / 2 + d.offset_px
-        draw.line([x, 0, x, h], fill=(0, 255, 0), width=2)
+    if edges is not None:
+        for x in edges:
+            draw.line([x, 0, x, h], fill=(0, 255, 0), width=1)
+        draw.line([w / 2 + d.offset_px, 0, w / 2 + d.offset_px, h], fill=(0, 255, 0), width=2)
     return rgb
 
 

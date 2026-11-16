@@ -38,6 +38,14 @@ class CenterResult:
 
 
 MAX_OFFSET_PX = 4.0       # centering tolerance
+MOSTLY_BARE = 0.7         # frame not found and this share of the view is bare film: nothing here
+                          # (thin negatives stay under 0.45; past the strip's end is ~0.85)
+
+
+def _bare_share(result: "CenterResult") -> float:
+    if result.image is None:
+        return 0.0
+    return sum(e - s for s, e in result.detection.gaps) / result.image.shape[1]
 
 
 def center_frame(camera, arduino, cal: Calibration, polarity: str,
@@ -113,7 +121,8 @@ def scan_strip(camera, arduino, cal: Calibration, fmt: Format, frames: int, out_
                 "one frame may have been skipped")
 
         went_back = last_pos is not None and arduino.position - last_pos < tracker.next_steps / 2
-        if result.status == "empty" or went_back:
+        bare = result.status == "failed" and _bare_share(result) >= MOSTLY_BARE
+        if result.status == "empty" or went_back or bare:
             if skipped or last_pos is None:
                 log(f"frame {n}: no film in view, end of strip")
                 break
