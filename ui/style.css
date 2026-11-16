@@ -1,6 +1,6 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Workbench (app: three panels around a viewer)
  * route: custom (tuned) · vibe: "soft, utilitarian, neutral darkroom grey" · tone: soft + utilitarian
- * paper: oklch(24% 0.005 70) · accent: oklch(78% 0.13 70) safelight amber · display + body: Geist · outlier: Geist Mono
+ * paper: #1c1917 · accent: #60a5fa (Rollnote's palette, blue for ember) · display + body: Geist · outlier: Geist Mono
  * axes: dark / grotesk-sans / warm · enrichment: none (the photo is the content) · nav: app bar · footer: none
  * Hallmark · pre-emit critique: P4 H5 E4 S5 R5 V4
  */
@@ -64,7 +64,7 @@ p { margin: 0; }
   color: var(--color-accent-ink); font-weight: 600;
 }
 .btn-primary:hover:not(:disabled) { background: var(--color-accent-hi); }
-/* an unavailable primary goes neutral: faded amber reads as a muddy brown */
+/* an unavailable primary goes neutral: a faded accent reads as a muddy colour */
 .btn-primary:disabled { opacity: 1; background: var(--color-paper-3); border-color: var(--color-rule); color: var(--color-muted); }
 .btn-danger { background: var(--color-danger-bg); border-color: var(--color-danger); color: var(--color-danger); font-weight: 600; }
 .btn-danger:hover:not(:disabled) { background: var(--color-paper-4); }
