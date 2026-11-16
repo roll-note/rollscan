@@ -96,8 +96,8 @@ pub struct Cli<'a> {
 }
 
 pub fn default_make_rig(port: &str) -> Result<(Box<dyn Camera>, Arduino)> {
-    // The X-T5's USB live view stops after the first capture, so frames are centered
-    // from real shots (see Gphoto2ShotCamera).
+    // Frames are centered from real shots. The command line has nowhere to show a live
+    // view, so it doesn't start one (see LiveCamera for the app's).
     Ok((Box::new(Gphoto2ShotCamera::new()?), Arduino::open(port)?))
 }
 
