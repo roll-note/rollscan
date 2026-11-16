@@ -88,21 +88,38 @@ are centered on the first shot.
 
 ## Shooting: why not live view?
 
-The first design centered each frame using the camera's live view: grab a low-resolution
-preview, adjust, then take the real picture. On the Fujifilm X-T5 that doesn't work. Its
-USB live view stops responding after the first capture and only recovers when the camera
-is unplugged. Its webcam mode streams 4K video perfectly well, but can't take stills.
+The app **shows** the camera's live view, with what the detector finds in it drawn on top.
+It doesn't **center** from it yet: that is being built
+([design](development/2026-11-16-live-view-design.md)).
 
-So the scanner centers from **real shots**: it takes the picture, analyses the JPEG
+For a long time the live view couldn't be used at all. On the Fujifilm X-T5 it stopped
+responding after the first capture and only came back when the camera was unplugged. The
+cause turned out to be the shot itself: in USB tether mode the camera keeps every shot in
+its own temporary memory until the computer deletes it, gphoto2's delete of the RAW file
+fails, and the camera refuses the live view while anything is left in there. The app now
+empties that memory after each shot (only the camera's temporary memory: a memory card is
+never touched), and the live view comes back at once.
+
+Two more things the X-T5 does, which `LiveCamera` in [`camera.rs`](../src/camera.rs) works
+around:
+
+- About one request for a live frame in three fails, because the camera has no new frame
+  yet. `gphoto2 --capture-movie` gives up on the first failure; the app keeps one
+  `gphoto2 --shell` running instead and simply asks again. That gives about 20 frames a
+  second.
+- A picture can't be taken while that session is open. It is closed for each shot and
+  opened again after, so the live view freezes for about five seconds per shot.
+
+A camera that gives no live view is used without one, as before.
+
+Until centering uses the live view, the scanner centers from **real shots**: it takes the picture, analyses the JPEG
 (scaled down to 1024 px wide), and if the frame is centered, that shot *is* the scan.
 If not, it nudges the film, shoots again and deletes the off-center attempt. Since the
 spacing is learned, retakes become rare after the first frames. With an electronic
 shutter they cost nothing but a few seconds.
 
-The camera code sits behind a small interface (`preview()` and `capture()`), so a
-faster source can be added without touching the rest. An HDMI capture dongle fed by the
-camera's video output, used for centering while gphoto2 only takes the pictures, is the
-obvious next step.
+The camera code sits behind a small interface (`preview()`, `capture()` and `live()`), so
+centering from the live view can be added without touching the rest.
 
 ## Safety nets
 

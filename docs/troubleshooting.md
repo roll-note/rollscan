@@ -69,8 +69,15 @@ Unplug the USB cable, wait a few seconds and plug it back in. On the X-T5, switc
 camera off isn't enough while the cable is connected, because the camera stays powered
 over USB.
 
-This is also why the scanner doesn't use the camera's live view: on the X-T5 it stops
-working after the first capture. See [how it works](how-it-works.md#shooting-why-not-live-view).
+### The app shows no live view
+
+When the camera gives no live view, the app says so in the activity list ("Live view not
+available") and works without it: Check framing takes a real shot and shows that.
+
+If the live view stops while the app is running, press **Refresh**. If it doesn't come
+back, unplug the camera for a few seconds: a shot left in the camera's memory blocks its
+live view, and unplugging empties that memory. See
+[how it works](how-it-works.md#shooting-why-not-live-view).
 
 ### "The camera refused to take the picture"
 
@@ -88,8 +95,8 @@ The scanner analyses the JPEG of each shot. Set image quality to RAW+JPEG (or JP
 
 ### The frame isn't found
 
-Run `rollscan preview` (or press Test shot in the app) and look at the
-picture: red boxes are the gaps the frame was placed by, faint boxes are bright bands it
+Look at the live view in the app (or run `rollscan preview` and look at the
+picture): red boxes are the gaps the frame was placed by, faint boxes are bright bands it
 looked at and didn't use, and the green lines are the frame's edges and center.
 
 - **No red boxes:** the gaps between frames aren't visible, or aren't bright enough.

@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime};
 
 use axum::body::Body;
 use axum::extract::{Query, Request, State};
-use axum::http::{StatusCode, Uri, header};
+use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -306,6 +306,54 @@ async fn poll(State(app): State<App>, Query(query): Query<After>) -> Response {
     .await
 }
 
+/// The live view's next frame: the camera's JPEG, with its number (`X-Seq`) and what was
+/// found in it (`X-Overlay`, JSON). 204 when none came in time; 404 when the camera has no
+/// live view. `X-Live-State` says whether more are coming.
+async fn live_frame(State(app): State<App>, Query(query): Query<After>) -> Response {
+    let timeout = Duration::from_secs_f64(query.timeout.unwrap_or(2.0).clamp(0.0, MAX_POLL));
+    let after = query.after.unwrap_or(0);
+    let done = tokio::task::spawn_blocking(move || {
+        let shot = match app.session.live_frame(after, timeout) {
+            Ok(shot) => shot,
+            Err(Refused::NotAvailable(message)) => return error(StatusCode::NOT_FOUND, &message),
+            Err(refused) => return app.refusal(refused),
+        };
+        let mut response = match shot.frame {
+            Some((seq, jpeg, overlay)) => {
+                let mut response =
+                    ([(header::CONTENT_TYPE, "image/jpeg")], jpeg.to_vec()).into_response();
+                let headers = response.headers_mut();
+                headers.insert("x-seq", seq.into());
+                // serde_json writes anything outside ASCII as it is: there is none in here
+                if let Ok(overlay) = HeaderValue::from_str(&overlay.to_string()) {
+                    headers.insert("x-overlay", overlay);
+                }
+                response
+            }
+            None => StatusCode::NO_CONTENT.into_response(),
+        };
+        let headers = response.headers_mut();
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        headers.insert("x-live-state", HeaderValue::from_static(shot.state));
+        let reason: String = shot
+            .reason
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_graphic() || *c == ' ')
+            .collect();
+        if let (false, Ok(reason)) = (reason.is_empty(), HeaderValue::from_str(&reason)) {
+            headers.insert("x-live-reason", reason);
+        }
+        response
+    });
+    done.await.unwrap_or_else(|_| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something went wrong in the app",
+        )
+    })
+}
+
 /// The lines of a live-update stream, as they come.
 struct Lines(mpsc::Receiver<String>);
 
@@ -461,6 +509,7 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
         )
         .route("/api/move", post(move_film))
         .route("/api/image.jpg", get(image))
+        .route("/api/live/frame", get(live_frame))
         .route("/api/events/poll", get(poll))
         .route("/api/events", get(events))
         .route("/api/folders", get(list_folders).post(create_folder))
@@ -644,6 +693,7 @@ mod tests {
 
     struct Answer {
         status: u16,
+        headers: axum::http::HeaderMap,
         content_type: String,
         body: Vec<u8>,
     }
@@ -716,6 +766,7 @@ mod tests {
                     .map(|v| v.to_str().unwrap().to_string());
                 Answer {
                     status: response.status().as_u16(),
+                    headers: response.headers().clone(),
                     content_type: content_type.unwrap_or_default(),
                     body: axum::body::to_bytes(response.into_body(), usize::MAX)
                         .await
@@ -758,6 +809,50 @@ mod tests {
             ),
             rig,
         )
+    }
+
+    impl Answer {
+        fn header(&self, name: &str) -> &str {
+            self.headers.get(name).map_or("", |v| v.to_str().unwrap())
+        }
+    }
+
+    #[test]
+    fn live_view_frames_come_with_what_was_found_in_them() {
+        let rig = Rig::new(RigSpec {
+            live: true,
+            ..Default::default()
+        });
+        let client = Client::new(session_with(&rig, Setup::default()).0);
+        assert_eq!(client.get("/api/state").json()["live"], true);
+
+        let frame = client.get("/api/live/frame");
+        assert_eq!(
+            (frame.status, frame.content_type.as_str()),
+            (200, "image/jpeg")
+        );
+        assert!(frame.body.starts_with(&[0xFF, 0xD8]));
+        assert_eq!(frame.header("cache-control"), "no-store");
+        assert_eq!(frame.header("x-live-state"), "running");
+        let overlay: Value = serde_json::from_str(frame.header("x-overlay")).unwrap();
+        assert_eq!((&overlay["w"], &overlay["h"]), (&json!(1024), &json!(768)));
+        assert_eq!(overlay["status"], "ok");
+        assert_eq!(overlay["gaps"].as_array().unwrap().len(), 2);
+
+        // nothing newer than the one just given
+        let seq = frame.header("x-seq");
+        let none = client.get(&format!("/api/live/frame?after={seq}&timeout=0.05"));
+        assert_eq!((none.status, none.header("x-live-state")), (204, "running"));
+        assert!(none.body.is_empty());
+    }
+
+    #[test]
+    fn a_camera_without_live_view_has_no_frames_to_give() {
+        let (client, _rig) = client();
+        assert_eq!(client.get("/api/state").json()["live"], false);
+        let answer = client.get("/api/live/frame");
+        assert_eq!(answer.status, 404);
+        assert_eq!(answer.json()["error"], "The camera has no live view");
     }
 
     #[test]

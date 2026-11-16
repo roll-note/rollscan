@@ -96,12 +96,116 @@ function addLog(text) {
 }
 
 function showImage(version) {
-  if (!version) return;
+  if (!version || (state && state.live)) return; // the live view shows more than a still
   const img = $("shot");
   img.src = `/api/image.jpg?v=${version}`;
   img.hidden = false;
   $("empty").hidden = true;
   $("legend").hidden = false;
+}
+
+// ------------------------------------------------------------------ the live view
+const LIVE = { gap: "#ff3b30", faint: "rgb(150 120 120)", frame: "#30d158", middle: "#fff" };
+const FOUND = { none: "Frame not found", empty: "No film in view" };
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+let liveSeq = 0;
+let liveOn = false;
+
+async function decode(blob) {
+  if (window.createImageBitmap) return createImageBitmap(blob);
+  const img = new Image();
+  img.src = URL.createObjectURL(blob);
+  try { await img.decode(); } finally { URL.revokeObjectURL(img.src); }
+  return img;
+}
+
+// the same marks as on a still: the gaps the frame was placed by, the other bright bands,
+// the frame's edges and center, and the middle of the picture
+function drawLive(picture, found) {
+  const canvas = $("live");
+  if (canvas.width !== picture.width || canvas.height !== picture.height) {
+    canvas.width = picture.width;
+    canvas.height = picture.height;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(picture, 0, 0);
+  if (!found) return;
+  const scale = picture.width / found.w;
+  const h = picture.height;
+  const center = found.w / 2;
+  const frame = found.offset_px != null && found.frame_width_px
+    ? { center: center + found.offset_px, half: found.frame_width_px / 2 } : null;
+  const line = (x, color, width) => {
+    ctx.fillStyle = color;
+    ctx.fillRect(Math.round(x * scale - width / 2), 0, width, h);
+  };
+  for (const [x0, x1] of found.gaps) {
+    const used = frame && [frame.center - frame.half, frame.center + frame.half]
+      .some((x) => x0 - 2 <= x && x <= x1 + 2);
+    ctx.strokeStyle = used ? LIVE.gap : LIVE.faint;
+    ctx.lineWidth = used ? 3 : 1;
+    const inset = ctx.lineWidth / 2;
+    ctx.strokeRect(x0 * scale + inset, inset, (x1 - x0) * scale - 2 * inset, h - 2 * inset);
+  }
+  line(center, LIVE.middle, 1);
+  if (frame) {
+    line(frame.center - frame.half, LIVE.frame, 1);
+    line(frame.center + frame.half, LIVE.frame, 1);
+    line(frame.center, LIVE.frame, 3);
+  }
+}
+
+function liveText(found) {
+  if (FOUND[found.status]) return FOUND[found.status];
+  const off = Math.round(found.offset_px);
+  const where = off === 0 ? "centered" : `${Math.abs(off)} px ${off > 0 ? "right" : "left"} of the center`;
+  return `Frame found, ${where}`;
+}
+
+function showLiveState(liveState, reason) {
+  const held = liveState !== "running";
+  $("live").classList.toggle("is-held", held);
+  $("live-note").hidden = !held;
+  if (liveState === "paused") $("live-note").textContent = "Taking a picture…";
+  if (liveState === "down") {
+    $("live-note").textContent = `The live view stopped${reason ? ` (${reason})` : ""}. Check the camera, then press Refresh.`;
+  }
+}
+
+// one loop, for as long as the camera has a live view: ask for the frame after the last
+// one shown, draw it, ask again
+async function watchLive() {
+  if (liveOn) return;
+  liveOn = true;
+  liveSeq = 0;
+  for (const id of ["shot", "empty"]) $(id).hidden = true;
+  for (const id of ["live", "live-status", "legend"]) $(id).hidden = false;
+  while (state && state.live) {
+    try {
+      const res = await fetch(`/api/live/frame?after=${liveSeq}`);
+      if (res.status === 200) {
+        liveSeq = Number(res.headers.get("X-Seq"));
+        const found = JSON.parse(res.headers.get("X-Overlay") || "null");
+        const picture = await decode(await res.blob());
+        drawLive(picture, found);
+        if (picture.close) picture.close();
+        if (found) $("live-status").textContent = liveText(found);
+      } else if (res.status !== 204) {
+        await sleep(1000); // no live view any more: the state will say so
+        continue;
+      }
+      const liveState = res.headers.get("X-Live-State");
+      showLiveState(liveState, res.headers.get("X-Live-Reason"));
+      // no frames are coming: don't ask over and over
+      if (liveState === "down") await sleep(1000);
+      else if (liveState === "paused") await sleep(200);
+    } catch { await sleep(1000); }
+  }
+  liveOn = false;
+  for (const id of ["live", "live-note", "live-status"]) $(id).hidden = true;
+  $("empty").hidden = false;
+  $("legend").hidden = true;
+  if (state && state.image_version) showImage(state.image_version);
 }
 
 // ------------------------------------------------------------------ rendering
@@ -240,7 +344,8 @@ function render(snap) {
   $("fill").style.transform = `scaleX(${p && p.of ? p.n / p.of : 0})`;
   document.title = p ? `${p.n} / ${p.of} · Rollscan` : "Rollscan";
 
-  if (snap.image_version && $("shot").hidden) showImage(snap.image_version);
+  if (snap.live) watchLive();
+  else if (snap.image_version && $("shot").hidden) showImage(snap.image_version);
 }
 
 // ------------------------------------------------------------------ settings

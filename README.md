@@ -33,6 +33,7 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | Deck, legs, 35mm film bed, 35mm pressure frame, 35mm sprocket | Printed and assembled |
 | Electronics and firmware (stepper, servo, buttons) | Built and tested |
 | Camera control on a Fujifilm X-T5 (tethered over USB, from Arch Linux) | Tested |
+| Live view in the app on the X-T5 (about 20 frames a second, back after every shot) | Tested with the camera alone; **not yet during a scan** |
 | Frame detection and centering | Tested in a simulated scanner; not yet tuned on real negatives |
 | A full roll scanned end to end | Not yet done |
 | 120 parts (film bed, frames, O-ring roller) | Designed, **not printed or tested** |
@@ -66,7 +67,8 @@ it found between frames, the green line is the frame's center.*
 
 Choose your film and frame size, press **Test motor & servo** to check the hardware
 (no camera needed), **Calibrate** once, then **Start scan**. If a frame can't be found,
-the scan pauses and asks you to line it up with the arrows. Your settings are
+the scan pauses and asks you to line it up with the arrows. The window shows what the
+camera sees, live, with the gaps and the frame's center drawn on it. Your settings are
 remembered. The app runs on your computer only, in its own window.
 
 ## Build one
