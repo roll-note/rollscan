@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use crate::arduino::Arduino;
+use crate::arduino::{Arduino, Play};
 use crate::camera::{Camera, Gphoto2ShotCamera};
 use crate::centering::{Calibration, CenterResult, PitchTracker, ScanEvents, ScanJob, scan_strip};
 use crate::detect::{Detection, Status};
@@ -425,6 +425,12 @@ impl Session {
         Calibration::load(&self.cal_path).ok()
     }
 
+    /// What this rig loses between the motor and the film, if it was calibrated.
+    fn play(&self) -> Play {
+        self.calibration()
+            .map_or(Play::UNMEASURED, |cal| cal.play())
+    }
+
     pub fn snapshot(&self) -> Value {
         let settings = self.store.load();
         let format = settings.format();
@@ -671,7 +677,8 @@ impl Session {
     }
 
     // ------------------------------------------------------------------ moving the film
-    /// Move the film by hand: `size` is small, big or frame; `direction` 1 or -1.
+    /// Move the film by hand: `size` is small, big or frame; `direction` 1 or -1. Moved as a
+    /// scan moves it, so the film goes as far as asked whatever the rig loses on the way.
     pub fn move_film(&self, size: &str, direction: i64) -> std::result::Result<(), Refused> {
         let pitch = formats::by_name(&self.store.load().format()).map_or(0, |f| f.pitch_steps());
         let steps = match (size, direction) {
@@ -700,12 +707,13 @@ impl Session {
             }
             return Ok(());
         }
+        let play = self.play();
         self.set_state(State::Moving, "");
         let mut hardware = lock(&self.hardware);
         match hardware
             .arduino
             .as_mut()
-            .map(|arduino| arduino.move_steps(steps))
+            .map(|arduino| arduino.move_settled(steps, play))
         {
             Some(Err(e)) => {
                 self.stop.store(true, Ordering::SeqCst);
@@ -735,7 +743,7 @@ impl ScanEvents for ScanReport<'_> {
                 Ok(PauseAnswer::Shoot) => break true,
                 Ok(PauseAnswer::Stop) | Err(RecvTimeoutError::Disconnected) => break false,
                 Ok(PauseAnswer::Nudge(steps, done)) => {
-                    let moved = arduino.move_steps(steps);
+                    let moved = arduino.move_settled(steps, session.play());
                     if let Err(e) = &moved {
                         // the scan ends here; the page is told before the button's request returns
                         session.stop.store(true, Ordering::SeqCst);
@@ -1370,9 +1378,38 @@ pub(crate) mod tests {
         s.move_film("frame", -1).unwrap();
         s.move_film("big", 1).unwrap();
         let pitch = formats::by_name("6x7").unwrap().pitch_steps();
-        assert_eq!(rig.state().moves, [pitch, -pitch, pitch / 5]);
+        // backwards: further back by the take-up, then forwards again by as much
+        assert_eq!(rig.state().moves, [pitch, -pitch - 30, 30, pitch / 5]);
         assert_eq!(refusal(s.move_film("huge", 1)).1, "Unknown move");
         assert_eq!(refusal(s.move_film("small", 2)).1, "Unknown move");
+    }
+
+    #[test]
+    fn arrows_move_the_film_as_far_as_asked_on_a_rig_that_loses_steps() {
+        // Measured on the real scanner: 53 steps lost on turning round, 6 at the start of a
+        // move. A nudge of 20 steps backwards used to move nothing.
+        let rig = Rig::new(RigSpec {
+            slop: 53,
+            dead: 6,
+            ..Default::default()
+        });
+        let (s, dir) = session_with(&rig, Setup::default());
+        let measured = Calibration {
+            px_per_step: 0.5,
+            frame_width_px: Some(772.0),
+            format: Some("35mm".into()),
+            gap_px: None,
+            play_steps: Some(53),
+            dead_steps: Some(6),
+        };
+        measured.save(&dir.join("calibration.json")).unwrap();
+        s.move_film("big", 1).unwrap(); // the play is taken up forwards
+        let start = rig.state().film_pos;
+        s.move_film("small", -1).unwrap();
+        assert_eq!(rig.state().film_pos - start, -20.0);
+        s.move_film("small", 1).unwrap();
+        assert_eq!(rig.state().film_pos - start, 0.0);
+        assert_eq!(rig.state().moves[1..], [-20 - 79, 79, 20 + 6]);
     }
 
     #[test]

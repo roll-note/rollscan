@@ -923,7 +923,7 @@ mod tests {
                 .status,
             200
         );
-        assert_eq!(rig.state().moves, [-20]);
+        assert_eq!(rig.state().moves, [-50, 30]); // 20 back: further back, then forwards again
         assert_eq!(
             client
                 .post_json("/api/move", json!({ "size": "huge", "direction": 1 }))
