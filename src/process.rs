@@ -1,7 +1,7 @@
 //! Running the command-line tools the app leans on (gphoto2, and wslpath under WSL2).
 use std::ffi::OsString;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -36,10 +36,53 @@ fn search_path(path: Option<OsString>, macos: bool) -> Option<OsString> {
     std::env::join_paths(folders).ok()
 }
 
-pub fn run(argv: &[&str], timeout: Option<Duration>) -> io::Result<Output> {
-    let mut command = Command::new(argv[0]);
-    if let Some(path) = search_path(std::env::var_os("PATH"), cfg!(target_os = "macos")) {
+/// A list of folders (PATH, LD_LIBRARY_PATH) without the ones inside `appdir`.
+fn outside(folders: OsString, appdir: &Path) -> OsString {
+    let kept = std::env::split_paths(&folders).filter(|folder| !folder.starts_with(appdir));
+    std::env::join_paths(kept).unwrap_or(folders)
+}
+
+/// A command as the app starts every one of them: found where the user's own would be,
+/// and using the system's libraries.
+///
+/// An AppImage runs with its own folders of programs and libraries in front of the
+/// system's. That is for the app alone: gphoto2 or the file manager must not load them.
+pub fn command(program: &str) -> Command {
+    let mut command = Command::new(program);
+    let appdir = std::env::var_os("APPDIR")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from);
+    let system = |name: &str| {
+        let folders = std::env::var_os(name)?;
+        Some(
+            appdir
+                .as_deref()
+                .map_or(folders.clone(), |appdir| outside(folders, appdir)),
+        )
+    };
+    if let Some(path) = search_path(system("PATH"), cfg!(target_os = "macos")) {
         command.env("PATH", path);
+    }
+    match system("LD_LIBRARY_PATH") {
+        Some(folders) if !folders.is_empty() => command.env("LD_LIBRARY_PATH", folders),
+        _ => command.env_remove("LD_LIBRARY_PATH"),
+    };
+    command
+}
+
+pub fn run(argv: &[&str], timeout: Option<Duration>) -> io::Result<Output> {
+    run_in(None, argv, timeout)
+}
+
+/// Runs a command started in `folder` (or where the app itself was started).
+pub fn run_in(
+    folder: Option<&Path>,
+    argv: &[&str],
+    timeout: Option<Duration>,
+) -> io::Result<Output> {
+    let mut command = command(argv[0]);
+    if let Some(folder) = folder {
+        command.current_dir(folder);
     }
     let mut child = command
         .args(&argv[1..])
@@ -105,6 +148,23 @@ mod tests {
             .unwrap();
         assert_eq!(err.kind(), io::ErrorKind::TimedOut);
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn a_command_can_be_started_in_a_folder() {
+        let folder = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+        let out = run_in(Some(&folder), &["pwd"], None).unwrap();
+        assert_eq!(Path::new(out.stdout.trim()), folder);
+    }
+
+    #[test]
+    fn an_appimage_keeps_its_folders_to_itself() {
+        let appdir = Path::new("/tmp/.mount_Film");
+        let folders =
+            OsString::from("/tmp/.mount_Film/usr/lib/:/tmp/.mount_Film/lib/:/opt/lib:/usr/lib");
+        assert_eq!(outside(folders, appdir), "/opt/lib:/usr/lib");
+        assert_eq!(outside("/tmp/.mount_Film/usr/lib/".into(), appdir), "");
+        assert_eq!(outside("/usr/bin:/bin".into(), appdir), "/usr/bin:/bin");
     }
 
     #[test]

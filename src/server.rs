@@ -381,7 +381,7 @@ async fn open_folder(State(app): State<App>) -> Response {
         std::fs::create_dir_all(&out).map_err(Error::Io)?;
         let argv =
             folders::open_folder_command(&out, cfg!(target_os = "macos"), app.wsl, &process::run)?;
-        std::process::Command::new(&argv[0])
+        process::command(&argv[0])
             .args(&argv[1..])
             .spawn()
             .map_err(Error::Io)?;

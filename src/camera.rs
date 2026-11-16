@@ -64,7 +64,13 @@ pub struct Gphoto2Camera {
 
 impl Gphoto2Camera {
     pub fn new() -> Result<Self> {
-        Ok(Self::with(Box::new(process::run), make_tmp_dir()?))
+        let tmp = make_tmp_dir()?;
+        // gphoto2 downloads each file into the folder it was started in, then moves it to
+        // its name. Started in a folder it can't write to (an app opened from a menu, or an
+        // AppImage, often is), it says "Saving file as...", saves nothing, and exits 0.
+        let folder = tmp.clone();
+        let run = move |argv: &[&str], timeout| process::run_in(Some(&folder), argv, timeout);
+        Ok(Self::with(Box::new(run), tmp))
     }
 
     /// With another way of running gphoto2 (tests have no camera) and a folder to work in.
