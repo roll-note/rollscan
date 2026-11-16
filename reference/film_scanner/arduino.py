@@ -32,14 +32,19 @@ class Arduino:
             # anything else is noise: skip it
         self.position += steps
 
-    def move_settled(self, steps: int, backlash: int) -> None:
-        """Move so the last motion is always forwards, taking up gear backlash the same
-        way every time. Net movement is still `steps`."""
+    def move_settled(self, steps: int, backlash: int, dead_start: int = 0) -> None:
+        """Move the film by `steps`, so that the last motion is always forwards and what the
+        rig loses on the way is made up for. Backwards: go back further by `backlash`, then
+        come forwards by as much (what is lost turning round is lost twice and cancels out).
+        Forwards: the first `dead_start` steps of a move don't move the film, so that many
+        are added. `position` counts what the film was asked to move."""
+        target = self.position + steps
         if steps < 0:
             self.move(steps - backlash)
             self.move(backlash)
-        else:
-            self.move(steps)
+        elif steps > 0:
+            self.move(steps + dead_start)
+        self.position = target
 
     def close(self) -> None:
         self._serial.close()

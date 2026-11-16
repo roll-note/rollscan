@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use super::synth::strip_sized;
+use super::synth::{Rng, strip_sized};
 use crate::arduino::Arduino;
 use crate::camera::Camera;
 use crate::devices::Port;
@@ -19,6 +19,7 @@ pub struct RigSpec {
     pub n_frames: usize,
     pub start_offset_px: f64,
     pub slop: i64,
+    pub dead: i64, // steps lost at the start of a move in the same direction as the last
     pub width: usize,
     pub height: usize,
     pub undetectable: &'static [usize],
@@ -34,6 +35,7 @@ impl Default for RigSpec {
             n_frames: 3,
             start_offset_px: 0.0,
             slop: 6,
+            dead: 0,
             width: 1024,
             height: 768,
             undetectable: &[],
@@ -51,6 +53,7 @@ pub struct RigState {
     pub frame_px: f64,
     pub n_frames: usize,
     pub slop: i64,
+    pub dead: i64,
     pub w: usize,
     pub h: usize,
     pub undetectable: HashSet<usize>,
@@ -94,15 +97,16 @@ impl RigState {
 
     pub fn render(&self) -> Gray {
         let w = self.w as f64;
-        let mut visible: Vec<(f64, f64)> = (0..self.n_frames)
+        let mut visible: Vec<(usize, f64, f64)> = (0..self.n_frames)
             .filter(|k| !self.blank.contains(k))
             .map(|k| {
                 (
+                    k,
                     self.frame_x(k) - self.frame_px / 2.0,
                     self.frame_x(k) + self.frame_px / 2.0,
                 )
             })
-            .filter(|f| f.1 > 0.0 && f.0 < w)
+            .filter(|f| f.2 > 0.0 && f.1 < w)
             .collect();
         if visible.is_empty() {
             return strip_sized(self.w, self.h, &[(0, self.w as i64)]); // past the end of the strip
@@ -112,10 +116,10 @@ impl RigState {
         {
             return strip_sized(self.w, self.h, &[]); // no gap to be seen
         }
-        visible.sort_by(|a, b| a.0.total_cmp(&b.0));
+        visible.sort_by(|a, b| a.1.total_cmp(&b.1));
         let round = |x: f64| x.round_ties_even() as i64;
         let (mut gaps, mut x) = (Vec::new(), 0.0);
-        for (x0, x1) in visible {
+        for &(_, x0, x1) in &visible {
             if x0 > x {
                 gaps.push((round(x), round(x0)));
             }
@@ -124,19 +128,43 @@ impl RigState {
         if x < w {
             gaps.push((round(x), self.w as i64));
         }
-        strip_sized(self.w, self.h, &gaps)
+        let mut img = strip_sized(self.w, self.h, &gaps);
+        // Each frame has a picture of its own, which moves with the film (the strip's own
+        // texture stays put in the image).
+        let (r0, r1) = (
+            (0.15 * self.h as f64) as usize,
+            (0.85 * self.h as f64) as usize,
+        );
+        for &(k, x0, x1) in &visible {
+            let mut rng = Rng::new(1000 + k as u64);
+            let across = self.frame_px as usize / 32 + 2;
+            let blocks: Vec<f32> = (0..across * (self.h / 32 + 2))
+                .map(|_| (0.2 + 0.5 * rng.uniform()) as f32)
+                .collect();
+            let (left, cols) = (
+                round(x0),
+                round(x0).max(0) as usize..(round(x1).max(0) as usize).min(self.w),
+            );
+            let mut grain = Rng::new(k as u64);
+            img.fill(r0..r1, cols.clone(), |_| 0.0);
+            for y in r0..r1 {
+                for x in cols.clone() {
+                    let block = blocks[(y / 32) * across + (x as i64 - left) as usize / 32];
+                    img.px[y * self.w + x] = (block + grain.normal(0.0, 0.008)).clamp(0.0, 1.0);
+                }
+            }
+        }
+        img
     }
 
-    /// A motor that loses `slop` steps whenever it reverses, like the 28BYJ-48 gearbox.
+    /// A motor that loses `slop` steps whenever it reverses, like the 28BYJ-48 gearbox, and
+    /// `dead` steps at the start of any other move, as the real scanner does.
     fn turn(&mut self, steps: i64) {
         let dir = steps.signum();
         let reversed = self.last_dir != 0 && dir != self.last_dir;
         self.last_dir = dir;
-        self.film_pos += (if reversed {
-            steps - dir * self.slop
-        } else {
-            steps
-        }) as f64;
+        let lost = (if reversed { self.slop } else { self.dead }).min(steps.abs());
+        self.film_pos += (steps - dir * lost) as f64;
         self.moves.push(steps);
     }
 }
@@ -155,6 +183,7 @@ impl Rig {
             frame_px: spec.frame_px,
             n_frames: spec.n_frames,
             slop: spec.slop,
+            dead: spec.dead,
             w: spec.width,
             h: spec.height,
             undetectable: spec.undetectable.iter().copied().collect(),

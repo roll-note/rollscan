@@ -18,6 +18,7 @@ class Calibration:
     format: str | None = None             # the format it was made for (35mm, 6x7...)
     gap_px: float | None = None           # width of the gap between two frames in the preview
     play_steps: int | None = None         # steps the motor turns before the film follows, on reversing
+    dead_steps: int | None = None         # ...and at the start of a move in the same direction as the last
 
     def save(self, path: Path) -> None:
         path = Path(path)

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
 
-use crate::arduino::Arduino;
+use crate::arduino::{Arduino, Play};
 use crate::camera::{Camera, Gphoto2ShotCamera};
 use crate::centering::{Calibration, PitchTracker, ScanEvents, ScanJob, scan_strip};
 use crate::detect::Polarity;
@@ -244,8 +244,10 @@ fn run_command(
             let saved = cli.cal_path.display();
             writeln!(
                 cli.out,
-                "Saved {saved}: {:.4} px/step, frame width {width} px, play {} steps",
+                "Saved {saved}: {:.4} px/step, frame width {width} px, \
+                 {} steps lost at the start of a move, {} on turning round",
                 cal.px_per_step,
+                cal.dead_steps.unwrap_or(0),
                 cal.play_steps.unwrap_or(0)
             )?;
         }
@@ -280,7 +282,10 @@ fn run_command(
                 out_dir: out,
                 name,
                 polarity,
-                backlash: args.backlash.unwrap_or(cal.backlash()),
+                play: Play {
+                    backlash: args.backlash.unwrap_or(cal.play().backlash),
+                    ..cal.play()
+                },
                 start: *start,
             };
             let mut tracker = PitchTracker::new(format.pitch_steps());
@@ -344,6 +349,7 @@ mod tests {
             format: None,
             gap_px: None,
             play_steps: None,
+            dead_steps: None,
         }
         .save(&cal)
         .unwrap();
@@ -410,7 +416,11 @@ mod tests {
             out.starts_with(&format!("Saved {}: 0.5", cal.display())),
             "{out}"
         );
-        assert!(out.trim_end().ends_with(" px, play 6 steps"), "{out}");
+        assert!(
+            out.trim_end()
+                .ends_with(" px, 0 steps lost at the start of a move, 6 on turning round"),
+            "{out}"
+        );
     }
 
     #[test]
@@ -431,7 +441,7 @@ mod tests {
             Calibration::load(&cal).unwrap().format.as_deref(),
             Some("6x6")
         );
-        assert_eq!(rig.state().moves, [100, 100, -100, -100, 100]); // take up, measure, come back, take up
+        assert_eq!(rig.state().moves, [100, 100, 300, -100, -436, 30]); // take up, near, far, back, and home again
     }
 
     #[test]

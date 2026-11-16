@@ -576,8 +576,10 @@ impl Session {
                     .frame_width_px
                     .map_or(String::new(), |w| format!(", frames {w:.0} px wide"));
                 self.log(&format!(
-                    "Calibrated for {format}: {:.3} px per motor step{width}, play {} steps.",
+                    "Calibrated for {format}: {:.3} px per motor step{width}. \
+                     The rig loses {} steps at the start of a move and {} on turning round.",
                     cal.px_per_step,
+                    cal.dead_steps.unwrap_or(0),
                     cal.play_steps.unwrap_or(0)
                 ));
             }
@@ -609,7 +611,7 @@ impl Session {
                     out_dir: &out,
                     name: &s.name,
                     polarity: s.polarity,
-                    backlash: cal.backlash(),
+                    play: cal.play(),
                     start: s.start,
                 };
                 let mut tracker = PitchTracker::new(format.pitch_steps());
@@ -839,6 +841,7 @@ pub(crate) mod tests {
                 format: Some(format.into()),
                 gap_px: None,
                 play_steps: None,
+                dead_steps: None,
             };
             cal.save(&cal_path).unwrap();
         }
@@ -1030,7 +1033,7 @@ pub(crate) mod tests {
             .collect();
         assert!(
             texts.contains(&json!(
-                "Calibrated for 35mm: 0.500 px per motor step, frames 772 px wide, play 6 steps."
+                "Calibrated for 35mm: 0.500 px per motor step, frames 772 px wide. The rig loses 0 steps at the start of a move and 6 on turning round."
             )),
             "{texts:?}"
         );

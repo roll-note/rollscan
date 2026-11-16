@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::arduino::{Arduino, BACKLASH};
+use crate::arduino::{Arduino, BACKLASH, Play};
 use crate::camera::Camera;
 use crate::detect::{Detection, Polarity, Status, detect_frame};
 use crate::formats::Format;
@@ -20,14 +20,20 @@ pub struct Calibration {
     pub gap_px: Option<f64>, // width of the gap between two frames in the preview
     #[serde(default)]
     pub play_steps: Option<i64>, // steps the motor turns before the film follows, on reversing
+    #[serde(default)]
+    pub dead_steps: Option<i64>, // ...and at the start of a move in the same direction as the last
 }
 
 impl Calibration {
-    /// How far a move backwards overshoots before coming forwards again, so the play in the
-    /// gears and the sprocket is taken up: half as much again as the play measured.
-    pub fn backlash(&self) -> i64 {
-        self.play_steps
-            .map_or(BACKLASH, |play| (play * 3 / 2).max(BACKLASH))
+    /// What this rig loses between the motor and the film. A move backwards overshoots by
+    /// half as much again as the play measured.
+    pub fn play(&self) -> Play {
+        Play {
+            backlash: self
+                .play_steps
+                .map_or(BACKLASH, |play| (play * 3 / 2).max(BACKLASH)),
+            dead_start: self.dead_steps.unwrap_or(0),
+        }
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -73,7 +79,7 @@ pub fn center_frame(
     arduino: &mut Arduino,
     cal: &Calibration,
     polarity: Polarity,
-    backlash: i64,
+    play: Play,
 ) -> Result<CenterResult> {
     let mut corrections = 0;
     loop {
@@ -88,10 +94,7 @@ pub fn center_frame(
                 CenterStatus::Uncertain
             }
             _ => {
-                arduino.move_settled(
-                    (-offset / cal.px_per_step).round_ties_even() as i64,
-                    backlash,
-                )?;
+                arduino.move_settled((-offset / cal.px_per_step).round_ties_even() as i64, play)?;
                 corrections += 1;
                 continue;
             }
@@ -150,7 +153,7 @@ pub struct ScanJob<'a> {
     pub out_dir: &'a Path,
     pub name: &'a str,
     pub polarity: Polarity,
-    pub backlash: i64,
+    pub play: Play,
     pub start: u32, // number of the first file
 }
 
@@ -192,9 +195,9 @@ pub fn scan_strip(
         }
         if let Some(last) = last_pos {
             let target = last + tracker.next_steps() * (1 + skipped);
-            arduino.move_settled(target - arduino.position, job.backlash)?;
+            arduino.move_settled(target - arduino.position, job.play)?;
         }
-        let result = center_frame(camera, arduino, job.cal, job.polarity, job.backlash)?;
+        let result = center_frame(camera, arduino, job.cal, job.polarity, job.play)?;
         if arduino.clicks != clicks {
             clicks = arduino.clicks;
             events.log(
@@ -278,6 +281,7 @@ mod tests {
             format: None,
             gap_px: None,
             play_steps: None,
+            dead_steps: None,
         }
     }
 
@@ -291,7 +295,7 @@ mod tests {
             &mut rig.arduino,
             &default_cal(),
             Negative,
-            30,
+            Play::UNMEASURED,
         )
         .unwrap()
     }
@@ -389,6 +393,7 @@ mod tests {
             format: Some("6x7".into()),
             gap_px: None,
             play_steps: None,
+            dead_steps: None,
         };
         assert_eq!(Calibration::load(&path).unwrap(), expected);
         std::fs::write(&path, "{\"px_per_step\": 0.5}").unwrap();
@@ -463,7 +468,7 @@ mod tests {
                 out_dir: &out_dir,
                 name: "roll",
                 polarity: Negative,
-                backlash: self.cal.backlash(),
+                play: self.cal.play(),
                 start: self.start,
             };
             let paths = scan_strip(
@@ -529,6 +534,7 @@ mod tests {
         // by default: calibration measures it, and backward corrections overshoot by more.
         let mut rig = Rig::new(RigSpec {
             slop: 45,
+            dead: 14,
             pitch_steps: 1660,
             n_frames: 4,
             start_offset_px: -60.0,
@@ -536,9 +542,16 @@ mod tests {
         });
         let known = Calibration {
             play_steps: Some(45),
+            dead_steps: Some(14),
             ..default_cal()
         };
-        assert_eq!(known.backlash(), 67);
+        assert_eq!(
+            known.play(),
+            Play {
+                backlash: 67,
+                dead_start: 14
+            }
+        );
         let mut scan = Scan {
             cal: known,
             ..Scan::of(4)

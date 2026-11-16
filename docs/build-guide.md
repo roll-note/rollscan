@@ -228,9 +228,11 @@ film-scanner calibrate
 film-scanner preview
 ```
 
-`calibrate` shoots, moves the film 200 steps and shoots again, then moves it back and
-shoots a third time to measure the play between the motor and the film. It saves the
-result to `~/.config/film-scanner/calibration.json`. `preview` shoots once and saves
+`calibrate` takes four shots: it moves the film 200 steps, then 600 more, then 200 back.
+The two moves forwards give the scale, and what the rig loses at the start of every move
+(the difference between them doesn't depend on that loss); the move back gives the play on
+turning round. It saves the result to `~/.config/film-scanner/calibration.json` and brings
+the film back to about where it was. `preview` shoots once and saves
 `preview.png`: the gaps the frame was placed by are outlined in red (other bright bands it
 looked at, faintly), and the frame's edges and center are green lines. The white line is
 the image center.

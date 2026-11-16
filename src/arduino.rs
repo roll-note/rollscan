@@ -15,6 +15,23 @@ pub const BOOT_WAIT: Duration = Duration::from_secs(2);
 pub const BACKLASH: i64 = 30; // gear backlash take-up, steps, when the play hasn't been measured
 pub const TAKE_UP_STEPS: i64 = 100; // a move forwards longer than any play, to start from a known state
 
+/// What a rig loses between the motor and the film, as calibration measured it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Play {
+    /// How far a move backwards overshoots before coming forwards again.
+    pub backlash: i64,
+    /// Steps at the start of a move forwards that don't move the film.
+    pub dead_start: i64,
+}
+
+impl Play {
+    /// For a rig that hasn't been measured.
+    pub const UNMEASURED: Play = Play {
+        backlash: BACKLASH,
+        dead_start: 0,
+    };
+}
+
 pub struct Arduino {
     serial: Box<dyn Serial>,
     pub position: i64, // total steps moved since connecting
@@ -65,15 +82,26 @@ impl Arduino {
         Ok(())
     }
 
-    /// Move so the last motion is always forwards, taking up gear backlash the same
-    /// way every time. Net movement is still `steps`.
-    pub fn move_settled(&mut self, steps: i64, backlash: i64) -> Result<()> {
+    /// Move the film by `steps`, so that the last motion is always forwards and what the
+    /// rig loses on the way is made up for:
+    ///
+    /// - backwards: go back further by `play.backlash` (more than the play in the gears and
+    ///   the sprocket), then come forwards by as much. What is lost turning round is lost
+    ///   twice, once each way, and cancels out;
+    /// - forwards: the first `play.dead_start` steps of a move don't move the film, so that
+    ///   many are added.
+    ///
+    /// `position` counts what the film was asked to move, not what the motor turned.
+    pub fn move_settled(&mut self, steps: i64, play: Play) -> Result<()> {
+        let target = self.position + steps;
         if steps < 0 {
-            self.move_steps(steps - backlash)?;
-            self.move_steps(backlash)
-        } else {
-            self.move_steps(steps)
+            self.move_steps(steps - play.backlash)?;
+            self.move_steps(play.backlash)?;
+        } else if steps > 0 {
+            self.move_steps(steps + play.dead_start)?;
         }
+        self.position = target;
+        Ok(())
     }
 
     /// One line, newline included. Whatever arrived before a timeout; empty if nothing did.
@@ -175,7 +203,7 @@ mod tests {
     #[test]
     fn backward_correction_finishes_forward() {
         let (mut a, written) = link("OK\r\nOK\r\n");
-        a.move_settled(-25, 30).unwrap();
+        a.move_settled(-25, Play::UNMEASURED).unwrap();
         assert_eq!(*written.lock().unwrap(), ["M-55\n", "M30\n"]);
         assert_eq!(a.position, -25);
     }
@@ -183,15 +211,28 @@ mod tests {
     #[test]
     fn forward_correction_single_move() {
         let (mut a, written) = link("OK\r\n");
-        a.move_settled(12, 30).unwrap();
+        a.move_settled(12, Play::UNMEASURED).unwrap();
         assert_eq!(*written.lock().unwrap(), ["M12\n"]);
+    }
+
+    #[test]
+    fn a_measured_rig_gets_its_lost_steps_back() {
+        let (mut a, written) = link("OK\r\nOK\r\nOK\r\n");
+        let play = Play {
+            backlash: 67,
+            dead_start: 14,
+        };
+        a.move_settled(12, play).unwrap();
+        a.move_settled(-25, play).unwrap();
+        assert_eq!(*written.lock().unwrap(), ["M26\n", "M-92\n", "M67\n"]);
+        assert_eq!(a.position, -13); // what the film was asked to move
     }
 
     #[test]
     fn zero_move_sends_nothing() {
         let (mut a, written) = link("");
         a.move_steps(0).unwrap();
-        a.move_settled(0, 30).unwrap();
+        a.move_settled(0, Play::UNMEASURED).unwrap();
         assert!(written.lock().unwrap().is_empty());
         assert_eq!(a.position, 0);
     }
