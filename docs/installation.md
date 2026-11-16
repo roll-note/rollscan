@@ -15,7 +15,7 @@ or the **[Arduino IDE](https://www.arduino.cc/en/software)**.
 | [Windows](#windows-through-wsl2) | the `.deb`, inside WSL2 | **Untested**: never run |
 
 Download the files from the project's
-[releases page](https://forgejo.eliottbidault.fr/eliott/film-scanner/releases), or
+[releases page](https://forgejo.eliottbidault.fr/eliott/rollscan/releases), or
 [build them yourself](#building-it-yourself).
 
 ---
@@ -186,8 +186,8 @@ sudo apt install libwebkit2gtk-4.1-dev build-essential    # Debian / Ubuntu
 Then, from a clone of this repository:
 
 ```bash
-git clone https://forgejo.eliottbidault.fr/eliott/film-scanner.git
-cd film-scanner
+git clone https://forgejo.eliottbidault.fr/eliott/rollscan.git
+cd rollscan
 cargo test                   # optional: runs the tests, no hardware needed
 cargo run                    # the app, from the clone
 cargo install tauri-cli --version "^2" --locked

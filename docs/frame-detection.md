@@ -35,8 +35,7 @@ means the frame is left of center, **positive** means right.
 
 ## 2. Getting a picture to analyse
 
-The camera takes a **real shot**: the live view is shown in the app, but frames aren't
-centered from it yet (see [why not live view](how-it-works.md#shooting-why-not-live-view)).
+The camera takes a **real shot** (see [why not live view](how-it-works.md#shooting-why-not-live-view)).
 `Gphoto2ShotCamera::preview()` in [`camera.rs`](../src/camera.rs), with
 [`image.rs`](../src/image.rs), then:
 

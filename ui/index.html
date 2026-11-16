@@ -116,8 +116,6 @@
   <main class="stage" id="viewer" tabindex="-1">
     <div class="canvas">
       <img id="shot" alt="The latest shot, with the gaps between frames outlined and the frame's center marked" hidden>
-      <canvas id="live" role="img" aria-label="What the camera sees, live, with the gaps between frames outlined and the frame's center marked" hidden></canvas>
-      <p class="live-note" id="live-note" role="status" hidden></p>
       <div class="empty" id="empty">
         <svg aria-hidden="true" class="icon icon-lg"><use href="#i-shot"/></svg>
         <p>Load a strip, then check the framing to see what the camera sees.</p>
@@ -131,7 +129,6 @@
         </div>
       </div>
     </div>
-    <p class="live-status" id="live-status" aria-live="off" hidden></p>
     <p class="legend" id="legend" hidden>
       <span class="key key-gap"></span>Gaps between frames
       <span class="key key-center"></span>Frame center
