@@ -71,6 +71,14 @@ over USB.
 This is also why the scanner doesn't use the camera's live view: on the X-T5 it stops
 working after the first capture. See [how it works](how-it-works.md#shooting-why-not-live-view).
 
+### "The camera refused to take the picture"
+
+In USB tether mode the X-T5 keeps every shot in its own memory until the computer deletes
+it, and refuses to shoot once about 12 RAW+JPEG pairs have piled up there. The scanner
+deletes each shot from the camera after downloading it, so this shouldn't happen during a
+scan. If it does (shots left over from another program, say), unplug the camera's USB cable
+for a few seconds to empty that memory, then press Refresh.
+
 ### "The camera saved no JPEG"
 
 The scanner analyses the JPEG of each shot. Set image quality to RAW+JPEG (or JPEG).

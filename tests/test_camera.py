@@ -11,13 +11,14 @@ from film_scanner.camera import CameraError, Gphoto2Camera, Gphoto2ShotCamera
 class FakeRunner:
     """Stands in for subprocess.run: records argv, writes what gphoto2 would write."""
 
-    def __init__(self, returncode=0, stderr="", outputs=(".jpg",), stdout="", size=(1024, 768)):
+    def __init__(self, returncode=0, stderr="", outputs=(".jpg",), stdout="", size=(1024, 768),
+                 write_on_error=False):
         self.calls, self.returncode, self.stderr, self.outputs = [], returncode, stderr, outputs
-        self.stdout, self.size = stdout, size
+        self.stdout, self.size, self.write_on_error = stdout, size, write_on_error
 
     def __call__(self, argv, **kw):
         self.calls.append(argv)
-        if self.returncode == 0 and "--filename" in argv:
+        if (self.returncode == 0 or self.write_on_error) and "--filename" in argv:
             name = Path(argv[argv.index("--filename") + 1])
             if "--capture-preview" in argv:      # real gphoto2 adds a thumb_ prefix to previews
                 name = name.with_name("thumb_" + name.name)
@@ -60,10 +61,29 @@ def test_preview_never_reads_a_stale_image(tmp_path):
         cam.preview()
 
 
-def test_capture_keeps_files_on_the_card(tmp_path):
+def test_capture_deletes_the_shot_from_the_camera(tmp_path):
+    # In USB tether mode the X-T5 holds every shot in its own memory until it is deleted,
+    # and refuses to shoot (0xa002) once about 12 RAW+JPEG pairs have piled up there.
     run = FakeRunner(outputs=(".raf", ".jpg"))
     Gphoto2Camera(runner=run, tmp_dir=tmp_path).capture(tmp_path / "roll_01")
-    assert "--keep" in run.calls[-1]
+    assert "--keep" not in run.calls[-1]
+
+
+def test_capture_keeps_the_download_when_deleting_from_the_camera_fails(tmp_path):
+    run = FakeRunner(returncode=1, outputs=(".raf", ".jpg"), write_on_error=True,
+                     stderr="*** Error (-1: 'Unspecified error') ***")
+    files = Gphoto2Camera(runner=run, tmp_dir=tmp_path).capture(tmp_path / "roll_01")
+    assert sorted(f.name for f in files) == ["roll_01.jpg", "roll_01.raf"]
+
+
+CAPTURE_REFUSED = "*** Error ***\n(null)\nERROR: Could not capture image.\nERROR: Could not capture.\n"
+
+
+def test_capture_refused_by_the_camera_says_so(tmp_path):
+    # gphoto2 exits 0 when the camera refuses to shoot: only its output tells
+    run = FakeRunner(outputs=(), stderr=CAPTURE_REFUSED)
+    with pytest.raises(CameraError, match="refused to take the picture"):
+        Gphoto2Camera(runner=run, tmp_dir=tmp_path).capture(tmp_path / "roll_01")
 
 
 def test_capture_without_files_raises(tmp_path):

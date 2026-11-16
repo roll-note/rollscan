@@ -52,15 +52,25 @@ class Gphoto2Camera:
         raise CameraError("gphoto2 reported success but saved no preview image")
 
     def capture(self, stem: Path) -> list[Path]:
-        """Shoot and download (RAW + JPEG on the X-T5). --keep leaves a copy on the card:
-        without it gphoto2 tries to delete the shot from the card and can fail doing so."""
+        """Shoot, download (RAW + JPEG on the X-T5) and delete the shot from the camera.
+
+        In USB tether mode the X-T5 holds every shot in its own memory until the computer
+        deletes it, and refuses to shoot (0xa002) once about 12 RAW+JPEG pairs pile up.
+        Unplugging it empties that memory."""
         stem = Path(stem)
-        self._run("--capture-image-and-download", "--keep", "--filename", f"{stem}.%C",
-                  "--force-overwrite")
+        argv = ["gphoto2", "--capture-image-and-download", "--filename", f"{stem}.%C",
+                "--force-overwrite"]
+        p = self._run_proc(argv, capture_output=True, text=True)
         files = sorted(stem.parent.glob(f"{stem.name}.*"))
-        if not files:
-            raise CameraError(f"gphoto2 reported success but no file was saved for {stem.name}")
-        return files
+        if files:
+            return files                  # downloaded: a failed delete afterwards doesn't matter
+        output = f"{p.stderr or ''}\n{p.stdout or ''}".strip()
+        if "Could not capture" in output:   # gphoto2 still exits 0 when the camera refuses
+            raise CameraError("The camera refused to take the picture. Unplug its USB cable for "
+                              "a few seconds (that empties its memory), then press Refresh.")
+        if p.returncode != 0:
+            raise CameraError(f"{' '.join(argv)} failed: {output}")
+        raise CameraError(f"gphoto2 reported success but no file was saved for {stem.name}")
 
     def close(self) -> None:
         pass
