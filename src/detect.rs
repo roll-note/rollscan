@@ -228,6 +228,9 @@ pub fn detect_frame(
     // The same, but not seen: worked out from the edge on the other side of a gap. Only
     // ever good for a lone reading, and nothing is worked out from these in turn.
     let (mut unseen_lefts, mut unseen_rights): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
+    // And the surest: the two edges of a gap seen from both sides, dense picture a gap's
+    // width apart. A lone reading from one of these outweighs the others.
+    let (mut sure_lefts, mut sure_rights): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
     for &(s, e) in &gaps {
         // Where dense picture borders a run, a frame ends or starts: this one. Or, if the
         // run is wider than any real gap (a gap merged with picture as clear as the base, or
@@ -271,6 +274,10 @@ pub fn detect_frame(
             gap_px.is_some_and(|gap| ((to - from) as f64 - gap).abs() <= GAP_TOLERANCE * gap)
         };
         match (before, after) {
+            (Some(x0), Some(x1)) if is_gap(x0, x1) => {
+                sure_rights.push(x0 as f64);
+                sure_lefts.push(x1 as f64);
+            }
             (Some(x), None) if is_gap(x, e) => unseen_lefts.push(e as f64),
             (None, Some(x)) if is_gap(s, x) => unseen_rights.push(s as f64),
             _ => {}
@@ -309,9 +316,12 @@ pub fn detect_frame(
             .filter(|offset| offset.abs() <= near)
             .collect()
     };
-    lefts.extend(unseen_lefts);
-    rights.extend(unseen_rights);
-    let readings = near_center(&lefts, &rights);
+    let mut readings = near_center(&sure_lefts, &sure_rights);
+    if readings.is_empty() {
+        lefts.extend(unseen_lefts);
+        rights.extend(unseen_rights);
+        readings = near_center(&lefts, &rights);
+    }
     let min = readings.iter().copied().fold(f64::INFINITY, f64::min);
     let max = readings.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if !readings.is_empty() && max - min <= LONE_GAP_AGREEMENT * width {
@@ -609,6 +619,20 @@ mod tests {
         let d = detect_frame(&img, Negative, Some(700.0), Some(40.0));
         assert_eq!(d.gaps, [(100, 140)]);
         assert_eq!(d.status, Status::None);
+    }
+
+    #[test]
+    fn gap_seen_from_both_sides_outweighs_a_lone_edge_inside_the_picture() {
+        // Seen on a real thin negative: the left gap has dense picture on both sides, a gap's
+        // width apart. Further right the picture turns as clear as the base and stays so up
+        // to the window's edge: where it turns clear looks like a frame's end, and says the
+        // frame is somewhere else. The gap is believed.
+        let mut img = strip_1024(&[(100, 140), (780, 900)]);
+        img.fill(0..768, 900..1024, |_| 0.0);
+        let d = detect_frame(&img, Negative, Some(700.0), Some(40.0));
+        assert_eq!(d.gaps, [(100, 140), (780, 900)]);
+        assert_eq!(d.status, Status::Partial);
+        assert!(close(d.offset_px, 140.0 + 350.0 - 512.0, 1.0));
     }
 
     #[test]
