@@ -28,6 +28,9 @@ pub struct RigSpec {
     /// The camera saves a real JPEG for each shot, with the film this many pixels from
     /// where its previews show it.
     pub shot_shift_px: Option<f64>,
+    /// The rows the pressure frame's window shows, the rest being black. `None`: the film
+    /// fills the picture from top to bottom.
+    pub window_rows: Option<(usize, usize)>,
 }
 
 impl Default for RigSpec {
@@ -46,6 +49,7 @@ impl Default for RigSpec {
             blank: &[],
             live: false,
             shot_shift_px: None,
+            window_rows: None,
         }
     }
 }
@@ -95,6 +99,7 @@ pub struct RigState {
     last_dir: i64,
     pub live: Option<Live>,         // the camera's live view, when it has one
     pub shot_shift_px: Option<f64>, // shots are real JPEGs, this far from what previews show
+    pub window_rows: Option<(usize, usize)>, // the rows the pressure frame's window shows
 }
 
 impl RigState {
@@ -128,7 +133,17 @@ impl RigState {
         self.off_center(self.nearest())
     }
 
+    /// The film as the camera sees it, through the pressure frame's window.
     pub fn render(&self) -> Gray {
+        let mut img = self.film();
+        if let Some((top, bottom)) = self.window_rows {
+            img.fill(0..top, 0..self.w, |_| 0.01);
+            img.fill(bottom..self.h, 0..self.w, |_| 0.01);
+        }
+        img
+    }
+
+    fn film(&self) -> Gray {
         let w = self.w as f64;
         let mut visible: Vec<(usize, f64, f64)> = (0..self.n_frames)
             .filter(|k| !self.blank.contains(k))
@@ -239,6 +254,7 @@ impl Rig {
             last_dir: 0,
             live: spec.live.then(Live::default),
             shot_shift_px: spec.shot_shift_px,
+            window_rows: spec.window_rows,
         }));
         state.lock().unwrap().show_live();
         Rig {

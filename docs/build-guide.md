@@ -224,7 +224,10 @@ Calibration measures how far the picture moves for each motor step. Do it once, 
 again whenever you change the lens, the camera height or the magnification.
 
 Load a strip with a frame roughly centered, choose your film and frame size in the
-app, and press **Calibrate**. The live view shows what the scanner finds at any time;
+app, and press **Calibrate**. Have the whole height of the window in the picture, with
+black above and below it: the calibration reads the size of a frame off the height of
+the film it sees, which works because the window of the printed pressure frame is exactly
+as tall as a frame. With a pressure frame of your own, make its window that tall too. The live view shows what the scanner finds at any time;
 **Check framing** looks once the film is at rest and writes where it found the frame in
 the activity list. A calibration belongs to one format: the app tells you when the format you picked needs a
 new one.

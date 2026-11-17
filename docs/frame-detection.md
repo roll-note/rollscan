@@ -322,20 +322,46 @@ center isn't the same one in both, and on a thin negative it may not be a frame 
 ### Frame and gap width
 
 The calibration also stores `frame_width_px` and `gap_px`, which steps 7 and 8 need. Both
-come from the format and the scale just measured:
+come from the format, which says how wide a frame and a gap are in millimetres, and from
+how many pixels a millimetre is in the picture:
 
 ```
-frame_width_px = |px_per_step| × steps_per_mm × frame_mm
-gap_px         = |px_per_step| × steps_per_mm × (pitch_mm − frame_mm)
+frame_width_px = px_per_mm × frame_mm
+gap_px         = px_per_mm × (pitch_mm − frame_mm)
 ```
 
-They are **not** measured in the picture. On a thin negative, the two "gaps" on either side
-of a frame can be any two bright bands: on the prototype that gave 954 px, then 510 px, for
-a frame of 758.
+`px_per_mm` is read off the **height of the film in the picture**. The pressure frame's
+window is exactly as tall as a frame (24 mm for 35mm film, standard or panoramic; 56 mm for
+120 film), so:
 
-**Worked example** (35mm, sprocket drive): `steps_per_mm = 2038 / 47.5 ≈ 42.9`. With
-`px_per_step = 0.491`, a 36 mm frame is `0.491 × 42.9 × 36 ≈ 758 px` wide in a 1024 px shot,
-and the 2 mm gap `≈ 42 px`.
+```
+px_per_mm = film_height_px ÷ height_mm
+```
+
+`film_height_px()` in [`detect.rs`](../src/detect.rs) measures it in the first look of the
+calibration: the tallest stretch of lit rows, a row being lit when its brightest few pixels
+are (the gaps keep a row lit however dense the picture is along it). The camera is taken
+to be level with the film: a window that leans in the picture reads taller than it is.
+
+The motor gives a second, rougher answer: `|px_per_step| × steps_per_mm`, where
+`steps_per_mm` is the drive's on paper. On the prototype it came out 1 to 2.5% under the
+height's. It is the cross-check, and the fallback: when the two are more than 10% apart, or
+the window's top or bottom isn't in the picture, the motor's scale is used.
+
+> **The window must be exactly as tall as the frame.** That is how the parts in this
+> repository are made. With a pressure frame of your own whose window is taller or shorter,
+> the height says the wrong scale: within 10% of the motor's it is believed, and frames are
+> looked for at the wrong width.
+
+Neither is measured between two gaps. On a thin negative, the two "gaps" on either side of
+a frame can be any two bright bands: on the prototype that gave 954 px, then 510 px, for a
+frame of 758.
+
+**Worked example** (35mm): the film shows 533 px tall in a 1024 px live view, so
+`px_per_mm = 533 / 24 ≈ 22.2`: a 36 mm frame is `≈ 800 px` wide and the 2 mm gap `≈ 44 px`.
+A panoramic frame on the same film is `22.2 × 65 ≈ 1443 px`. The motor's scale, with
+`px_per_step = 0.510` and `steps_per_mm = 2038 / 47.5 ≈ 42.9`, says `21.9`: close enough
+for the height to be believed.
 
 ### Live view or shots: a calibration is used the way it was made
 

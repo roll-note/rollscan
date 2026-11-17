@@ -403,6 +403,31 @@ fn lit_columns(a: &Gray, b: &Gray) -> (usize, usize) {
     (lo + margin, hi - margin)
 }
 
+/// How tall the film shows in the pressure frame's window, in pixels: the picture's height,
+/// since the window is made to its size. `None` when the window's top or bottom isn't in
+/// the picture. The camera is taken to be level with the film.
+pub fn film_height_px(img: &Gray) -> Option<f64> {
+    let (lo, hi) = lit_columns(img, img);
+    // A row of film gets light somewhere, however dense the picture: in the gaps at least.
+    // So a row is as bright as its brightest few pixels, not as its average.
+    let rows: Vec<f32> = (0..img.h)
+        .map(|y| percentile(&img.row(y)[lo..hi], 97.0))
+        .collect();
+    let level = MASK_LEVEL.max(0.5 * percentile(&rows, 95.0));
+    // The window is the tallest stretch of lit rows: a reflection elsewhere is not film.
+    let lit: Vec<bool> = rows.iter().map(|&v| v > level).collect();
+    let (first, end) = runs(&lit, 1).into_iter().max_by_key(|&(s, e)| e - s)?;
+    let last = end - 1;
+    if first == 0 || last == img.h - 1 || last - first < img.h / 4 {
+        return None; // the window's edge isn't in the picture, or this isn't a window
+    }
+    // where the light crosses the level, between the last dark row and the first lit one
+    let cross = |dark: usize, lit: usize| ((rows[lit] - level) / (rows[lit] - rows[dark])) as f64;
+    let top = first as f64 - cross(first - 1, first);
+    let bottom = last as f64 + cross(last + 1, last);
+    Some(bottom - top)
+}
+
 /// Column means over all rows of columns `lo..hi`, with the mean of the whole area taken off.
 fn centered_profile(img: &Gray, lo: usize, hi: usize) -> Vec<f32> {
     let cols = &column_means(img, 0, img.h, |v| v)[lo..hi];
@@ -678,6 +703,48 @@ mod tests {
         img.fill(0..768, 120..132, |_| rng.normal(0.9, 0.03).clamp(0.0, 1.0));
         let d = detect_frame(&img, Negative, Some(744.0), Some(40.0));
         assert_eq!(d.gaps, [(100, 120), (884, 924)]);
+    }
+
+    /// A strip seen through a pressure frame whose window shows rows `top..bottom`.
+    fn through_a_window(mut img: Gray, top: usize, bottom: usize) -> Gray {
+        let (w, h) = (img.w, img.h);
+        img.fill(0..top, 0..w, |_| 0.01);
+        img.fill(bottom..h, 0..w, |_| 0.01);
+        img
+    }
+
+    #[test]
+    fn film_height_is_the_window_s() {
+        let img = through_a_window(strip_1024(&[(100, 140), (884, 924)]), 120, 648);
+        let height = film_height_px(&img);
+        assert!(close(height, 528.0, 1.0), "{height:?}");
+    }
+
+    #[test]
+    fn dense_band_along_the_picture_s_edge_does_not_shorten_the_film() {
+        // A bright sky on a negative: the picture's first rows are nearly black from one
+        // side of the frame to the other. The gaps beside it still show the film is there.
+        let mut img = strip_1024(&[(100, 140), (884, 924)]);
+        img.fill(120..260, 140..884, |_| 0.06);
+        let height = film_height_px(&through_a_window(img, 120, 648));
+        assert!(close(height, 528.0, 1.0), "{height:?}");
+    }
+
+    #[test]
+    fn stray_light_outside_the_window_is_not_film() {
+        // a reflection on the pressure frame: a few bright rows well away from the window
+        let mut img = through_a_window(strip_1024(&[(100, 140), (884, 924)]), 120, 648);
+        img.fill(30..33, 300..500, |_| 0.8);
+        let height = film_height_px(&img);
+        assert!(close(height, 528.0, 1.0), "{height:?}");
+    }
+
+    #[test]
+    fn film_height_is_unknown_when_the_window_s_edge_is_not_in_the_picture() {
+        // the film fills the picture from top to bottom: where it ends can't be seen
+        assert_eq!(film_height_px(&strip_1024(&[(100, 140)])), None);
+        let img = through_a_window(strip_1024(&[(100, 140)]), 0, 648);
+        assert_eq!(film_height_px(&img), None);
     }
 
     #[test]

@@ -4,12 +4,15 @@ use std::path::{Path, PathBuf};
 use crate::arduino::{Arduino, TAKE_UP_STEPS};
 use crate::camera::{Camera, files_of};
 use crate::centering::{Calibration, source_of};
-use crate::detect::{Detection, Polarity, Status, detect_frame, measure_shift};
+use crate::detect::{Detection, Polarity, Status, detect_frame, film_height_px, measure_shift};
 use crate::formats;
 use crate::{Error, Gray, Result};
 
 pub const MIN_CAL_SHIFT_PX: f64 = 10.0;
 pub const CAL_STEPS: i64 = 200; // how far calibration moves the film between its two shots
+// The film's height in the picture is believed for the scale when it is within this of what
+// the motor says (the real scanner: 1 to 2.5% apart).
+pub const HEIGHT_AGREEMENT: f64 = 0.10;
 pub const NUDGE_STEPS: i64 = 20; // same as the firmware's + / - (about 0.5 mm of film)
 
 /// Measure how far the picture moves per motor step, for the format being scanned, and
@@ -65,11 +68,20 @@ pub fn calibrate(
     let play_steps = lost(steps, measure_shift(&c, &d));
 
     let (frame_width_px, gap_px) = match format.and_then(formats::by_name) {
-        // The format says how wide a frame and a gap are; the scale just measured turns that
-        // into pixels. A width measured in the picture isn't trusted over it: on a thin
-        // negative the two "gaps" it was measured between can be anything bright.
+        // The format says how wide a frame and a gap are, in millimetres. How many pixels
+        // that is comes from the film's height in the picture: the pressure frame's window
+        // is made as tall as the frame, so the format gives its height too. The scale just
+        // measured says about the same, less exactly (the steps in a millimetre are the
+        // drive's on paper); when the two disagree, the window isn't one made to the frame's
+        // height, or isn't all in the picture, and the motor's scale is what is left.
+        // A width measured between two gaps isn't trusted over either: on a thin negative
+        // the two "gaps" can be anything bright.
         Some(f) => {
-            let px_per_mm = px_per_step.abs() * f.steps_per_mm;
+            let by_motor = px_per_step.abs() * f.steps_per_mm;
+            let px_per_mm = film_height_px(&a)
+                .map(|height| height / f.height_mm)
+                .filter(|by_height| (by_height / by_motor - 1.0).abs() <= HEIGHT_AGREEMENT)
+                .unwrap_or(by_motor);
             (
                 Some(px_per_mm * f.frame_mm),
                 Some(px_per_mm * (f.pitch_mm - f.frame_mm)),
@@ -288,6 +300,56 @@ mod tests {
             Some(format),
             CAL_STEPS,
         )
+    }
+
+    /// A rig loaded with `format` film, seen through a window `height` rows tall (the
+    /// frame's height), with the motor's scale 3% under what the height says.
+    fn windowed_rig(format: &str, height: usize) -> Rig {
+        let f = formats::by_name(format).unwrap();
+        let px_per_mm = height as f64 / f.height_mm;
+        let top = (768 - height) / 2;
+        Rig::new(RigSpec {
+            px_per_step: 0.97 * px_per_mm / f.steps_per_mm,
+            pitch_steps: f.pitch_steps(),
+            frame_px: f.frame_mm * px_per_mm,
+            window_rows: Some((top, top + height)),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn frame_width_comes_from_the_film_s_height_and_the_format_s_shape() {
+        // The window is as tall as the picture: 24 mm on 35mm film. 528 px for 24 mm is
+        // 22 px a mm, where the motor's scale says 3% less: the height is what is seen.
+        let width = |format: &str, height: usize| {
+            let cal = calibrate_rig(&mut windowed_rig(format, height), format).unwrap();
+            (cal.frame_width_px.unwrap(), cal.gap_px.unwrap())
+        };
+        let (frame, gap) = width("35mm", 528);
+        assert!((frame - 36.0 * 22.0).abs() <= 2.0, "{frame}");
+        assert!((gap - 2.0 * 22.0).abs() <= 0.2, "{gap}");
+        // a panoramic frame on the same film: as tall, 65 mm long
+        let (frame, _) = width("pano", 264);
+        assert!((frame - 65.0 * 11.0).abs() <= 2.0, "{frame}");
+        // 120 film is 56 mm tall: 504 px for 56 mm is 9 px a mm, whatever the frame's length
+        for (format, mm) in [("6x45", 41.5), ("6x6", 56.0), ("6x7", 69.5), ("6x9", 84.0)] {
+            let (frame, _) = width(format, 504);
+            assert!((frame - mm * 9.0).abs() <= 2.0, "{format}: {frame}");
+        }
+    }
+
+    #[test]
+    fn height_that_disagrees_with_the_motor_s_scale_is_not_believed() {
+        // A window 300 px tall would make 35mm film 12.5 px a mm, when the film moves 21.4:
+        // not a window made to the frame's height (or not this format). The motor's scale
+        // stands, as without a window in the picture.
+        let mut rig = Rig::new(RigSpec {
+            window_rows: Some((234, 534)),
+            ..Default::default()
+        });
+        let cal = calibrate_rig(&mut rig, "35mm").unwrap();
+        let px_per_mm = cal.px_per_step.abs() * formats::SPROCKET;
+        assert!((cal.frame_width_px.unwrap() - 36.0 * px_per_mm).abs() < 1e-9);
     }
 
     #[test]
