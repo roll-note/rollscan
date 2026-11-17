@@ -251,8 +251,9 @@ Keep the camera on **manual exposure** from the calibration to the end of the sc
 base is measured at one exposure. If a scan meets film clearer than the base it was given
 (another film, another exposure), it stops and asks before going on with a guess.
 
-The live view shows what the scanner finds at any time; **Check framing** looks once the
-film is at rest and writes where it found the frame in the activity list. A calibration
+The live view shows what the scanner finds at any time. With a camera that has no live
+view, **Check framing** takes a picture and shows where it found the frame (the button is
+only there for those cameras). A calibration
 belongs to one format and one film: the app tells you when what you picked needs a new
 one.
 
@@ -284,8 +285,13 @@ If `preview` doesn't find the frame, look at
 
 ## 10. Scan a roll
 
-Line up the first frame with the FWD and BACK buttons (or the app's arrows), set the
-roll name, folder and number of frames in the app, and press **Start scan**. The live
+Line up the first frame with the FWD and BACK buttons, or with the app's arrows: pick how
+far a press moves the film (0.25 to 10 mm) between the two arrows, and use the outer
+buttons to move a whole frame. The mouse wheel zooms in the picture to check the edges of
+the frame, and dragging moves it. Set the roll name, folder and number of frames in the
+app, and press **Start scan**. Files are named after the roll (`roll42_01.raf`); fill
+**File name** to call them something else without changing the roll, which would ask for
+a new calibration. The live
 view stays on throughout, and freezes for about five seconds each time a photo is taken.
 If a frame can't be found, the scan pauses and asks you to line it up: move the film with
 the arrows while you watch it, then press **Shoot it**.
@@ -300,6 +306,10 @@ For every frame, the scanner centers the frame by looking through the live view,
 the picture, and checks it. You get `roll42_01.raf` + `roll42_01.jpg`, `roll42_02…`, and
 so on. (A camera without a live view is centered from real shots instead: around 12
 seconds per frame on an X-T5.)
+
+Most of this can be done from the keyboard: the arrow keys move the film (with Shift, a
+whole frame; up and down change how far), `S` starts the scan, `Esc` stops it, and `?`
+lists the rest.
 
 While it runs:
 
