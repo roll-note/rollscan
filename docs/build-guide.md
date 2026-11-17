@@ -182,6 +182,9 @@ untested). See **[installing the software](installation.md)** for each of them.
 Then open **Rollscan** from your applications. Its window shows whether it found the
 camera and the scanner.
 
+Steps 8 to 10 below are the short version. **[Using the app](using-the-app.md)** goes
+through the window button by button, and a first roll from start to finish.
+
 ---
 
 ## 8. Set up the camera

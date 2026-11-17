@@ -69,6 +69,9 @@ Choose your film and frame size, press **Test motor & servo** to check the hardw
 the scan pauses and asks you to line it up with the arrows. Your settings are
 remembered. The app runs on your computer only, in its own window.
 
+**[Using the app](docs/using-the-app.md)** goes through the window and a first roll,
+step by step.
+
 ## Build one
 
 The **[build guide](docs/build-guide.md)** walks through everything: parts list,
@@ -124,7 +127,7 @@ Something not working? See [troubleshooting](docs/troubleshooting.md).
 | [`ui/`](ui/) | The app's page |
 | [`packaging/`](packaging/), [`icons/`](icons/) | What goes into the installable packages |
 | [`reference/`](reference/), [`tools/`](tools/) | The Python the app was ported from, and the check that both find the same frames |
-| [`docs/`](docs/) | Build guide, installation, how it works, troubleshooting |
+| [`docs/`](docs/) | Build guide, installation, using the app, how it works, troubleshooting |
 
 ## License
 
