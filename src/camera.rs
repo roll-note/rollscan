@@ -539,7 +539,10 @@ struct Reader {
     thread: thread::JoinHandle<()>,
 }
 
-pub const REST_CHANGE: f32 = 0.01; // two live frames differ by less than this: the film is at rest
+// Two live frames differ by less than this: the film is at rest. Film that is still moving
+// changes a column at a frame's edge by far more; a room that shakes the camera by a tenth
+// of a pixel changes one at the window's edge by 0.02 to 0.05, and is not the film moving.
+pub const REST_CHANGE: f32 = 0.1;
 pub const REST_FRAMES: usize = 3; // frames in a row that must show it at rest
 pub const AVERAGE_FRAMES: usize = 5; // frames at rest averaged into the picture that is analysed
 
@@ -1453,6 +1456,32 @@ mod tests {
             30,
         );
         assert!(profile_change(&seen, &stopped) < 0.001);
+    }
+
+    #[test]
+    fn a_picture_that_trembles_is_at_rest() {
+        // Seen on a real rig: the room shakes the camera by a tenth of a pixel from one
+        // frame to the next, for as long as one looks. The film isn't moving.
+        let live = Live::default();
+        let feed = live.clone();
+        thread::spawn(move || {
+            let strip = crate::testing::synth::strip_1024(&[(100, 140), (880, 920)]);
+            let next = crate::testing::synth::roll(&strip, 1);
+            let mut shaken = strip.clone(); // a tenth of the way to a pixel further
+            for (v, n) in shaken.px.iter_mut().zip(&next.px) {
+                *v = 0.9 * *v + 0.1 * n;
+            }
+            for i in 0..400 {
+                let frame = if i % 2 == 0 { &strip } else { &shaken };
+                feed.publish(Vec::new(), frame.clone());
+                thread::sleep(Duration::from_millis(3));
+            }
+        });
+        let rest = Rest {
+            limit: Duration::from_millis(600),
+            ..QUICK_REST
+        };
+        assert!(frame_at_rest(&live, rest).is_ok());
     }
 
     #[test]

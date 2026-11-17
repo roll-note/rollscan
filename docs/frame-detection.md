@@ -51,9 +51,11 @@ a second on the X-T5, each 1024 px wide:
 2. **Wait for the film to be at rest.** Each frame is compared with the one before
    (`profile_change()` in [`detect.rs`](../src/detect.rs)): the largest change in a
    column's mean brightness, once a change of the whole picture's brightness is taken out
-   (a lamp that flickers changes every column alike). Under **0.01**, nothing moved. Film
-   moving by half a pixel changes the columns at a frame's edge by a quarter of the edge's
-   contrast, far more than that.
+   (a lamp that flickers changes every column alike). Under **0.1**, the film is at rest.
+   Film that is still moving goes by whole pixels between two frames and changes the columns
+   at a frame's edge by far more than that. A room that shakes the camera by a tenth of a
+   pixel changes the columns at the window's edge by 0.02 to 0.05 (measured on the
+   prototype): that is not the film moving, and a tighter limit never let it pass.
 3. **Three frames at rest, then the mean of the next five.** Any frame that differs from
    the one before starts the count again. The mean has less noise than a single frame,
    so the frame's place is read more finely.
@@ -520,7 +522,7 @@ table in step 5 usually says why.
 | `MAX_CORRECTIONS` | 4 | centering | corrections before giving up |
 | `RETAKE_PX` | 8 | centering | live view: a photo found further off-center than this is taken again |
 | `PhotoShift::WINDOW` | 5 | centering | live view: photos the shift between live view and photo is learned from |
-| `REST_CHANGE` | 0.01 | camera | two live frames differ by less than this: the film is at rest |
+| `REST_CHANGE` | 0.1 | camera | two live frames differ by less than this: the film is at rest |
 | `REST_FRAMES` | 3 | camera | frames in a row that must show it at rest |
 | `AVERAGE_FRAMES` | 5 | camera | frames at rest averaged into the picture that is analysed |
 | `Rest::REAL.settle` | 0.25 s | camera | live frames let go by after a move, before looking |
