@@ -508,12 +508,16 @@ table in step 5 usually says why.
 |---|---|---|---|
 | `BASE_MARGIN` | 0.04 | detect | a gap column is within this of the bare-base brightness |
 | `GAP_MAX_STD` | 0.02 | detect | …and at most this uneven, top to bottom |
+| `NEARLY_EVEN_STD` | 0.04 | detect | a break in a gap is bridged when its columns are as bright as the base and at most this uneven |
+| `MAX_BREAK` | 6 | detect | ...and the break is at most this many columns wide |
 | `EMPTY_FRACTION` | 0.9 | detect | this share of gap columns means no film |
 | `MIN_FRAME_FRACTION` | 0.3 | detect | uncalibrated: a frame is at least this share of the width |
 | `WIDTH_TOLERANCE` | 0.05 | detect | a start and an end frame a picture if within ±5% of the calibrated width |
 | `EDGE_PROBE` | 4 | detect | columns looked at just outside a run, to see what borders it |
+| `EDGE_REACH` | 8 | detect | ...or up to this many columns further out, past a soft fringe |
 | `DENSE_SHARE` | 0.5 | detect | a run's end is a frame edge if the picture is dense there in this share of the rows |
 | `WIDE_RUN` | 1.5 | detect | a run wider than this many gaps may be bordered by the neighbouring frame |
+| `GAP_TOLERANCE` | 0.25 | detect | a run this close to the gap's width, with a frame's dense edge on one side, is the gap |
 | `MAX_GAP_FRACTION` | 0.15 | detect | …or, without a gap width in the calibration, wider than this share of the frame |
 | `LONE_GAP_RANGE` | 0.15 | detect | edges on one side only must put the frame this close to center |
 | `LONE_GAP_AGREEMENT` | 0.02 | detect | several such readings must agree to this |
@@ -532,6 +536,7 @@ table in step 5 usually says why.
 | `TAKE_UP_STEPS` | 100 | arduino | calibration's first move forwards, longer than any play |
 | `CAL_STEPS` | 200 | operations | calibration's short move; the long one is three times that |
 | `MIN_CAL_SHIFT_PX` | 10 | operations | calibration refuses a smaller shift (motor not turning?) |
+| `HEIGHT_AGREEMENT` | 0.10 | operations | the film's height gives the scale when within this of the motor's |
 
 All brightness values are on the 0–1 scale, after the slide flip.
 
