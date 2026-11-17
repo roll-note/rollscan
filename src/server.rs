@@ -268,10 +268,11 @@ async fn set_port(State(app): State<App>, Json(body): Json<Value>) -> Response {
 
 async fn move_film(State(app): State<App>, Json(body): Json<Value>) -> Response {
     app.act(move |session| {
-        session.move_film(
-            body["size"].as_str().unwrap_or(""),
-            body["direction"].as_i64().unwrap_or(0),
-        )
+        let direction = body["direction"].as_i64().unwrap_or(0);
+        match body["mm"].as_f64() {
+            Some(mm) => session.move_film_mm(mm, direction),
+            None => session.move_film(body["size"].as_str().unwrap_or(""), direction),
+        }
     })
     .await
 }
@@ -1068,6 +1069,19 @@ mod tests {
             200
         );
         assert_eq!(rig.state().moves, [-50, 30]); // 20 back: further back, then forwards again
+        assert_eq!(
+            client
+                .post_json("/api/move", json!({ "mm": 2, "direction": 1 }))
+                .status,
+            200
+        );
+        assert_eq!(rig.state().moves, [-50, 30, 86]);
+        assert_eq!(
+            client
+                .post_json("/api/move", json!({ "mm": -2, "direction": 1 }))
+                .status,
+            409
+        );
         assert_eq!(
             client
                 .post_json("/api/move", json!({ "size": "huge", "direction": 1 }))

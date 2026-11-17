@@ -23,6 +23,8 @@ use crate::settings::{SettingsStore, expand_user};
 use crate::{Error, Gray, Result, formats, process};
 
 pub const MAX_EVENTS: usize = 500;
+/// The longest move by hand asked for in millimetres: a little more than the longest frame.
+pub const MAX_MOVE_MM: f64 = 100.0;
 
 const TRANSPORT_TEST_DONE: &str = "Motor & servo test done. You should have seen the pressure plate lift twice, and the \
      film move slightly forward, then back to where it was. Nothing moved? Check every GND \
@@ -894,6 +896,20 @@ impl Session {
             ("frame", 1 | -1) => pitch,
             _ => return not_available("Unknown move"),
         } * direction;
+        self.move_by_hand(steps)
+    }
+
+    /// Move the film by hand by a length of film, in millimetres: `direction` 1 or -1.
+    pub fn move_film_mm(&self, mm: f64, direction: i64) -> std::result::Result<(), Refused> {
+        if !(mm > 0.0 && mm <= MAX_MOVE_MM) || !matches!(direction, 1 | -1) {
+            return not_available("Unknown move");
+        }
+        let per_mm = formats::by_name(&self.store.load().format()).map_or(0.0, |f| f.steps_per_mm);
+        let steps = ((mm * per_mm).round() as i64).max(1);
+        self.move_by_hand(steps * direction)
+    }
+
+    fn move_by_hand(&self, steps: i64) -> std::result::Result<(), Refused> {
         let _control = lock(&self.control);
         let state = self.state();
         if !matches!(state, State::Idle | State::Error | State::WaitingForUser) {
@@ -1596,6 +1612,19 @@ pub(crate) mod tests {
             },
         );
         assert_eq!(refusal(s.start("scan")), (false, "Calibrate first".into()));
+    }
+
+    #[test]
+    fn move_by_millimetres_follows_the_format() {
+        let rig = Rig::new(RigSpec::default());
+        let (s, _) = session_with(&rig, Setup::default());
+        s.move_film_mm(1.0, 1).unwrap(); // 35mm: 42.9 steps per mm
+        s.move_film_mm(5.0, 1).unwrap();
+        s.move_film_mm(0.001, 1).unwrap(); // never less than a step
+        assert_eq!(rig.state().moves, [43, 215, 1]);
+        for (mm, direction) in [(0.0, 1), (-1.0, 1), (f64::NAN, 1), (500.0, 1), (1.0, 0)] {
+            assert_eq!(refusal(s.move_film_mm(mm, direction)).1, "Unknown move");
+        }
     }
 
     #[test]
