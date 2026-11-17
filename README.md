@@ -67,7 +67,7 @@ calibration. More detail in [docs/how-it-works.md](docs/how-it-works.md).
 it found between frames, the green line is the frame's center.*
 
 Choose your film and frame size, press **Test motor & servo** to check the hardware
-(no camera needed), **Calibrate** once, then **Start scan**. If a frame can't be found,
+(no camera needed), **Calibrate** for the film you loaded, then **Start scan**. If a frame can't be found,
 the scan pauses and asks you to line it up with the arrows. The window shows what the
 camera sees, live, with the gaps and the frame's center drawn on it. Your settings are
 remembered. The app runs on your computer only, in its own window.

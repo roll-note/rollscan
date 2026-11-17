@@ -86,6 +86,33 @@ A calibration is measured either through the live view or in real shots, and is 
 used the way it was made. Calibrating again takes a minute. You see this once after
 updating to a version with the live view, and again if the camera stops giving one.
 
+### "Calibrate for this film first"
+
+A calibration is made for one roll: it carries that film's base (how clear its bare film
+is) and the exact width of its frames. The app knows the roll by the name you gave it, so
+a scan under another name asks for a new calibration. It takes a minute: see
+[Calibrate](build-guide.md#9-calibrate).
+
+### "This film is clearer than the base measured at the calibration"
+
+The scan found something on the film brighter than the bare film it was shown at the
+calibration, and nothing on a film is clearer than its base. So the measure is another
+film's, or the exposure or the lamp changed since. The scan waits for you:
+
+- **Stop scan**, calibrate again for this film, and start over: the right answer when you
+  did change something.
+- **Go on with a guess**: the scanner goes back to guessing the base from each picture for
+  the rest of this scan, as it does when nothing was measured.
+
+Keep the camera on manual exposure from the calibration to the end of the scan.
+
+### "That is not a blank frame" / "What you picked is not all bare film"
+
+The film's base is only measured in bare film. A blank frame must be unexposed from one
+side of the window to the other, with no part of a picture in view. A rectangle must stay
+inside a gap: draw it a little narrower than the gap, clear of the two pictures, and at
+least a few pixels wide and tall. With no bare film to show, press **Skip**.
+
 ### "The picture in the live view never came to rest"
 
 Before looking at the film, the scanner waits for the live view to stop changing. If

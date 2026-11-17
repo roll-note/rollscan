@@ -132,10 +132,56 @@ base     = np.percentile(mean, 99)                 # brightness of bare film
 gap_cols = (mean > base - 0.04) & (std < 0.02)     # bright enough AND even enough
 ```
 
-**`base`, the reference brightness, is measured on every shot**, not hard-coded. The 99th
-percentile of the column means is "the brightest columns, ignoring a few outliers". That
-is the bare film base, whatever the exposure, the light's brightness, or the film stock.
-So nothing needs recalibrating when you change the lamp or the camera settings.
+**`base`, the reference brightness, is never hard-coded.** It is the film's own, known in
+one of three ways, from the surest to the least sure:
+
+1. **Measured at the calibration** (next section): the detector is given the base's level
+   and its grain.
+2. **Learned as the scan goes**, when it wasn't measured: from the gaps on either side of
+   each frame found with both its edges.
+3. **Guessed from the picture**, when there is neither yet: the 99th percentile of the
+   column means, "the brightest columns, ignoring a few outliers", once lines thinner than
+   9 columns are taken out (a camera's sharpening leaves bright fringes beside sharp dark
+   edges, brighter than anything on the film).
+
+### The film's base, measured
+
+A guess from each picture goes wrong on a frame with no gap in view (the brightest part of
+the picture is taken for the base), and `0.02` is a limit set on still photos: a live view
+is grainier. So the calibration starts by measuring the base on the film that is about to
+be scanned (`measure_base()` in [`detect.rs`](../src/detect.rs)):
+
+| Measured in | How | What it gives |
+|---|---|---|
+| **A blank frame** | unexposed film in front of the camera, from one side of the window to the other | the base's **level**, its **grain** (how uneven a column of it is), and the **light across the picture** (the level column by column: a lamp and a lens are never quite even) |
+| **A gap picked by hand** | a rectangle drawn on the live view, inside a gap between two frames | level and grain. For film that came back from the lab already cut, with no blank frame |
+| **Nothing** | skipped | the base is learned as the scan goes (2 above) |
+
+With a measured base, the two tests become:
+
+```python
+gap_cols = (mean > level_at(x) - 0.04) & (std < max(0.02, 1.5 * grain))
+```
+
+`level_at(x)` is the light across the picture where a blank frame was measured, the one
+level otherwise. A measure refuses what is not all bare film: a blank frame with a picture
+in it, a rectangle that runs over a gap's edge.
+
+**The measure belongs to one film, one exposure and one lamp.** A colour negative's orange
+base and a black-and-white base are not as clear as each other, and on the prototype the
+base read 0.54, 0.58 and 0.60 to 0.64 over one afternoon as the setup was changed (it held
+to 0.003 while it wasn't). So:
+
+- **Scan with manual exposure**, or the level moves with every picture.
+- **One calibration for each film**: a scan asks for one made for the roll it is given.
+- **A measure that is out of date is not silently replaced by a guess.** Nothing on a film
+  is clearer than its base: when a picture shows something more than `0.04` brighter than
+  the measured base (`base_out_of_date()`), the measure is another film's. The scan stops
+  and asks; it goes on with a guess only once you have said so. (A picture all *darker*
+  than the base says nothing: a dense frame with no gap in view is that too.)
+
+The photos themselves are read without the measure: a photo's tones are not the live
+view's.
 
 Then each column must pass **both** tests. Plotting every column of the shot above by its
 two numbers shows why one test alone isn't enough:
@@ -484,6 +530,7 @@ time in a row, it's the end of the strip and the scan stops.
 | `uncertain`, within 16 px (4× tolerance) | shoot anyway, log "only roughly centered" |
 | `uncertain`, more than 16 px off | pause: "won't center, calibration may be stale"; you line it up with the buttons |
 | `failed` | pause: "frame not found"; you line it up |
+| the film is clearer than its measured base | pause: the measure is not this film's; you choose to go on with a guess, or stop and calibrate again |
 
 ---
 
@@ -508,6 +555,10 @@ table in step 5 usually says why.
 |---|---|---|---|
 | `BASE_MARGIN` | 0.04 | detect | a gap column is within this of the bare-base brightness |
 | `GAP_MAX_STD` | 0.02 | detect | …and at most this uneven, top to bottom |
+| `GRAIN_MARGIN` | 1.5 | detect | with the base's grain measured: a gap column may be this many times as uneven |
+| `BLANK_SPREAD` | 0.1 | detect | a blank frame's columns are within this of one another |
+| `MIN_PICKED` | 4 × 16 | detect | columns and rows a gap picked by hand must have |
+| `BaseLearner::WINDOW` | 5 | centering | frames the base is learned from, when it wasn't measured |
 | `NEARLY_EVEN_STD` | 0.04 | detect | a break in a gap is bridged when its columns are as bright as the base and at most this uneven |
 | `MAX_BREAK` | 6 | detect | ...and the break is at most this many columns wide |
 | `EMPTY_FRACTION` | 0.9 | detect | this share of gap columns means no film |
