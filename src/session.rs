@@ -692,10 +692,10 @@ impl Session {
             ));
         }
         let clash =
-            operations::existing_files(&expand_user(&s.out_dir), &s.name, s.start, s.frames);
+            operations::existing_files(&expand_user(&s.out_dir), s.file_stem(), s.start, s.frames);
         if let Some(name) = clash.first().and_then(|f| f.file_name()) {
             return not_available(&format!(
-                "{} already exists in that folder: change the roll name, or the first frame number",
+                "{} already exists in that folder: change the file name, or the first frame number",
                 name.to_string_lossy()
             ));
         }
@@ -822,7 +822,7 @@ impl Session {
                     format,
                     frames: s.frames,
                     out_dir: &out,
-                    name: &s.name,
+                    name: s.file_stem(),
                     polarity: s.polarity,
                     play: cal.play(),
                     start: s.start,
@@ -1268,7 +1268,7 @@ pub(crate) mod tests {
                 "state": "idle", "message": "", "camera": "Fake camera", "arduino": "/dev/ttyACM0",
                 "ports": [{ "device": "/dev/ttyACM0", "description": "Arduino Uno", "is_arduino": true }],
                 "settings": {
-                    "film": "35mm", "frame": "standard", "polarity": "negative", "name": "roll",
+                    "film": "35mm", "frame": "standard", "polarity": "negative", "name": "roll", "file_name": "",
                     "out_dir": dir.join("scans"), "frames": 36, "start": 1, "port": null, "format": "35mm",
                 },
                 "calibration": {
@@ -1613,6 +1613,26 @@ pub(crate) mod tests {
         let (_, message) = refusal(s.start("scan"));
         assert!(
             message.starts_with("roll_02.RAF already exists in that folder"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn scan_refuses_existing_files_under_the_custom_file_name() {
+        let rig = Rig::new(RigSpec::default());
+        let (s, dir) = session_with(
+            &rig,
+            Setup {
+                settings: json!({ "frames": 3, "file_name": "paris" }),
+                ..Default::default()
+            },
+        );
+        std::fs::create_dir(dir.join("scans")).unwrap();
+        std::fs::write(dir.join("scans").join("roll_02.RAF"), b"another roll").unwrap();
+        std::fs::write(dir.join("scans").join("paris_03.RAF"), b"earlier").unwrap();
+        let (_, message) = refusal(s.start("scan"));
+        assert!(
+            message.starts_with("paris_03.RAF already exists in that folder"),
             "{message}"
         );
     }
