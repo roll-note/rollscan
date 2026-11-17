@@ -22,6 +22,10 @@ pub const LONE_GAP_RANGE: f64 = 0.15; // one gap alone is trusted only if it put
 pub const LONE_GAP_AGREEMENT: f64 = 0.02; // ...and other lone gaps agree with it to this share of the frame width
 pub const WIDE_RUN: f64 = 1.5; // a bright run wider than this many gap widths is a gap merged with clear picture
 pub const EDGE_PROBE: i64 = 4; // columns looked at just outside a run, to see what borders it
+// ...or up to this many columns further out: between a gap and the picture there can be a
+// soft fringe, as bright as the base but too uneven to be part of the run (measured in the
+// live view of an X-T5: 3 to 8 columns).
+pub const EDGE_REACH: i64 = 8;
 // A run borders a picture's edge if the picture is dense there in this share of the rows
 // (measured on real thin negatives: a frame's edge 0.6-1.0, the fading edge of a clear area
 // inside a picture 0.35 or less).
@@ -223,15 +227,35 @@ pub fn detect_frame(
         // with blank film), maybe its neighbour, and this one is a gap's width further.
         let neighbour_gap = gap_px.filter(|&gap| (e - s) as f64 > WIDE_RUN * gap);
         let (s, e) = (s as i64, e as i64);
-        if dense(s - EDGE_PROBE, s) {
+        // The picture's edge is where it gets dense: at the run's end, or a fringe further.
+        // (A probe is dense as soon as part of it is: its first dense column is the edge.)
+        let before = (0..=EDGE_REACH)
+            .map(|d| s - d)
+            .find(|&x| dense(x - EDGE_PROBE, x))
+            .map(|x| {
+                (0..EDGE_PROBE)
+                    .map(|i| x - i)
+                    .find(|&c| dense(c - 1, c))
+                    .unwrap_or(x)
+            });
+        let after = (0..=EDGE_REACH)
+            .map(|d| e + d)
+            .find(|&x| dense(x, x + EDGE_PROBE))
+            .map(|x| {
+                (0..EDGE_PROBE)
+                    .map(|i| x + i)
+                    .find(|&c| dense(c, c + 1))
+                    .unwrap_or(x)
+            });
+        if let Some(x) = before {
             // a picture ends where the run starts
-            rights.push(s as f64);
-            lefts.extend(neighbour_gap.map(|gap| s as f64 + gap));
+            rights.push(x as f64);
+            lefts.extend(neighbour_gap.map(|gap| x as f64 + gap));
         }
-        if dense(e, e + EDGE_PROBE) {
+        if let Some(x) = after {
             // a picture starts where the run ends
-            lefts.push(e as f64);
-            rights.extend(neighbour_gap.map(|gap| e as f64 - gap));
+            lefts.push(x as f64);
+            rights.extend(neighbour_gap.map(|gap| x as f64 - gap));
         }
     }
 
@@ -481,6 +505,23 @@ mod tests {
         let d = detect_frame(&img, Negative, Some(700.0), Some(40.0));
         assert_eq!(d.gaps, [(130, 150)]);
         assert_eq!(d.status, Status::None);
+    }
+
+    #[test]
+    fn soft_fringe_between_a_gap_and_the_picture_does_not_hide_the_edge() {
+        // Seen in a live view: a few columns between the gap and the picture that are as
+        // bright as the base but uneven (the lens's softness, the camera's own sharpening
+        // and focus marks). The picture is dense right after them.
+        let mut img = strip_1024(&[(100, 140), (884, 924)]);
+        let mut rng = Rng::new(6);
+        for cols in [140..146, 878..884] {
+            img.fill(0..768, cols, |_| rng.normal(0.9, 0.04).clamp(0.0, 1.0));
+        }
+        let d = detect_frame(&img, Negative, Some(732.0), Some(40.0));
+        assert_eq!(d.gaps, [(100, 140), (884, 924)]);
+        assert_eq!(d.status, Status::Ok);
+        assert!(close(d.offset_px, 0.0, 1.0));
+        assert!(close(d.frame_width_px, 732.0, 1.0)); // the picture, without the fringe
     }
 
     #[test]
