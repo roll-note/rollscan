@@ -69,8 +69,31 @@ Unplug the USB cable, wait a few seconds and plug it back in. On the X-T5, switc
 camera off isn't enough while the cable is connected, because the camera stays powered
 over USB.
 
-This is also why the scanner doesn't use the camera's live view: on the X-T5 it stops
-working after the first capture. See [how it works](how-it-works.md#shooting-why-not-live-view).
+### The app shows no live view
+
+When the camera gives no live view, the app says so in the activity list ("Live view not
+available") and works without it: frames are centered from real shots, and Check framing
+takes one and shows it.
+
+If the live view stops while the app is running, press **Refresh**. If it doesn't come
+back, unplug the camera for a few seconds: a shot left in the camera's memory blocks its
+live view, and unplugging empties that memory. See
+[how it works](how-it-works.md#shooting-why-not-live-view).
+
+### "Calibrate again: the camera is now used with its live view"
+
+A calibration is measured either through the live view or in real shots, and is only
+used the way it was made. Calibrating again takes a minute. You see this once after
+updating to a version with the live view, and again if the camera stops giving one.
+
+### "The picture in the live view never came to rest"
+
+Before looking at the film, the scanner waits for the live view to stop changing. If
+something in the picture keeps moving or flickering for ten seconds (a lamp that
+flickers, a strip that is still curling, a hand in the way), it gives up. Check the light
+and the film, then try again. A room that shakes the camera a little is allowed for (a
+tenth of a pixel from one frame to the next is normal); a camera that visibly wobbles on
+its mount is not: tighten it.
 
 ### "The camera refused to take the picture"
 
@@ -88,8 +111,8 @@ The scanner analyses the JPEG of each shot. Set image quality to RAW+JPEG (or JP
 
 ### The frame isn't found
 
-Run `rollscan preview` (or press Test shot in the app) and look at the
-picture: red boxes are the gaps the frame was placed by, faint boxes are bright bands it
+Look at the live view in the app (or run `rollscan preview` and look at the
+picture): red boxes are the gaps the frame was placed by, faint boxes are bright bands it
 looked at and didn't use, and the green lines are the frame's edges and center.
 
 - **No red boxes:** the gaps between frames aren't visible, or aren't bright enough.

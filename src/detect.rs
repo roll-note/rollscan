@@ -13,6 +13,11 @@ use crate::Gray;
 
 pub const BASE_MARGIN: f32 = 0.04; // a gap column is within this of the bare-base level (sky: 0.05+ below)...
 pub const GAP_MAX_STD: f32 = 0.02; // ...and this uniform along the column (bare base: ~0.01, picture: 0.03+)
+// In a live view the bare base is grainier (0.015, some columns to 0.03), and a speck of dust
+// on it makes a few columns more uneven still: a break of at most `MAX_BREAK` columns, all
+// as bright as the base and this even, doesn't cut a gap in two.
+pub const NEARLY_EVEN_STD: f32 = 0.04;
+pub const MAX_BREAK: usize = 6;
 pub const MIN_FRAME_FRACTION: f64 = 0.3; // a frame is at least this share of the image width
 pub const EMPTY_FRACTION: f64 = 0.9; // this share of gap columns = no film in view
 pub const WIDTH_TOLERANCE: f64 = 0.05; // a frame is within this of the calibrated width (cameras: ~1 mm of 36)
@@ -21,7 +26,15 @@ pub const MAX_GAP_FRACTION: f64 = 0.15; // a gap is at most this share of the fr
 pub const LONE_GAP_RANGE: f64 = 0.15; // one gap alone is trusted only if it puts the frame this close to center
 pub const LONE_GAP_AGREEMENT: f64 = 0.02; // ...and other lone gaps agree with it to this share of the frame width
 pub const WIDE_RUN: f64 = 1.5; // a bright run wider than this many gap widths is a gap merged with clear picture
+// A bright run this close to the gap's width, with a frame's dense edge on one side, is the
+// gap: the frame on its other side starts there, however clear it is (measured on a real
+// roll: gaps of 41 px where the calibration said 43).
+pub const GAP_TOLERANCE: f64 = 0.25;
 pub const EDGE_PROBE: i64 = 4; // columns looked at just outside a run, to see what borders it
+// ...or up to this many columns further out: between a gap and the picture there can be a
+// soft fringe, as bright as the base but too uneven to be part of the run (measured in the
+// live view of an X-T5: 3 to 8 columns).
+pub const EDGE_REACH: i64 = 8;
 // A run borders a picture's edge if the picture is dense there in this share of the rows
 // (measured on real thin negatives: a frame's edge 0.6-1.0, the fading edge of a clear area
 // inside a picture 0.35 or less).
@@ -130,6 +143,22 @@ fn percentile(values: &[f32], q: f64) -> f32 {
     }) as f32
 }
 
+/// The bare base's level: that of the brightest columns, once the picture's thinnest bright
+/// lines are taken out (each column replaced by the median of the `FRINGE` around it). A
+/// camera sharpens its live view, and leaves a column or two brighter than anything on the
+/// film beside every sharp dark edge: those are not the base.
+fn base_level(mean: &[f32]) -> f32 {
+    const FRINGE: usize = 9;
+    let half = FRINGE / 2;
+    let smooth: Vec<f32> = (0..mean.len())
+        .map(|x| {
+            let around = &mean[x.saturating_sub(half)..(x + half + 1).min(mean.len())];
+            percentile(around, 50.0)
+        })
+        .collect();
+    percentile(&smooth, 99.0)
+}
+
 /// Runs of true columns: runs less than `MERGE` columns apart are joined, then runs
 /// narrower than `min_width` are dropped.
 fn runs(mask: &[bool], min_width: usize) -> Vec<(usize, usize)> {
@@ -154,6 +183,21 @@ fn runs(mask: &[bool], min_width: usize) -> Vec<(usize, usize)> {
     merged
 }
 
+/// Runs a few columns apart are one run when every column between them is as bright as the
+/// base and only a little too uneven: grain and noise, not picture.
+fn bridge(runs: Vec<(usize, usize)>, nearly: &[bool], max_break: usize) -> Vec<(usize, usize)> {
+    let mut bridged: Vec<(usize, usize)> = Vec::new();
+    for (s, e) in runs {
+        match bridged.last_mut() {
+            Some(last) if s - last.1 <= max_break && nearly[last.1..s].iter().all(|&n| n) => {
+                last.1 = e
+            }
+            _ => bridged.push((s, e)),
+        }
+    }
+    bridged
+}
+
 /// `expected_width_px` and `gap_px` come from the calibration: how wide a frame is in the
 /// picture, and how wide the gap between two frames.
 pub fn detect_frame(
@@ -165,7 +209,7 @@ pub fn detect_frame(
     let w = img.w;
     let expected_width_px = expected_width_px.filter(|&width| width != 0.0);
     let (mean, std) = profiles(img, polarity);
-    let base = percentile(&mean, 99.0);
+    let base = base_level(&mean);
     let gap_cols: Vec<bool> = mean
         .iter()
         .zip(&std)
@@ -176,7 +220,14 @@ pub fn detect_frame(
         return Detection::without_frame(Status::Empty, Vec::new());
     }
 
-    let gaps = runs(&gap_cols, ((0.01 * w as f64) as usize).max(4));
+    let min_width = ((0.01 * w as f64) as usize).max(4);
+    let nearly: Vec<bool> = mean
+        .iter()
+        .zip(&std)
+        .map(|(&m, &s)| m > base - BASE_MARGIN && s < NEARLY_EVEN_STD)
+        .collect();
+    let mut gaps = bridge(runs(&gap_cols, 1), &nearly, MAX_BREAK);
+    gaps.retain(|&(s, e)| e - s >= min_width);
     let center = w as f64 / 2.0;
 
     let Some(width) = expected_width_px else {
@@ -217,21 +268,62 @@ pub fn detect_frame(
         rows.count() as f64 / (r1 - r0) as f64 >= DENSE_SHARE
     };
     let (mut lefts, mut rights): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new()); // where this frame may start, and end
+    // The same, but not seen: worked out from the edge on the other side of a gap. Only
+    // ever good for a lone reading, and nothing is worked out from these in turn.
+    let (mut unseen_lefts, mut unseen_rights): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
+    // And the surest: the two edges of a gap seen from both sides, dense picture a gap's
+    // width apart. A lone reading from one of these outweighs the others.
+    let (mut sure_lefts, mut sure_rights): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
     for &(s, e) in &gaps {
         // Where dense picture borders a run, a frame ends or starts: this one. Or, if the
         // run is wider than any real gap (a gap merged with picture as clear as the base, or
         // with blank film), maybe its neighbour, and this one is a gap's width further.
         let neighbour_gap = gap_px.filter(|&gap| (e - s) as f64 > WIDE_RUN * gap);
         let (s, e) = (s as i64, e as i64);
-        if dense(s - EDGE_PROBE, s) {
+        // The picture's edge is where it gets dense: at the run's end, or a fringe further.
+        // (A probe is dense as soon as part of it is: its first dense column is the edge.)
+        let before = (0..=EDGE_REACH)
+            .map(|d| s - d)
+            .find(|&x| dense(x - EDGE_PROBE, x))
+            .map(|x| {
+                (0..EDGE_PROBE)
+                    .map(|i| x - i)
+                    .find(|&c| dense(c - 1, c))
+                    .unwrap_or(x)
+            });
+        let after = (0..=EDGE_REACH)
+            .map(|d| e + d)
+            .find(|&x| dense(x, x + EDGE_PROBE))
+            .map(|x| {
+                (0..EDGE_PROBE)
+                    .map(|i| x + i)
+                    .find(|&c| dense(c, c + 1))
+                    .unwrap_or(x)
+            });
+        if let Some(x) = before {
             // a picture ends where the run starts
-            rights.push(s as f64);
-            lefts.extend(neighbour_gap.map(|gap| s as f64 + gap));
+            rights.push(x as f64);
+            lefts.extend(neighbour_gap.map(|gap| x as f64 + gap));
         }
-        if dense(e, e + EDGE_PROBE) {
+        if let Some(x) = after {
             // a picture starts where the run ends
-            lefts.push(e as f64);
-            rights.extend(neighbour_gap.map(|gap| e as f64 - gap));
+            lefts.push(x as f64);
+            rights.extend(neighbour_gap.map(|gap| x as f64 - gap));
+        }
+        // A frame's edge on one side only, and from it to the run's other end is a gap's
+        // width: the run is the gap, and the other frame's edge is at its other end, in
+        // picture too clear to show it.
+        let is_gap = |from: i64, to: i64| {
+            gap_px.is_some_and(|gap| ((to - from) as f64 - gap).abs() <= GAP_TOLERANCE * gap)
+        };
+        match (before, after) {
+            (Some(x0), Some(x1)) if is_gap(x0, x1) => {
+                sure_rights.push(x0 as f64);
+                sure_lefts.push(x1 as f64);
+            }
+            (Some(x), None) if is_gap(x, e) => unseen_lefts.push(e as f64),
+            (None, Some(x)) if is_gap(s, x) => unseen_rights.push(s as f64),
+            _ => {}
         }
     }
 
@@ -259,12 +351,20 @@ pub fn detect_frame(
     // (the film was just moved by a frame, or lined up by hand). Several that disagree: no
     // telling.
     let (half, near) = (width / 2.0, LONE_GAP_RANGE * width);
-    let readings: Vec<f64> = lefts
-        .iter()
-        .map(|x0| x0 + half - center)
-        .chain(rights.iter().map(|x1| x1 - half - center))
-        .filter(|offset| offset.abs() <= near)
-        .collect();
+    let near_center = |lefts: &[f64], rights: &[f64]| -> Vec<f64> {
+        let lefts = lefts.iter().map(|x0| x0 + half - center);
+        let rights = rights.iter().map(|x1| x1 - half - center);
+        lefts
+            .chain(rights)
+            .filter(|offset| offset.abs() <= near)
+            .collect()
+    };
+    let mut readings = near_center(&sure_lefts, &sure_rights);
+    if readings.is_empty() {
+        lefts.extend(unseen_lefts);
+        rights.extend(unseen_rights);
+        readings = near_center(&lefts, &rights);
+    }
     let min = readings.iter().copied().fold(f64::INFINITY, f64::min);
     let max = readings.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if !readings.is_empty() && max - min <= LONE_GAP_AGREEMENT * width {
@@ -281,6 +381,25 @@ pub fn detect_frame(
 
 /// The columns the light reaches in both previews, a little inside the edges. Outside
 /// them is the pressure frame's window (the mask), which doesn't move with the film.
+/// How much two pictures of the same view differ: the largest change in a column's mean
+/// brightness, once a change of the whole picture's brightness (a lamp that flickers) is
+/// taken out. Close to 0 when nothing moved; film moving by half a pixel changes the
+/// columns at a frame's edge by a quarter of the edge's contrast.
+pub fn profile_change(a: &Gray, b: &Gray) -> f32 {
+    if (a.w, a.h) != (b.w, b.h) {
+        return f32::INFINITY;
+    }
+    let (pa, pb) = (
+        column_means(a, 0, a.h, |v| v),
+        column_means(b, 0, b.h, |v| v),
+    );
+    let overall = pa.iter().zip(&pb).map(|(x, y)| y - x).sum::<f32>() / a.w.max(1) as f32;
+    pa.iter()
+        .zip(&pb)
+        .map(|(x, y)| (y - x - overall).abs())
+        .fold(0.0, f32::max)
+}
+
 fn lit_columns(a: &Gray, b: &Gray) -> (usize, usize) {
     let w = a.w;
     let (mut lo, mut hi) = (0, w);
@@ -298,6 +417,31 @@ fn lit_columns(a: &Gray, b: &Gray) -> (usize, usize) {
         return (0, w); // too little left to compare: use everything
     }
     (lo + margin, hi - margin)
+}
+
+/// How tall the film shows in the pressure frame's window, in pixels: the picture's height,
+/// since the window is made to its size. `None` when the window's top or bottom isn't in
+/// the picture. The camera is taken to be level with the film.
+pub fn film_height_px(img: &Gray) -> Option<f64> {
+    let (lo, hi) = lit_columns(img, img);
+    // A row of film gets light somewhere, however dense the picture: in the gaps at least.
+    // So a row is as bright as its brightest few pixels, not as its average.
+    let rows: Vec<f32> = (0..img.h)
+        .map(|y| percentile(&img.row(y)[lo..hi], 97.0))
+        .collect();
+    let level = MASK_LEVEL.max(0.5 * percentile(&rows, 95.0));
+    // The window is the tallest stretch of lit rows: a reflection elsewhere is not film.
+    let lit: Vec<bool> = rows.iter().map(|&v| v > level).collect();
+    let (first, end) = runs(&lit, 1).into_iter().max_by_key(|&(s, e)| e - s)?;
+    let last = end - 1;
+    if first == 0 || last == img.h - 1 || last - first < img.h / 4 {
+        return None; // the window's edge isn't in the picture, or this isn't a window
+    }
+    // where the light crosses the level, between the last dark row and the first lit one
+    let cross = |dark: usize, lit: usize| ((rows[lit] - level) / (rows[lit] - rows[dark])) as f64;
+    let top = first as f64 - cross(first - 1, first);
+    let bottom = last as f64 + cross(last + 1, last);
+    Some(bottom - top)
 }
 
 /// Column means over all rows of columns `lo..hi`, with the mean of the whole area taken off.
@@ -348,7 +492,7 @@ pub fn measure_shift(a: &Gray, b: &Gray) -> f64 {
 mod tests {
     use super::Polarity::{Negative, Positive};
     use super::*;
-    use crate::testing::synth::{Rng, roll, strip, strip_1024};
+    use crate::testing::synth::{Rng, roll, strip, strip_1024, strip_sized};
 
     const R0: usize = 115; // int(0.15 * 768): the picture's first row in a synthetic strip
     const R1: usize = 652; // int(0.85 * 768)
@@ -465,6 +609,177 @@ mod tests {
     }
 
     #[test]
+    fn soft_fringe_between_a_gap_and_the_picture_does_not_hide_the_edge() {
+        // Seen in a live view: a few columns between the gap and the picture that are as
+        // bright as the base but uneven (the lens's softness, the camera's own sharpening
+        // and focus marks). The picture is dense right after them.
+        let mut img = strip_1024(&[(100, 140), (884, 924)]);
+        let mut rng = Rng::new(6);
+        for cols in [140..146, 878..884] {
+            img.fill(0..768, cols, |_| rng.normal(0.9, 0.04).clamp(0.0, 1.0));
+        }
+        let d = detect_frame(&img, Negative, Some(732.0), Some(40.0));
+        assert_eq!(d.gaps, [(100, 140), (884, 924)]);
+        assert_eq!(d.status, Status::Ok);
+        assert!(close(d.offset_px, 0.0, 1.0));
+        assert!(close(d.frame_width_px, 732.0, 1.0)); // the picture, without the fringe
+    }
+
+    /// A strip whose one gap is at 100..`gap_end`, and whose frame after it starts as clear
+    /// as the base: bright, but uneven like a picture, so not part of the bright run.
+    fn clear_start_after_gap(gap_end: usize) -> Gray {
+        let mut img = strip_1024(&[(100, gap_end as i64)]);
+        let mut rng = Rng::new(7);
+        img.fill(0..768, gap_end..gap_end + 60, |_| {
+            rng.normal(0.9, 0.04).clamp(0.0, 1.0)
+        });
+        img
+    }
+
+    #[test]
+    fn gap_wide_band_after_a_frame_s_dense_end_is_the_gap() {
+        // Seen on a real thin negative: the previous frame ends in dense picture, then comes
+        // a bright band as wide as a gap, then this frame, as clear as the base where it
+        // starts. The band is the gap: this frame starts where it stops.
+        let d = detect_frame(
+            &clear_start_after_gap(140),
+            Negative,
+            Some(700.0),
+            Some(40.0),
+        );
+        assert_eq!(d.gaps, [(100, 140)]);
+        assert_eq!(d.status, Status::Partial); // one edge, and not a seen one: never more
+        assert!(close(d.offset_px, 140.0 + 350.0 - 512.0, 1.0));
+        // without the gap's width in the calibration: no telling
+        let d = detect_frame(&clear_start_after_gap(140), Negative, Some(700.0), None);
+        assert_eq!(d.status, Status::None);
+    }
+
+    #[test]
+    fn band_that_is_not_a_gap_s_width_is_not_taken_for_the_gap() {
+        // Too wide for a gap, too narrow to be a gap merged with clear picture: a clear
+        // stripe in a picture, next to something dense.
+        let d = detect_frame(
+            &clear_start_after_gap(155),
+            Negative,
+            Some(700.0),
+            Some(40.0),
+        );
+        assert_eq!(d.gaps, [(100, 155)]);
+        assert_eq!(d.status, Status::None);
+        // and too narrow
+        let d = detect_frame(
+            &clear_start_after_gap(125),
+            Negative,
+            Some(700.0),
+            Some(40.0),
+        );
+        assert_eq!(d.gaps, [(100, 125)]);
+        assert_eq!(d.status, Status::None);
+    }
+
+    #[test]
+    fn gap_wide_band_with_no_dense_picture_beside_it_is_not_trusted() {
+        // The same band, but what is left of it is the window's edge, not a frame: nothing
+        // says it is a gap.
+        let mut img = clear_start_after_gap(140);
+        img.fill(0..768, 0..100, |_| 0.0);
+        let d = detect_frame(&img, Negative, Some(700.0), Some(40.0));
+        assert_eq!(d.gaps, [(100, 140)]);
+        assert_eq!(d.status, Status::None);
+    }
+
+    #[test]
+    fn gap_seen_from_both_sides_outweighs_a_lone_edge_inside_the_picture() {
+        // Seen on a real thin negative: the left gap has dense picture on both sides, a gap's
+        // width apart. Further right the picture turns as clear as the base and stays so up
+        // to the window's edge: where it turns clear looks like a frame's end, and says the
+        // frame is somewhere else. The gap is believed.
+        let mut img = strip_1024(&[(100, 140), (780, 900)]);
+        img.fill(0..768, 900..1024, |_| 0.0);
+        let d = detect_frame(&img, Negative, Some(700.0), Some(40.0));
+        assert_eq!(d.gaps, [(100, 140), (780, 900)]);
+        assert_eq!(d.status, Status::Partial);
+        assert!(close(d.offset_px, 140.0 + 350.0 - 512.0, 1.0));
+    }
+
+    #[test]
+    fn grain_and_a_speck_of_dust_do_not_cut_a_gap_in_two() {
+        // Seen in a live view: the gap's columns are close to too uneven, and from one
+        // picture to the next a few of them are. What is left of the gap next to the frame
+        // can then be too narrow to count, and the frame's edge is lost.
+        let mut img = strip_1024(&[(100, 140), (884, 924)]);
+        let mut rng = Rng::new(8);
+        img.fill(0..768, 127..132, |_| rng.normal(0.9, 0.03).clamp(0.0, 1.0));
+        let d = detect_frame(&img, Negative, Some(744.0), Some(40.0));
+        assert_eq!(d.gaps, [(100, 140), (884, 924)]);
+        assert_eq!(d.status, Status::Ok);
+        assert!(close(d.offset_px, 0.0, 1.0));
+        // a break that wide in a gap is not grain: picture, and the gap stays cut
+        img.fill(0..768, 120..132, |_| rng.normal(0.9, 0.03).clamp(0.0, 1.0));
+        let d = detect_frame(&img, Negative, Some(744.0), Some(40.0));
+        assert_eq!(d.gaps, [(100, 120), (884, 924)]);
+    }
+
+    /// A strip seen through a pressure frame whose window shows rows `top..bottom`.
+    fn through_a_window(mut img: Gray, top: usize, bottom: usize) -> Gray {
+        let (w, h) = (img.w, img.h);
+        img.fill(0..top, 0..w, |_| 0.01);
+        img.fill(bottom..h, 0..w, |_| 0.01);
+        img
+    }
+
+    #[test]
+    fn film_height_is_the_window_s() {
+        let img = through_a_window(strip_1024(&[(100, 140), (884, 924)]), 120, 648);
+        let height = film_height_px(&img);
+        assert!(close(height, 528.0, 1.0), "{height:?}");
+    }
+
+    #[test]
+    fn dense_band_along_the_picture_s_edge_does_not_shorten_the_film() {
+        // A bright sky on a negative: the picture's first rows are nearly black from one
+        // side of the frame to the other. The gaps beside it still show the film is there.
+        let mut img = strip_1024(&[(100, 140), (884, 924)]);
+        img.fill(120..260, 140..884, |_| 0.06);
+        let height = film_height_px(&through_a_window(img, 120, 648));
+        assert!(close(height, 528.0, 1.0), "{height:?}");
+    }
+
+    #[test]
+    fn stray_light_outside_the_window_is_not_film() {
+        // a reflection on the pressure frame: a few bright rows well away from the window
+        let mut img = through_a_window(strip_1024(&[(100, 140), (884, 924)]), 120, 648);
+        img.fill(30..33, 300..500, |_| 0.8);
+        let height = film_height_px(&img);
+        assert!(close(height, 528.0, 1.0), "{height:?}");
+    }
+
+    #[test]
+    fn film_height_is_unknown_when_the_window_s_edge_is_not_in_the_picture() {
+        // the film fills the picture from top to bottom: where it ends can't be seen
+        assert_eq!(film_height_px(&strip_1024(&[(100, 140)])), None);
+        let img = through_a_window(strip_1024(&[(100, 140)]), 0, 648);
+        assert_eq!(film_height_px(&img), None);
+    }
+
+    #[test]
+    fn bright_fringes_along_sharp_edges_are_not_the_base_level() {
+        // Seen in a live view: the camera sharpens what it shows, which leaves a column or
+        // two brighter than anything on the film beside every sharp dark edge (the window's,
+        // and each dense bar in the picture). Enough of them and the brightest columns of
+        // the picture are fringes: the bare base, a little darker, must still be found.
+        let mut img = strip_1024(&[(100, 140), (884, 924)]);
+        for x in (200..800).step_by(40) {
+            img.fill(0..768, x..x + 2, |_| 0.97);
+        }
+        let d = detect_frame(&img, Negative, Some(744.0), Some(40.0));
+        assert_eq!(d.gaps, [(100, 140), (884, 924)]);
+        assert_eq!(d.status, Status::Ok);
+        assert!(close(d.offset_px, 0.0, 1.0));
+    }
+
+    #[test]
     fn two_fading_bands_a_frame_apart_are_not_a_frame() {
         // Seen on a real thin negative: a wide clear run on the left, ending where the picture
         // slowly gets denser, and a thin clear stripe on the right, happened to be a frame's
@@ -517,6 +832,18 @@ mod tests {
             detect_frame(&img, Negative, None, None).status,
             Status::Empty
         );
+    }
+
+    #[test]
+    fn a_picture_that_moved_differs_and_one_that_only_got_brighter_does_not() {
+        let still = strip_1024(&[(100, 140), (880, 920)]);
+        assert_eq!(profile_change(&still, &still), 0.0);
+        let mut brighter = still.clone();
+        brighter.px.iter_mut().for_each(|v| *v += 0.03);
+        assert!(profile_change(&still, &brighter) < 0.001);
+        assert!(profile_change(&still, &roll(&still, 1)) > 0.05);
+        let other = strip_sized(512, 384, &[(50, 70)]);
+        assert_eq!(profile_change(&still, &other), f32::INFINITY);
     }
 
     #[test]

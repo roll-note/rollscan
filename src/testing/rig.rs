@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::synth::{Rng, strip_sized};
 use crate::arduino::Arduino;
-use crate::camera::Camera;
+use crate::camera::{Camera, Live};
 use crate::devices::Port;
 use crate::session::Devices;
 use crate::{Gray, Result};
@@ -24,6 +24,13 @@ pub struct RigSpec {
     pub height: usize,
     pub undetectable: &'static [usize],
     pub blank: &'static [usize], // unexposed frames: bare base, like a gap
+    pub live: bool,              // the camera has a live view
+    /// The camera saves a real JPEG for each shot, with the film this many pixels from
+    /// where its previews show it.
+    pub shot_shift_px: Option<f64>,
+    /// The rows the pressure frame's window shows, the rest being black. `None`: the film
+    /// fills the picture from top to bottom.
+    pub window_rows: Option<(usize, usize)>,
 }
 
 impl Default for RigSpec {
@@ -40,8 +47,29 @@ impl Default for RigSpec {
             height: 768,
             undetectable: &[],
             blank: &[],
+            live: false,
+            shot_shift_px: None,
+            window_rows: None,
         }
     }
+}
+
+fn to_jpeg(gray: &Gray) -> Vec<u8> {
+    let levels: Vec<u8> = gray
+        .px
+        .iter()
+        .map(|&v| (v.clamp(0.0, 1.0) * 255.0) as u8)
+        .collect();
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, 85)
+        .encode(
+            &levels,
+            gray.w as u16,
+            gray.h as u16,
+            jpeg_encoder::ColorType::Luma,
+        )
+        .expect("a picture this size is a JPEG");
+    jpeg
 }
 
 type OnCapture = Box<dyn FnMut(usize, &mut RigState) + Send>;
@@ -69,9 +97,19 @@ pub struct RigState {
     pub last_move_at: Option<Instant>,    // when the last move finished
     pub camera_bug: Option<&'static str>, // the camera code panics with this
     last_dir: i64,
+    pub live: Option<Live>,         // the camera's live view, when it has one
+    pub shot_shift_px: Option<f64>, // shots are real JPEGs, this far from what previews show
+    pub window_rows: Option<(usize, usize)>, // the rows the pressure frame's window shows
 }
 
 impl RigState {
+    /// A new frame of the live view (when the rig's camera has one): the film as it is.
+    pub fn show_live(&self) {
+        let Some(live) = &self.live else { return };
+        let gray = self.render();
+        live.publish(to_jpeg(&gray), gray);
+    }
+
     /// Image x of frame k's center.
     fn frame_x(&self, k: usize) -> f64 {
         self.w as f64 / 2.0 + (self.film_pos - (k as i64 * self.pitch) as f64) * self.px_per_step
@@ -95,7 +133,17 @@ impl RigState {
         self.off_center(self.nearest())
     }
 
+    /// The film as the camera sees it, through the pressure frame's window.
     pub fn render(&self) -> Gray {
+        let mut img = self.film();
+        if let Some((top, bottom)) = self.window_rows {
+            img.fill(0..top, 0..self.w, |_| 0.01);
+            img.fill(bottom..self.h, 0..self.w, |_| 0.01);
+        }
+        img
+    }
+
+    fn film(&self) -> Gray {
         let w = self.w as f64;
         let mut visible: Vec<(usize, f64, f64)> = (0..self.n_frames)
             .filter(|k| !self.blank.contains(k))
@@ -204,7 +252,11 @@ impl Rig {
             last_move_at: None,
             camera_bug: None,
             last_dir: 0,
+            live: spec.live.then(Live::default),
+            shot_shift_px: spec.shot_shift_px,
+            window_rows: spec.window_rows,
         }));
+        state.lock().unwrap().show_live();
         Rig {
             camera: FakeCamera(state.clone()),
             arduino: fake_arduino(&state),
@@ -258,7 +310,12 @@ impl Camera for FakeCamera {
             panic!("{bug}");
         }
         rig.events.push("preview");
+        rig.show_live();
         Ok(rig.render())
+    }
+
+    fn live(&self) -> Option<Live> {
+        self.0.lock().unwrap().live.clone()
     }
 
     fn capture(&mut self, stem: &Path) -> Result<Vec<PathBuf>> {
@@ -270,7 +327,17 @@ impl Camera for FakeCamera {
             on_capture(rig.captured.len(), &mut rig);
             rig.on_capture = Some(on_capture);
         }
-        Ok(vec![PathBuf::from(format!("{}.RAF", stem.display()))])
+        let Some(shift) = rig.shot_shift_px else {
+            return Ok(vec![PathBuf::from(format!("{}.RAF", stem.display()))]);
+        };
+        // the photo: the film as it is, seen `shift` pixels further along
+        let seen_from = rig.film_pos;
+        rig.film_pos += shift / rig.px_per_step;
+        let photo = rig.render();
+        rig.film_pos = seen_from;
+        let file = PathBuf::from(format!("{}.jpg", stem.display()));
+        std::fs::write(&file, to_jpeg(&photo))?;
+        Ok(vec![file])
     }
 }
 
@@ -303,6 +370,7 @@ impl Write for FakeSerial {
             std::thread::sleep(takes);
             let mut rig = self.state.lock().unwrap();
             rig.turn(steps);
+            rig.show_live();
             rig.last_move_at = Some(Instant::now());
             for _ in 0..std::mem::take(&mut rig.button_presses) {
                 self.answer.extend(b"CLICK\n");
