@@ -39,9 +39,11 @@ gap columns; runs of them are gaps. Two gaps the right distance apart frame a pi
 Its center, minus the image center, is the offset in pixels.
 
 When only one gap is visible, for example at the start of a strip, the calibrated frame
-width tells it where the other edge should be. Calibration works that width out, and the width of a gap, from the format (36 mm and
-2 mm for 35mm) and the scale it just measured. It doesn't measure them in the picture: on
-a thin negative, two bright bands can pass for the gaps on either side of a frame.
+width tells it where the other edge should be. Calibration works that width out, and the
+width of a gap, from the format (36 mm and 2 mm for 35mm) and the size of a millimetre in
+the picture, which it reads off the height of the film: the pressure frame's window is
+exactly as tall as a frame (24 mm for 35mm film). It doesn't measure them between two
+gaps: on a thin negative, two bright bands can pass for the gaps on either side of a frame.
 
 Thin (underexposed) negatives are the hard case: large parts of the picture are nearly as
 clear and even as the bare base, and a frame edge can be invisible. So the detector is
@@ -54,6 +56,7 @@ careful about what it believes:
   height: that is a frame's edge. A clear band that fades into the picture is not.
 - When the edge of the frame itself is clear but the neighbouring frame's is dense, the
   frame is placed a gap's width from the neighbour (2 mm on 35mm film).
+- A gap with dense picture on both sides is believed over any other single edge.
 - Either way it must put the frame near the center (within 15% of the frame width), which
   is where the frame is after the film was advanced by a frame or lined up by hand. If the
   edges in view point to different places, it says so.
