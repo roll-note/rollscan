@@ -14,9 +14,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::arduino::{Arduino, Play};
-use crate::camera::{Camera, Live, LiveState, TetheredCamera};
+use crate::camera::{AVERAGE_FRAMES, Camera, Live, LiveState, TetheredCamera};
 use crate::centering::{Calibration, CenterResult, PitchTracker, ScanEvents, ScanJob, scan_strip};
-use crate::detect::{Detection, Status, detect_frame};
+use crate::detect::{Detection, FilmBase, Status, base_out_of_date, detect_frame_with};
 use crate::devices::{self, Port};
 use crate::operations::{self, CAL_STEPS, NUDGE_STEPS};
 use crate::settings::{SettingsStore, expand_user};
@@ -29,6 +29,37 @@ const TRANSPORT_TEST_DONE: &str = "Motor & servo test done. You should have seen
      wire first, then that the ULN2003 board's power jumper is on, then that the servo's \
      signal wire is on D9.";
 const PAUSE_REASON: &str = "Frame not found: line it up with the arrows, then press Shoot it";
+const BASE_REASON: &str = "This film is clearer than the base measured at the calibration: that \
+    measure is not this film's. Go on with a guess of the base from each picture, or stop and \
+    calibrate again";
+
+/// What a scan is waiting for the user to say.
+#[derive(Clone, Copy, PartialEq)]
+enum PauseKind {
+    LineUp,   // a frame to line up by hand, then shoot
+    FilmBase, // the measured base is out of date: go on with a guess?
+}
+
+impl PauseKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            PauseKind::LineUp => "line_up",
+            PauseKind::FilmBase => "film_base",
+        }
+    }
+
+    fn reason(self) -> &'static str {
+        match self {
+            PauseKind::LineUp => PAUSE_REASON,
+            PauseKind::FilmBase => BASE_REASON,
+        }
+    }
+}
+
+/// The film's base as the page is told of it.
+fn shown_base(base: &FilmBase) -> Value {
+    json!({ "level": base.level, "grain": base.grain, "whole_frame": base.profile.is_some() })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
@@ -59,6 +90,7 @@ impl State {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Operation {
+    FilmBase,
     Calibrate,
     TestShot,
     TransportTest,
@@ -68,6 +100,7 @@ enum Operation {
 impl Operation {
     fn parse(name: &str) -> Option<Self> {
         Some(match name {
+            "film_base" => Operation::FilmBase,
             "calibrate" => Operation::Calibrate,
             "test_shot" => Operation::TestShot,
             "transport_test" => Operation::TransportTest,
@@ -78,7 +111,7 @@ impl Operation {
 
     fn running(self) -> State {
         match self {
-            Operation::Calibrate => State::Calibrating,
+            Operation::FilmBase | Operation::Calibrate => State::Calibrating,
             Operation::TestShot => State::Shooting,
             Operation::TransportTest => State::Testing,
             Operation::Scan => State::Scanning,
@@ -180,6 +213,7 @@ pub struct LiveShot {
 struct Pause {
     n: u32,
     answer: mpsc::Sender<PauseAnswer>,
+    kind: PauseKind,
 }
 
 enum PauseAnswer {
@@ -215,7 +249,15 @@ pub struct Session {
     events: Mutex<Events>,
     new_event: Condvar,
     stop: AtomicBool,
+    /// The part of the picture the film's base is to be measured in, picked by hand
+    /// (`None`: the whole of a blank frame). Read by the measure when it starts.
+    base_area: Mutex<Option<Area>>,
+    /// The film's base as just measured: the next calibration is made with it.
+    measured_base: Mutex<Option<FilmBase>>,
 }
+
+/// Columns `x0..x1` of rows `y0..y1` of the picture the frame is looked for in.
+pub type Area = (usize, usize, usize, usize);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -274,6 +316,8 @@ impl Session {
                 pause: None,
             }),
             hardware: Mutex::new(Hardware::default()),
+            base_area: Mutex::new(None),
+            measured_base: Mutex::new(None),
             live: Mutex::new(None),
             events: Mutex::new(Events {
                 log: VecDeque::new(),
@@ -475,6 +519,8 @@ impl Session {
                 "date": iso_utc(made),
                 "matches_selection": cal.format.as_ref().map(|f| *f == format),
                 "matches_camera": cal.fits(lock(&self.live).is_some()),
+                "matches_film": cal.is_for(&settings.name),
+                "film_base": cal.film_base.as_ref().map(shown_base),
             })
         });
         let mut settings = serde_json::to_value(&settings).expect("settings are a JSON object");
@@ -492,7 +538,8 @@ impl Session {
             "progress": status.progress.map(|(n, of)| json!({ "n": n, "of": of })),
             "image_version": status.image_version,
             "live": lock(&self.live).is_some(),
-            "waiting": status.pause.as_ref().map(|p| json!({ "n": p.n, "reason": PAUSE_REASON })),
+            "waiting": status.pause.as_ref().map(|p| json!({ "n": p.n, "reason": p.kind.reason(), "kind": p.kind.as_str() })),
+            "measured_base": lock(&self.measured_base).as_ref().map(shown_base),
             "last_event_id": last_event_id,
         })
     }
@@ -534,12 +581,27 @@ impl Session {
         };
         let frame = frame.map(|frame| {
             let cal = self.calibration();
-            let d = detect_frame(
+            let polarity = self.store.load().polarity;
+            // The base was measured in the mean of a few frames at rest: one frame alone
+            // is grainier by the square root of their number.
+            let base = cal
+                .as_ref()
+                .and_then(|c| c.film_base.as_ref())
+                .map(|b| FilmBase {
+                    grain: b.grain * (AVERAGE_FRAMES as f32).sqrt(),
+                    ..b.clone()
+                });
+            let d = detect_frame_with(
                 &frame.gray,
-                self.store.load().polarity,
+                polarity,
                 cal.as_ref().and_then(|c| c.frame_width_px),
                 cal.as_ref().and_then(|c| c.gap_px),
+                base.as_ref(),
             );
+            let out_of_date = d.status != Status::Empty
+                && base
+                    .as_ref()
+                    .is_some_and(|b| base_out_of_date(&frame.gray, polarity, b));
             let overlay = json!({
                 "w": frame.gray.w,
                 "h": frame.gray.h,
@@ -547,6 +609,7 @@ impl Session {
                 "offset_px": d.offset_px,
                 "frame_width_px": d.frame_width_px,
                 "gaps": d.gaps,
+                "base_out_of_date": out_of_date,
             });
             (frame.seq, frame.jpeg, overlay)
         });
@@ -592,6 +655,25 @@ impl Session {
         Ok(())
     }
 
+    /// Measures the film's base in the picture as it is now: in `area` of it, picked by
+    /// hand, or in the whole of it (a blank frame). The next calibration is made with it.
+    pub fn measure_film_base(
+        self: &Arc<Self>,
+        area: Option<Area>,
+    ) -> std::result::Result<(), Refused> {
+        *lock(&self.base_area) = area;
+        self.start("film_base")
+    }
+
+    /// The film's base won't be measured: the next calibration is made without, and the
+    /// base learned as the scan goes.
+    pub fn forget_film_base(&self) -> std::result::Result<(), Refused> {
+        let _control = lock(&self.control);
+        self.require_idle()?;
+        *lock(&self.measured_base) = None;
+        Ok(())
+    }
+
     fn check_scan(&self) -> std::result::Result<(), Refused> {
         let s = self.store.load();
         let Some(cal) = self.calibration() else {
@@ -600,6 +682,14 @@ impl Session {
         let live = lock(&self.live).is_some();
         if !cal.fits(live) {
             return not_available(&Calibration::misfit(live));
+        }
+        if !cal.is_for(&s.name) {
+            return not_available(&format!(
+                "Calibrate for this film first: a calibration is made for each roll, and the \
+                 last one was {}",
+                cal.film
+                    .map_or("made before that".into(), |film| format!("for '{film}'"))
+            ));
         }
         let clash =
             operations::existing_files(&expand_user(&s.out_dir), &s.name, s.start, s.frames);
@@ -667,10 +757,33 @@ impl Session {
             .as_deref_mut()
             .ok_or_else(|| missing("camera"))?;
         match op {
+            Operation::FilmBase => {
+                let area = lock(&self.base_area).take();
+                let base = operations::film_base(camera, s.polarity, area)?;
+                self.log(&format!(
+                    "Film base measured in {}: level {:.3}, grain {:.3}.",
+                    if area.is_some() {
+                        "the part you picked"
+                    } else {
+                        "a blank frame"
+                    },
+                    base.level,
+                    base.grain
+                ));
+                *lock(&self.measured_base) = Some(base);
+            }
             Operation::Calibrate => {
                 let format = s.format();
-                let cal =
+                let mut cal =
                     operations::calibrate(camera, arduino, s.polarity, Some(&format), CAL_STEPS)?;
+                cal.film = Some(s.name.clone());
+                cal.film_base = lock(&self.measured_base).take();
+                if cal.film_base.is_none() {
+                    self.log(
+                        "The film's base was not measured: it will be learned from the frames \
+                         found as the scan goes.",
+                    );
+                }
                 cal.save(&self.cal_path)?;
                 let width = cal
                     .frame_width_px
@@ -826,12 +939,14 @@ impl Session {
 /// A scan's line back to the session.
 struct ScanReport<'a>(&'a Session);
 
-impl ScanEvents for ScanReport<'_> {
-    fn ask_manual(&mut self, n: u32, arduino: &mut Arduino) -> bool {
+impl ScanReport<'_> {
+    /// Waits for the user's answer to a question of the scan at frame `n`: true to go on.
+    /// Meanwhile the page's arrow buttons move the film, through here.
+    fn ask(&mut self, n: u32, kind: PauseKind, arduino: &mut Arduino) -> bool {
         let session = self.0;
         let (answer, answers) = mpsc::channel();
-        lock(&session.status).pause = Some(Pause { n, answer });
-        session.set_state(State::WaitingForUser, PAUSE_REASON);
+        lock(&session.status).pause = Some(Pause { n, answer, kind });
+        session.set_state(State::WaitingForUser, kind.reason());
         let shoot = loop {
             match answers.recv_timeout(Duration::from_millis(200)) {
                 Ok(PauseAnswer::Shoot) => break true,
@@ -868,6 +983,16 @@ impl ScanEvents for ScanReport<'_> {
             session.set_state(State::Scanning, "");
         }
         shoot
+    }
+}
+
+impl ScanEvents for ScanReport<'_> {
+    fn ask_manual(&mut self, n: u32, arduino: &mut Arduino) -> bool {
+        self.ask(n, PauseKind::LineUp, arduino)
+    }
+
+    fn confirm_guess(&mut self, n: u32, arduino: &mut Arduino) -> bool {
+        self.ask(n, PauseKind::FilmBase, arduino)
     }
 
     fn log(&mut self, text: &str) {
@@ -945,6 +1070,8 @@ pub(crate) mod tests {
                 play_steps: None,
                 dead_steps: None,
                 source: None,
+                film_base: None,
+                film: Some(store.load().name), // for the roll about to be scanned
             };
             cal.save(&cal_path).unwrap();
         }
@@ -1022,6 +1149,113 @@ pub(crate) mod tests {
         assert_eq!(rig.state().moves, [20, -20]);
     }
 
+    // --- the film's base ---
+
+    #[test]
+    fn film_base_measured_in_a_gap_goes_into_the_next_calibration() {
+        let rig = Rig::new(RigSpec::default());
+        let (s, dir) = session_with(
+            &rig,
+            Setup {
+                calibrated: None,
+                ..Default::default()
+            },
+        );
+        // right of the frame, which ends at 898: the gap
+        s.measure_film_base(Some((900, 920, 200, 560))).unwrap();
+        wait_for(&s, State::Idle);
+        let measured = &s.snapshot()["measured_base"];
+        assert!((measured["level"].as_f64().unwrap() - 0.9).abs() < 0.01);
+        assert_eq!(measured["whole_frame"], false);
+        s.start("calibrate").unwrap();
+        wait_for(&s, State::Idle);
+        let cal = Calibration::load(&dir.join("calibration.json")).unwrap();
+        assert!((cal.film_base.unwrap().level - 0.9).abs() < 0.01);
+        assert_eq!(cal.film.as_deref(), Some("roll"));
+        let snap = s.snapshot();
+        assert_eq!(snap["measured_base"], Value::Null); // used: the next film gets its own
+        assert_eq!(snap["calibration"]["film_base"]["whole_frame"], false);
+        assert_eq!(snap["calibration"]["matches_film"], true);
+    }
+
+    #[test]
+    fn film_base_is_not_measured_in_a_picture() {
+        let rig = Rig::new(RigSpec::default());
+        let s = session(&rig);
+        s.measure_film_base(None).unwrap(); // the whole frame, and it is not blank
+        wait_for(&s, State::Idle);
+        let snap = s.snapshot();
+        assert_eq!(snap["measured_base"], Value::Null);
+        assert!(
+            snap["message"]
+                .as_str()
+                .unwrap()
+                .contains("not a blank frame")
+        );
+    }
+
+    #[test]
+    fn calibration_without_a_measured_base_says_it_will_be_learned() {
+        let rig = Rig::new(RigSpec::default());
+        let (s, dir) = session_with(&rig, Setup::default());
+        s.measure_film_base(Some((900, 920, 200, 560))).unwrap();
+        wait_for(&s, State::Idle);
+        s.forget_film_base().unwrap(); // "I have no blank film, and won't pick a gap"
+        s.start("calibrate").unwrap();
+        wait_for(&s, State::Idle);
+        let cal = Calibration::load(&dir.join("calibration.json")).unwrap();
+        assert_eq!(cal.film_base, None);
+        let logs: Vec<String> = s
+            .events_after(0, Duration::ZERO)
+            .iter()
+            .filter_map(|e| e["text"].as_str().map(String::from))
+            .collect();
+        assert!(
+            logs.iter().any(|l| l.contains("will be learned")),
+            "{logs:?}"
+        );
+    }
+
+    #[test]
+    fn scan_asks_for_a_calibration_made_for_this_film() {
+        let rig = strip_of(3, &[]);
+        let s = scan_session(&rig, 3);
+        s.store
+            .update(json!({ "name": "another roll" }).as_object().unwrap())
+            .unwrap();
+        assert_eq!(
+            refusal(s.start("scan")).1,
+            "Calibrate for this film first: a calibration is made for each roll, and the last \
+             one was for 'roll'"
+        );
+    }
+
+    #[test]
+    fn scan_waits_for_a_yes_before_guessing_a_base_that_is_out_of_date() {
+        let rig = strip_of(3, &[]);
+        let s = scan_session(&rig, 3);
+        // the calibration's base was measured on a denser film: 0.6, where this one is 0.9
+        let cal_path = s.cal_path.clone();
+        let mut cal = Calibration::load(&cal_path).unwrap();
+        cal.film_base = Some(FilmBase {
+            level: 0.6,
+            grain: 0.008,
+            profile: None,
+        });
+        cal.save(&cal_path).unwrap();
+        s.start("scan").unwrap();
+        wait_for(&s, State::WaitingForUser);
+        let waiting = &s.snapshot()["waiting"];
+        assert_eq!(
+            (&waiting["n"], &waiting["kind"]),
+            (&json!(1), &json!("film_base"))
+        );
+        assert_eq!(captured(&rig), 0); // nothing shot on a guess nobody agreed to
+        s.shoot().unwrap(); // "go on with a guess"
+        wait_for(&s, State::Idle);
+        assert_eq!(captured(&rig), 3);
+    }
+
     #[test]
     fn snapshot_has_what_the_page_reads() {
         let rig = Rig::new(RigSpec::default());
@@ -1039,10 +1273,10 @@ pub(crate) mod tests {
                 },
                 "calibration": {
                     "format": "35mm", "date": date, "matches_selection": true,
-                    "matches_camera": true,
+                    "matches_camera": true, "matches_film": true, "film_base": null,
                 },
                 "progress": null, "image_version": 0,
-                "live": false, "waiting": null,
+                "live": false, "waiting": null, "measured_base": null,
                 "last_event_id": snap["last_event_id"],
             })
         );
@@ -1294,7 +1528,7 @@ pub(crate) mod tests {
         wait_for(&s, State::WaitingForUser);
         assert_eq!(
             s.snapshot()["waiting"],
-            json!({ "n": 2, "reason": PAUSE_REASON })
+            json!({ "n": 2, "reason": PAUSE_REASON, "kind": "line_up" })
         );
         s.move_film("small", 1).unwrap(); // jogging is allowed while paused
         assert_eq!(rig.state().moves.last(), Some(&20));
@@ -1594,6 +1828,8 @@ pub(crate) mod tests {
             play_steps: Some(53),
             dead_steps: Some(6),
             source: None,
+            film_base: None,
+            film: None,
         };
         measured.save(&dir.join("calibration.json")).unwrap();
         s.move_film("big", 1).unwrap(); // the play is taken up forwards

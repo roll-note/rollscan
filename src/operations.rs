@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 use crate::arduino::{Arduino, TAKE_UP_STEPS};
 use crate::camera::{Camera, files_of};
 use crate::centering::{Calibration, source_of};
-use crate::detect::{Detection, Polarity, Status, detect_frame, film_height_px, measure_shift};
+use crate::detect::{
+    Detection, FilmBase, Polarity, Status, detect_frame, detect_frame_with, film_height_px,
+    measure_base, measure_shift,
+};
 use crate::formats;
 use crate::{Error, Gray, Result};
 
@@ -103,11 +106,38 @@ pub fn calibrate(
         play_steps: Some(play_steps),
         dead_steps: Some(dead_steps),
         source: Some(source_of(camera).into()),
+        film_base: None,
+        film: None,
     };
     // Back to about where it all started, with the play taken up as after every move of a
     // scan: the film has come back `steps - play_steps` of the way already.
     arduino.move_settled(-(TAKE_UP_STEPS + far_steps + play_steps), cal.play())?;
     Ok(cal)
+}
+
+/// Measures the film's bare base in a look at the film: a whole unexposed frame, or (`area`,
+/// columns `x0..x1` of rows `y0..y1`) a part of the picture picked by hand, such as a gap.
+pub fn film_base(
+    camera: &mut dyn Camera,
+    polarity: Polarity,
+    area: Option<(usize, usize, usize, usize)>,
+) -> Result<FilmBase> {
+    let img = camera.preview()?;
+    measure_base(&img, polarity, area).ok_or_else(|| {
+        Error::Calibration(
+            match area {
+                None => {
+                    "That is not a blank frame: something is in the picture. Put unexposed \
+                     film in front of the camera, or pick a gap instead. Film base not measured."
+                }
+                Some(_) => {
+                    "What you picked is not all bare film, or is too small: pick inside a gap \
+                     between two frames. Film base not measured."
+                }
+            }
+            .into(),
+        )
+    })
 }
 
 pub fn test_shot(
@@ -116,11 +146,12 @@ pub fn test_shot(
     cal: Option<&Calibration>,
 ) -> Result<(Gray, Detection)> {
     let img = camera.preview()?;
-    let detection = detect_frame(
+    let detection = detect_frame_with(
         &img,
         polarity,
         cal.and_then(|c| c.frame_width_px),
         cal.and_then(|c| c.gap_px),
+        cal.and_then(|c| c.film_base.as_ref()),
     );
     Ok((img, detection))
 }
@@ -353,6 +384,27 @@ mod tests {
     }
 
     #[test]
+    fn film_base_is_measured_in_a_blank_frame_or_a_gap_picked_by_hand() {
+        // frame 0 is unexposed: bare base from one side of the picture to the other
+        let mut rig = Rig::new(RigSpec {
+            blank: &[0],
+            n_frames: 1,
+            ..Default::default()
+        });
+        let base = film_base(&mut rig.camera, Negative, None).unwrap();
+        assert!((base.level - 0.9).abs() < 0.01 && base.profile.is_some());
+        // a frame with a picture in it: only the gap beside it will do
+        let mut rig = Rig::new(RigSpec::default());
+        let err = film_base(&mut rig.camera, Negative, None).unwrap_err();
+        assert!(err.to_string().contains("not a blank frame"), "{err}");
+        let gap = (900, 920, 200, 560); // right of the frame, which ends at 898
+        let base = film_base(&mut rig.camera, Negative, Some(gap)).unwrap();
+        assert!((base.level - 0.9).abs() < 0.01 && base.profile.is_none());
+        let err = film_base(&mut rig.camera, Negative, Some((400, 440, 200, 560))).unwrap_err();
+        assert!(err.to_string().contains("not all bare film"), "{err}");
+    }
+
+    #[test]
     fn calibrate_records_format() {
         let cal = calibrate_rig(&mut Rig::new(RigSpec::default()), "6x7").unwrap();
         assert_eq!(cal.format.as_deref(), Some("6x7"));
@@ -497,6 +549,8 @@ mod tests {
             play_steps: None,
             dead_steps: None,
             source: None,
+            film_base: None,
+            film: None,
         };
         let (img, d) = test_shot(&mut rig.camera, Negative, Some(&cal)).unwrap();
         assert_eq!((img.w, img.h, d.status), (1024, 768, Status::Ok));

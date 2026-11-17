@@ -5,7 +5,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::arduino::{Arduino, BACKLASH, Play};
 use crate::camera::{ANALYSIS_WIDTH, Camera};
-use crate::detect::{Detection, Polarity, Status, detect_frame};
+use crate::detect::{
+    Detection, FilmBase, Polarity, Status, base_out_of_date, detect_frame, detect_frame_with,
+    learn_base,
+};
 use crate::formats::Format;
 use crate::image::load_shot;
 use crate::{Gray, Result};
@@ -25,6 +28,14 @@ pub struct Calibration {
     pub dead_steps: Option<i64>, // ...and at the start of a move in the same direction as the last
     #[serde(default)]
     pub source: Option<String>, // what the pixels were measured in: "live" (the live view) or "shot"
+    /// The film's bare base, as measured at the start of this calibration (an unexposed
+    /// frame, or a gap picked by hand). `None`: it wasn't, and is learned from the gaps of
+    /// the frames found as a scan goes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub film_base: Option<FilmBase>,
+    /// The roll this calibration was made for: one is made for each film.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub film: Option<String>,
 }
 
 /// What a camera looks at the film through, as a calibration records it.
@@ -55,6 +66,12 @@ impl Calibration {
     }
 
     /// What to tell someone whose calibration doesn't fit the camera as it is used now.
+    /// Whether it was made for the roll called `film`: every film gets its own, for its
+    /// frames' exact width and its own base.
+    pub fn is_for(&self, film: &str) -> bool {
+        self.film.as_deref() == Some(film)
+    }
+
     pub fn misfit(live: bool) -> String {
         format!(
             "Calibrate again: the camera is now used {} its live view",
@@ -111,11 +128,12 @@ pub fn center_frame(
     polarity: Polarity,
     play: Play,
     target_px: f64,
+    base: Option<&FilmBase>,
 ) -> Result<CenterResult> {
     let mut corrections = 0;
     loop {
         let image = camera.preview()?;
-        let detection = detect_frame(&image, polarity, cal.frame_width_px, cal.gap_px);
+        let detection = detect_frame_with(&image, polarity, cal.frame_width_px, cal.gap_px, base);
         let offset = detection.offset_px.map_or(0.0, |found| found - target_px);
         let status = match detection.status {
             Status::Empty => CenterStatus::Empty,
@@ -215,6 +233,34 @@ impl PitchTracker {
     }
 }
 
+/// The film's bare base, learned from the gaps of the frames a scan finds with both their
+/// edges, when it wasn't measured at the calibration: the median of the last few.
+#[derive(Default)]
+pub struct BaseLearner(Vec<FilmBase>);
+
+impl BaseLearner {
+    const WINDOW: usize = 5;
+
+    pub fn record(&mut self, seen: FilmBase) {
+        self.0.push(seen);
+        let extra = self.0.len().saturating_sub(Self::WINDOW);
+        self.0.drain(..extra);
+    }
+
+    pub fn base(&self) -> Option<FilmBase> {
+        let median = |of: fn(&FilmBase) -> f32| {
+            let mut values: Vec<f32> = self.0.iter().map(of).collect();
+            values.sort_by(f32::total_cmp);
+            values[values.len() / 2]
+        };
+        (!self.0.is_empty()).then(|| FilmBase {
+            level: median(|b| b.level),
+            grain: median(|b| b.grain),
+            profile: None,
+        })
+    }
+}
+
 /// What to scan and where to save it.
 pub struct ScanJob<'a> {
     pub cal: &'a Calibration,
@@ -233,6 +279,12 @@ pub trait ScanEvents {
     /// (the Arduino's own, or the app's, which move the film through `arduino`).
     /// True to shoot it, false to stop.
     fn ask_manual(&mut self, n: u32, arduino: &mut Arduino) -> bool;
+    /// At frame `n` the film shows the base measured at the calibration is not its own
+    /// (another film, exposure or lamp since). True to go on with a guess made from each
+    /// picture, as without a measure; false to stop, and calibrate again.
+    fn confirm_guess(&mut self, _n: u32, _arduino: &mut Arduino) -> bool {
+        true
+    }
     fn log(&mut self, text: &str);
     fn should_stop(&self) -> bool {
         false
@@ -261,6 +313,10 @@ pub fn scan_strip(
     // picture the frame was centered in.)
     let live = camera.live().is_some();
     let mut photo_shift = PhotoShift::default();
+    // The film's base: as measured at the calibration, or else learned as the scan goes.
+    let mut base = job.cal.film_base.clone();
+    let mut measured = base.is_some();
+    let mut learner = BaseLearner::default();
 
     while captured < job.frames {
         let n = job.start + captured;
@@ -272,14 +328,37 @@ pub fn scan_strip(
             let target = last + tracker.next_steps() * (1 + skipped);
             arduino.move_settled(target - arduino.position, job.play)?;
         }
-        let result = center_frame(
-            camera,
-            arduino,
-            job.cal,
-            job.polarity,
-            job.play,
-            -photo_shift.px(),
-        )?;
+        let center = |camera: &mut dyn Camera, arduino: &mut Arduino, base: Option<&FilmBase>| {
+            center_frame(
+                camera,
+                arduino,
+                job.cal,
+                job.polarity,
+                job.play,
+                -photo_shift.px(),
+                base,
+            )
+        };
+        let mut result = center(camera, arduino, base.as_ref())?;
+        let stale = |base: &FilmBase| base_out_of_date(&result.image, job.polarity, base);
+        if measured && result.status != CenterStatus::Empty && base.as_ref().is_some_and(stale) {
+            events.log(&format!(
+                "frame {n}: this film is clearer than the base measured at the calibration: \
+                 the measure is not this film's"
+            ));
+            if !events.confirm_guess(n, arduino) || events.should_stop() {
+                events.log("stopped");
+                break;
+            }
+            events.log("going on with a guess of the film's base from each picture");
+            (base, measured) = (None, false);
+            result = center(camera, arduino, None)?;
+        }
+        if !measured && let Some(seen) = learn_base(&result.image, job.polarity, &result.detection)
+        {
+            learner.record(seen);
+            base = learner.base();
+        }
         if arduino.clicks != clicks {
             clicks = arduino.clicks;
             events.log(
@@ -386,6 +465,8 @@ mod tests {
             play_steps: None,
             dead_steps: None,
             source: None,
+            film_base: None,
+            film: None,
         }
     }
 
@@ -401,6 +482,7 @@ mod tests {
             Negative,
             Play::UNMEASURED,
             0.0,
+            None,
         )
         .unwrap()
     }
@@ -500,6 +582,8 @@ mod tests {
             play_steps: None,
             dead_steps: None,
             source: None,
+            film_base: None,
+            film: None,
         };
         assert_eq!(Calibration::load(&path).unwrap(), expected);
         std::fs::write(&path, "{\"px_per_step\": 0.5}").unwrap();
@@ -515,6 +599,8 @@ mod tests {
         frames: Vec<(u32, usize)>,
         ask: Box<dyn FnMut(u32) -> bool + 'a>,
         stop: Box<dyn Fn() -> bool + 'a>,
+        asked_about_base: Vec<u32>,
+        guess: bool, // the answer to "go on with a guess of the film's base?"
     }
 
     impl Events<'_> {
@@ -525,6 +611,8 @@ mod tests {
                 frames: vec![],
                 ask: Box::new(|_| true),
                 stop: Box::new(|| false),
+                asked_about_base: vec![],
+                guess: true,
             }
         }
     }
@@ -533,6 +621,10 @@ mod tests {
         fn ask_manual(&mut self, n: u32, _arduino: &mut Arduino) -> bool {
             self.asked.push(n);
             (self.ask)(n)
+        }
+        fn confirm_guess(&mut self, n: u32, _arduino: &mut Arduino) -> bool {
+            self.asked_about_base.push(n);
+            self.guess
         }
         fn log(&mut self, text: &str) {
             self.logs.push(text.to_string());
@@ -599,6 +691,79 @@ mod tests {
             n_frames,
             ..Default::default()
         })
+    }
+
+    // --- the film's base: measured at the calibration, or learned ---
+
+    /// The base of the rig's film, were it measured (`level` 0.9 is the truth).
+    fn base_measured_at(level: f32) -> Option<FilmBase> {
+        Some(FilmBase {
+            level,
+            grain: 0.008,
+            profile: None,
+        })
+    }
+
+    #[test]
+    fn scan_with_the_film_s_base_measured_asks_nothing() {
+        let mut rig = rig(1630, 3);
+        let mut scan = Scan::of(3);
+        scan.cal.film_base = base_measured_at(0.9);
+        let (names, _) = scan.run(&mut rig);
+        assert_eq!(names.len(), 3);
+        assert!(scan.events.asked_about_base.is_empty());
+        assert!(all_centered(&rig));
+    }
+
+    #[test]
+    fn base_measured_on_another_film_is_asked_about_before_any_guess() {
+        // measured at 0.6: this film's gaps, at 0.9, are clearer than its "base"
+        let mut rig = rig(1630, 3);
+        let mut scan = Scan::of(3);
+        scan.cal.film_base = base_measured_at(0.6);
+        let (names, _) = scan.run(&mut rig);
+        assert_eq!(scan.events.asked_about_base, [1]); // once, at the first frame
+        assert_eq!(names.len(), 3); // yes: the scan goes on, guessing
+        assert!(all_centered(&rig));
+        assert!(scan.events.logs.iter().any(|l| l.contains("guess")));
+    }
+
+    #[test]
+    fn scan_stops_when_a_guess_of_the_base_is_refused() {
+        let mut rig = rig(1630, 3);
+        let mut scan = Scan::of(3);
+        scan.cal.film_base = base_measured_at(0.6);
+        scan.events.guess = false;
+        let (names, _) = scan.run(&mut rig);
+        assert_eq!(scan.events.asked_about_base, [1]);
+        assert!(names.is_empty());
+        assert_eq!(scan.events.logs.last().map(String::as_str), Some("stopped"));
+    }
+
+    #[test]
+    fn base_that_was_not_measured_is_learned_from_the_frames_found() {
+        let mut learner = BaseLearner::default();
+        assert_eq!(learner.base(), None);
+        for (level, grain) in [(0.90, 0.010), (0.50, 0.050), (0.91, 0.011), (0.89, 0.009)] {
+            learner.record(FilmBase {
+                level,
+                grain,
+                profile: None,
+            });
+        }
+        // the median: one frame read wrong doesn't move it
+        let base = learner.base().unwrap();
+        assert!((base.level - 0.90).abs() < 0.011 && (base.grain - 0.010).abs() < 0.0011);
+    }
+
+    #[test]
+    fn a_calibration_is_for_one_film() {
+        let cal = Calibration {
+            film: Some("trip".into()),
+            ..default_cal()
+        };
+        assert!(cal.is_for("trip") && !cal.is_for("roll"));
+        assert!(!default_cal().is_for("roll")); // made before calibrations were per film
     }
 
     // --- through a live view: centered without a photo, and the photo checked ---
@@ -694,6 +859,8 @@ mod tests {
         assert!(shots.fits(false) && !shots.fits(true));
         let live = Calibration {
             source: Some("live".into()),
+            film_base: None,
+            film: None,
             ..default_cal()
         };
         assert!(live.fits(true) && !live.fits(false));

@@ -361,6 +361,8 @@ mod tests {
             play_steps: None,
             dead_steps: None,
             source: None,
+            film_base: None,
+            film: None,
         }
         .save(&cal)
         .unwrap();
@@ -379,6 +381,8 @@ mod tests {
             play_steps: None,
             dead_steps: None,
             source: Some("live".into()),
+            film_base: None,
+            film: None,
         }
         .save(&cal)
         .unwrap();
