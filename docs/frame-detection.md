@@ -12,8 +12,8 @@ The code lives in three files:
 
 | File | What it does |
 |---|---|
-| [`detect.rs`](../src/detect.rs) | Looks at **one picture** and says where the frame is (`detect_frame`), or compares **two pictures** and says how far the film moved (`measure_shift`). Pure image analysis, no hardware. |
-| [`operations.rs`](../src/operations.rs) | `calibrate`: links pixels to motor steps. `annotate`: draws what the detector saw. |
+| [`detect.rs`](../src/detect.rs) | Looks at **one picture** and says where the frame is (`detect_frame`, `detect_frame_with` when the film's base was measured), or compares **two pictures** and says how far the film moved (`measure_shift`). `measure_base`: the film's bare base, in a picture of it. Pure image analysis, no hardware. |
+| [`operations.rs`](../src/operations.rs) | `film_base`: measures the film's base before a calibration. `calibrate`: links pixels to motor steps. `annotate`: draws what the detector saw. |
 | [`centering.rs`](../src/centering.rs) | `center_frame`: the detect → move → detect loop. `scan_strip`: the whole strip, frame after frame, and the check of each photo. |
 | [`camera.rs`](../src/camera.rs) | `frame_at_rest`: the film as the live view shows it once it has stopped moving. |
 
@@ -132,17 +132,63 @@ base     = np.percentile(median_of_9(mean), 99)    # brightness of bare film
 gap_cols = (mean > base - 0.04) & (std < 0.02)     # bright enough AND even enough
 ```
 
-**`base`, the reference brightness, is measured on every shot**, not hard-coded. The 99th
-percentile of the column means is "the brightest columns, ignoring a few outliers". That
-is the bare film base, whatever the exposure, the light's brightness, or the film stock.
-So nothing needs recalibrating when you change the lamp or the camera settings.
+**`base`, the reference brightness, is never hard-coded.** It is the film's own, known in
+one of three ways, from the surest to the least sure:
 
-**Lines thinner than 9 columns are taken out first** (each column is replaced by the median
+1. **Measured at the calibration** (next section): the detector is given the base's level
+   and its grain.
+2. **Learned as the scan goes**, when it wasn't measured: from the gaps on either side of
+   each frame found with both its edges.
+3. **Guessed from the picture**, when there is neither yet: the 99th percentile of the
+   column means, "the brightest columns, ignoring a few outliers", once lines thinner than
+   9 columns are taken out (a camera's sharpening leaves bright fringes beside sharp dark
+   edges, brighter than anything on the film).
+
+**For the guess, lines thinner than 9 columns are taken out first** (each column is replaced by the median
 of the 9 around it, for this one number only). A camera sharpens what its live view shows,
 and that leaves a column or two brighter than anything on the film beside every sharp dark
 edge: the window's sides, each dense bar in a picture. On a picture with many such edges
 those fringes were the brightest hundredth of the columns, the level came out 0.04 too
 high, and the real gaps were just too dark to count: no gap was found at all.
+
+### The film's base, measured
+
+A guess from each picture goes wrong on a frame with no gap in view (the brightest part of
+the picture is taken for the base), and `0.02` is a limit set on still photos: a live view
+is grainier. So the calibration starts by measuring the base on the film that is about to
+be scanned (`measure_base()` in [`detect.rs`](../src/detect.rs)):
+
+| Measured in | How | What it gives |
+|---|---|---|
+| **A blank frame** | unexposed film in front of the camera, from one side of the window to the other | the base's **level**, its **grain** (how uneven a column of it is), and the **light across the picture** (the level column by column: a lamp and a lens are never quite even) |
+| **A gap picked by hand** | a rectangle drawn on the live view, inside a gap between two frames | level and grain. For film that came back from the lab already cut, with no blank frame |
+| **Nothing** | skipped | the base is learned as the scan goes (2 above) |
+
+With a measured base, the two tests become:
+
+```python
+gap_cols = (mean > level_at(x) - 0.04) & (std < max(0.02, 1.5 * grain))
+```
+
+`level_at(x)` is the light across the picture where a blank frame was measured, the one
+level otherwise. A measure refuses what is not all bare film: a blank frame with a picture
+in it, a rectangle that runs over a gap's edge.
+
+**The measure belongs to one film, one exposure and one lamp.** A colour negative's orange
+base and a black-and-white base are not as clear as each other, and on the prototype the
+base read 0.54, 0.58 and 0.60 to 0.64 over one afternoon as the setup was changed (it held
+to 0.003 while it wasn't). So:
+
+- **Scan with manual exposure**, or the level moves with every picture.
+- **One calibration for each film**: a scan asks for one made for the roll it is given.
+- **A measure that is out of date is not silently replaced by a guess.** Nothing on a film
+  is clearer than its base: when a picture shows something more than `0.04` brighter than
+  the measured base (`base_out_of_date()`), the measure is another film's. The scan stops
+  and asks; it goes on with a guess only once you have said so. (A picture all *darker*
+  than the base says nothing: a dense frame with no gap in view is that too.)
+
+The photos themselves are read without the measure: a photo's tones are not the live
+view's.
 
 Then each column must pass **both** tests. Plotting every column of the shot above by its
 two numbers shows why one test alone isn't enough:
@@ -488,6 +534,15 @@ roll, and none after.
 Without a live view there is nothing to check: the photo kept *is* the picture the frame
 was centered in.
 
+### Learning the film's base (`BaseLearner`)
+
+When the base was not measured at the calibration, the scan learns it: after each frame
+found with **both** its edges, the gaps on either side of it are measured like a gap picked
+by hand (`learn_base()`), and the base the next frames are looked for with is the
+**median of the last five** such measures. A frame placed by one edge teaches nothing: it
+isn't sure enough. Until the first frame is found with both edges, the base is the guess
+of section 5. A base that was measured is never replaced by what is learned.
+
 ### Learning the frame spacing (`PitchTracker`)
 
 ![The advance starts at the nominal 1630 steps, then follows the median of the measured spacings, about 1650; a 2104-step outlier from a slip is ignored](images/frame-detection/pitch.png)
@@ -520,6 +575,7 @@ time in a row, it's the end of the strip and the scan stops.
 | `uncertain`, within 16 px (4× tolerance) | shoot anyway, log "only roughly centered" |
 | `uncertain`, more than 16 px off | pause: "won't center, calibration may be stale"; you line it up with the buttons |
 | `failed` | pause: "frame not found"; you line it up |
+| the film is clearer than its measured base | pause: the measure is not this film's; you choose to go on with a guess, or stop and calibrate again |
 
 ---
 
@@ -544,6 +600,10 @@ table in step 5 usually says why.
 |---|---|---|---|
 | `BASE_MARGIN` | 0.04 | detect | a gap column is within this of the bare-base brightness |
 | `GAP_MAX_STD` | 0.02 | detect | …and at most this uneven, top to bottom |
+| `GRAIN_MARGIN` | 1.5 | detect | with the base's grain measured: a gap column may be this many times as uneven |
+| `BLANK_SPREAD` | 0.1 | detect | a blank frame's columns are within this of one another |
+| `MIN_PICKED` | 4 × 16 | detect | columns and rows a gap picked by hand must have |
+| `BaseLearner::WINDOW` | 5 | centering | frames the base is learned from, when it wasn't measured |
 | `NEARLY_EVEN_STD` | 0.04 | detect | a break in a gap is bridged when its columns are as bright as the base and at most this uneven |
 | `MAX_BREAK` | 6 | detect | ...and the break is at most this many columns wide |
 | `EMPTY_FRACTION` | 0.9 | detect | this share of gap columns means no film |
@@ -586,7 +646,8 @@ the Python the app was ported from, kept in [`reference/`](../reference/README.m
 synthetic strips from [`reference/tests/synth.py`](../reference/tests/synth.py). The code
 shown on this page is that Python too: it reads more easily than the loops of
 [`detect.rs`](../src/detect.rs), and [`tools/parity.py`](../tools/parity.py) checks that
-the two find the same thing. The script needs Python;
+the two find the same thing. (The Python has no measured base: it is the detector as it
+guesses the base from each picture, and that is what the check compares.) The script needs Python;
 [uv](https://docs.astral.sh/uv/) fetches what it imports:
 
 ```sh

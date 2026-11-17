@@ -131,6 +131,18 @@
         </div>
       </div>
     </div>
+    <section class="base-step" id="base-step" aria-labelledby="base-title" hidden>
+      <h2 id="base-title">Calibrate: first, this film's base</h2>
+      <p id="base-text"></p>
+      <p class="base-result" id="base-result" role="status" hidden></p>
+      <div class="base-actions">
+        <button type="button" id="base-blank" class="btn">Measure this blank frame</button>
+        <button type="button" id="base-picked" class="btn" disabled>Measure what I drew</button>
+        <button type="button" id="base-skip" class="btn btn-quiet">Skip: learn it while scanning</button>
+        <button type="button" id="base-go" class="btn btn-primary" hidden>Calibrate</button>
+        <button type="button" id="base-cancel" class="btn btn-quiet">Cancel</button>
+      </div>
+    </section>
     <p class="live-status" id="live-status" aria-live="off" hidden></p>
     <p class="legend" id="legend" hidden>
       <span class="key key-gap"></span>Gaps between frames

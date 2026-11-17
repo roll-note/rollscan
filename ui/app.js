@@ -105,11 +105,17 @@ function showImage(version) {
 }
 
 // ------------------------------------------------------------------ the live view
-const LIVE = { gap: "#ff3b30", faint: "rgb(150 120 120)", frame: "#30d158", middle: "#fff" };
+const LIVE = { gap: "#ff3b30", faint: "rgb(150 120 120)", frame: "#30d158", middle: "#fff", picked: "#ffd60a" };
 const FOUND = { none: "Frame not found", empty: "No film in view" };
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 let liveSeq = 0;
 let liveOn = false;
+let liveSize = null; // the size of the picture the frame is looked for in: { w, h }
+// The step before a calibration, where the film's base is measured: null (not in it),
+// "base" (measure it, or skip) or "frame" (now a frame with a picture, then Calibrate).
+let baseStep = null;
+let picked = null; // the part of the picture drawn by hand, in the detector's pixels: [x0, x1, y0, y1]
+let drawing = null; // while the rectangle is being drawn: where it started
 
 async function decode(blob) {
   if (window.createImageBitmap) return createImageBitmap(blob);
@@ -130,6 +136,7 @@ function drawLive(picture, found) {
   const ctx = canvas.getContext("2d");
   ctx.drawImage(picture, 0, 0);
   if (!found) return;
+  liveSize = { w: found.w, h: found.h };
   const scale = picture.width / found.w;
   const h = picture.height;
   const center = found.w / 2;
@@ -153,9 +160,34 @@ function drawLive(picture, found) {
     line(frame.center + frame.half, LIVE.frame, 1);
     line(frame.center, LIVE.frame, 3);
   }
+  if (baseStep === "base" && picked) {
+    const [x0, x1, y0, y1] = picked.map((v) => v * scale);
+    ctx.strokeStyle = LIVE.picked;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+  }
+}
+
+// where on the picture the detector looks at (its own pixels) a pointer is
+function pictureXY(e) {
+  const canvas = $("live");
+  const box = canvas.getBoundingClientRect();
+  const clamp = (v, max) => Math.max(0, Math.min(max, Math.round(v)));
+  return [
+    clamp((e.clientX - box.left) / box.width * liveSize.w, liveSize.w),
+    clamp((e.clientY - box.top) / box.height * liveSize.h, liveSize.h),
+  ];
+}
+
+function pickTo(e) {
+  const [x, y] = pictureXY(e);
+  picked = [Math.min(drawing[0], x), Math.max(drawing[0], x), Math.min(drawing[1], y), Math.max(drawing[1], y)];
 }
 
 function liveText(found) {
+  if (found.base_out_of_date) {
+    return "This film is clearer than the base measured at the calibration: calibrate again for this film";
+  }
   if (FOUND[found.status]) return FOUND[found.status];
   const off = Math.round(found.offset_px);
   const where = off === 0 ? "centered" : `${Math.abs(off)} px ${off > 0 ? "right" : "left"} of the center`;
@@ -277,12 +309,16 @@ function calibrationInfo(snap) {
   if (cal.matches_selection === false) {
     return { ok: false, text: `Calibrated for ${made}: calibrate again for ${picked}`, short: "Calibrate again" };
   }
+  if (cal.matches_film === false) {
+    return { ok: false, text: "Calibrated for another film: calibrate for this one", short: "Calibrate again" };
+  }
   if (cal.matches_camera === false && snap.camera) {
     const how = snap.live ? "with" : "without";
     return { ok: false, text: `Calibrate again: the camera is now used ${how} its live view`, short: "Calibrate again" };
   }
-  if (cal.format == null) return { ok: true, text: `Calibrated on ${date}`, short: `Calibrated ${date}` };
-  return { ok: true, text: `Calibrated for ${made}, ${date}`, short: `Calibrated ${date}` };
+  const base = cal.film_base ? "film base measured" : "film base learned while scanning";
+  if (cal.format == null) return { ok: true, text: `Calibrated on ${date}, ${base}`, short: `Calibrated ${date}` };
+  return { ok: true, text: `Calibrated for ${made}, ${date}, ${base}`, short: `Calibrated ${date}` };
 }
 
 function renderReady(snap, cal) {
@@ -297,6 +333,44 @@ function renderReady(snap, cal) {
     li.append(icon(ok ? "check" : "alert"), Object.assign(document.createElement("span"), { textContent: text }));
     return li;
   }));
+}
+
+// The step before a calibration. The film's base is measured in a blank frame, or in a gap
+// drawn on the live view, or not at all; then a frame with a picture is calibrated on.
+function renderBaseStep(snap, busy) {
+  $("base-step").hidden = !baseStep;
+  $("live").classList.toggle("is-drawable", baseStep === "base" && !!snap.live);
+  if (!baseStep) return;
+  const measured = snap.measured_base;
+  if (baseStep === "base" && measured) baseStep = "frame";
+  const asking = baseStep === "base";
+  $("base-title").textContent = asking ? "Calibrate: first, this film's base" : "Calibrate: now, a frame";
+  $("base-text").textContent = asking
+    ? "The scanner finds the gaps between frames by how clear the bare film is, and that changes with every film. "
+      + "Put unexposed film in front of the camera and measure it"
+      + (snap.live ? ", or draw a rectangle on the picture inside a gap between two frames." : ".")
+      + " With neither, skip: the scanner learns it from the frames it finds."
+    : "Put a frame with a picture in front of the camera, roughly centered, with the whole height of the window "
+      + "in the picture. Then calibrate.";
+  $("base-result").hidden = asking;
+  $("base-result").textContent = measured
+    ? `Film base measured in ${measured.whole_frame ? "a blank frame" : "what you drew"}: `
+      + `level ${measured.level.toFixed(3)}, grain ${measured.grain.toFixed(3)}.`
+    : "Film base not measured: it will be learned while scanning.";
+  $("base-blank").hidden = !asking;
+  $("base-picked").hidden = !asking || !snap.live;
+  $("base-skip").hidden = !asking;
+  $("base-go").hidden = asking;
+  $("base-blank").disabled = busy;
+  $("base-picked").disabled = busy || !picked;
+  $("base-go").disabled = busy;
+}
+
+function closeBaseStep() {
+  baseStep = null;
+  picked = null;
+  drawing = null;
+  if (state) renderBaseStep(state, false);
 }
 
 function render(snap) {
@@ -331,13 +405,23 @@ function render(snap) {
   if (snap.state === "error") showStatus(snap.message, true);
   else if (snap.state === "shooting" && snap.live) showStatus("Checking the framing…");
   else if (BUSY[snap.state]) showStatus(BUSY[snap.state]);
-  else if (snap.state === "waiting_for_user") showStatus("Waiting for you to line up the frame.");
+  else if (snap.state === "waiting_for_user") {
+    showStatus(snap.waiting && snap.waiting.kind === "film_base"
+      ? "Waiting for you: go on with a guess of the film's base, or stop."
+      : "Waiting for you to line up the frame.");
+  }
   else if (snap.state === "idle") showStatus(snap.message || lastScanText(snap.progress));
 
   $("pause").hidden = !snap.waiting;
   if (snap.waiting) {
-    $("pause-text").textContent = `Frame ${snap.waiting.n} wasn't found. Line it up with the arrows below, then shoot it.`;
+    const base = snap.waiting.kind === "film_base";
+    $("pause-text").textContent = base
+      ? "This film is clearer than the base measured at the calibration, so that measure is not this film's. "
+        + "Go on with a guess of the base from each picture, or stop and calibrate again for this film."
+      : `Frame ${snap.waiting.n} wasn't found. Line it up with the arrows below, then shoot it.`;
+    $("shoot").textContent = base ? "Go on with a guess" : "Shoot it";
   }
+  renderBaseStep(snap, busy || scanning);
 
   // before a scan: the plan, which follows the settings. During a scan: its progress.
   // (what the last scan saved is in the status line)
@@ -375,7 +459,40 @@ $("open-folder").addEventListener("click", () => act("POST", "/api/open-folder")
 // ------------------------------------------------------------------ actions
 $("transport-test").addEventListener("click", () => act("POST", "/api/transport-test"));
 $("test-shot").addEventListener("click", () => act("POST", "/api/test-shot"));
-$("calibrate").addEventListener("click", () => act("POST", "/api/calibrate"));
+// Calibrate starts with the film's base: what was measured for another film is forgotten
+$("calibrate").addEventListener("click", async () => {
+  if (!(await act("DELETE", "/api/film-base"))) return;
+  baseStep = "base";
+  picked = null;
+  renderBaseStep(state, false);
+  $("base-step").scrollIntoView({ block: "nearest" });
+});
+$("base-blank").addEventListener("click", () => act("POST", "/api/film-base", { area: null }));
+$("base-picked").addEventListener("click", () => picked && act("POST", "/api/film-base", { area: picked }));
+$("base-skip").addEventListener("click", () => { baseStep = "frame"; renderBaseStep(state, false); });
+$("base-cancel").addEventListener("click", async () => {
+  closeBaseStep();
+  await act("DELETE", "/api/film-base");
+});
+$("base-go").addEventListener("click", async () => {
+  closeBaseStep();
+  await act("POST", "/api/calibrate");
+});
+// the rectangle is drawn on the live view, and shown with each of its frames
+$("live").addEventListener("pointerdown", (e) => {
+  if (baseStep !== "base" || !liveSize) return;
+  $("live").setPointerCapture(e.pointerId);
+  drawing = pictureXY(e);
+  pickTo(e);
+});
+$("live").addEventListener("pointermove", (e) => { if (drawing) pickTo(e); });
+$("live").addEventListener("pointerup", (e) => {
+  if (!drawing) return;
+  pickTo(e);
+  drawing = null;
+  if (picked[1] - picked[0] < 4 || picked[3] - picked[2] < 16) picked = null; // a click, not a rectangle
+  renderBaseStep(state, false);
+});
 $("scan").addEventListener("click", async () => {
   const cal = state && state.calibration;
   if (cal && cal.matches_selection === false) {

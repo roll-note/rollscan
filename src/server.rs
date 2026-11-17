@@ -276,6 +276,20 @@ async fn move_film(State(app): State<App>, Json(body): Json<Value>) -> Response 
     .await
 }
 
+/// `{"area": [x0, x1, y0, y1]}` to measure the film's base in that part of the picture (a
+/// gap picked by hand), `{"area": null}` in the whole of it (a blank frame).
+async fn measure_film_base(State(app): State<App>, Json(body): Json<Value>) -> Response {
+    let area = body["area"].as_array().and_then(|area| {
+        let at = |i: usize| area.get(i)?.as_u64().map(|v| v as usize);
+        Some((at(0)?, at(1)?, at(2)?, at(3)?))
+    });
+    if area.is_none() && !body["area"].is_null() {
+        return error(StatusCode::BAD_REQUEST, "area: four whole numbers, or null");
+    }
+    app.act(move |session| session.measure_film_base(area))
+        .await
+}
+
 async fn image(State(app): State<App>) -> Response {
     match app.session.latest_jpeg() {
         Some(jpeg) => (
@@ -495,6 +509,11 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
             post(|State(app): State<App>| app.act(|session| session.refresh())),
         )
         .route("/api/port", post(set_port))
+        .route(
+            "/api/film-base",
+            post(measure_film_base)
+                .delete(|State(app): State<App>| app.act(|session| session.forget_film_base())),
+        )
         .route("/api/calibrate", start("calibrate"))
         .route("/api/test-shot", start("test_shot"))
         .route("/api/transport-test", start("transport_test"))
@@ -942,6 +961,36 @@ mod tests {
     }
 
     #[test]
+    fn film_base_is_measured_where_the_page_says_and_forgotten_when_told() {
+        let (client, _rig) = client();
+        let gap = json!({ "area": [900, 920, 200, 560] }); // right of the frame
+        assert_eq!(client.post_json("/api/film-base", gap).status, 200);
+        wait_for(&client.session, Scanner::Idle);
+        let measured = client.get("/api/state").json()["measured_base"].clone();
+        assert!((measured["level"].as_f64().unwrap() - 0.9).abs() < 0.01);
+        let nonsense = client.post_json("/api/film-base", json!({ "area": "the gap" }));
+        assert_eq!(nonsense.status, 400);
+        let forgotten = client.send(Method::DELETE, "/api/film-base", None, &[]);
+        assert_eq!(forgotten.json()["measured_base"], Value::Null);
+        // the whole picture, when it is no blank frame: said, and nothing kept
+        assert_eq!(
+            client
+                .post_json("/api/film-base", json!({ "area": null }))
+                .status,
+            200
+        );
+        wait_for(&client.session, Scanner::Idle);
+        let state = client.get("/api/state").json();
+        assert_eq!(state["measured_base"], Value::Null);
+        assert!(
+            state["message"]
+                .as_str()
+                .unwrap()
+                .contains("not a blank frame")
+        );
+    }
+
+    #[test]
     fn second_operation_while_busy_is_refused() {
         let rig = strip_of(3, &[1]);
         let client = Client::new(scan_session(&rig, 3));
@@ -1081,11 +1130,7 @@ mod tests {
             (page.status, page.content_type.as_str()),
             (200, "text/html; charset=utf-8")
         );
-        assert!(
-            String::from_utf8(page.body)
-                .unwrap()
-                .contains("Rollscan")
-        );
+        assert!(String::from_utf8(page.body).unwrap().contains("Rollscan"));
         for (path, kind) in [
             ("/index.html", "text/html; charset=utf-8"),
             ("/app.js", "text/javascript; charset=utf-8"),

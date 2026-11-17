@@ -18,6 +18,10 @@ pub const GAP_MAX_STD: f32 = 0.02; // ...and this uniform along the column (bare
 // as bright as the base and this even, doesn't cut a gap in two.
 pub const NEARLY_EVEN_STD: f32 = 0.04;
 pub const MAX_BREAK: usize = 6;
+// With the base's grain measured on this film, a gap column may be this many times as uneven.
+pub const GRAIN_MARGIN: f32 = 1.5;
+pub const BLANK_SPREAD: f32 = 0.1; // a blank frame's columns are within this of one another (the lamp falls off)
+pub const MIN_PICKED: (usize, usize) = (4, 16); // columns and rows a gap picked by hand must have
 pub const MIN_FRAME_FRACTION: f64 = 0.3; // a frame is at least this share of the image width
 pub const EMPTY_FRACTION: f64 = 0.9; // this share of gap columns = no film in view
 pub const WIDTH_TOLERANCE: f64 = 0.05; // a frame is within this of the calibrated width (cameras: ~1 mm of 36)
@@ -198,6 +202,140 @@ fn bridge(runs: Vec<(usize, usize)>, nearly: &[bool], max_break: usize) -> Vec<(
     bridged
 }
 
+/// The bare base as measured on the film being scanned, in place of a guess made from each
+/// picture: an unexposed frame, or a gap, looked at during the calibration.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FilmBase {
+    pub level: f32, // how bright it is (as the detector reads it: a slide's is inverted)
+    pub grain: f32, // how uneven a column of it is, top to bottom
+    /// How bright it is column by column across the picture, where a whole blank frame was
+    /// measured: the lamp and the lens are not even.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<Vec<f32>>,
+}
+
+impl FilmBase {
+    /// The base's brightness at column `x` of a picture `w` wide.
+    fn level_at(&self, x: usize, w: usize) -> f32 {
+        match &self.profile {
+            Some(profile) if profile.len() == w => profile[x],
+            _ => self.level,
+        }
+    }
+}
+
+/// Whether a picture shows the measured base is no longer the film's: something on the film
+/// is clearly brighter than it, and nothing on a film is clearer than its base. Another
+/// film, another exposure or another lamp since it was measured. (A picture all darker than
+/// the base says nothing: a dense frame with no gap in view is that too. And with no film
+/// in the window the lamp is brighter than any base: ask this of film.)
+pub fn base_out_of_date(img: &Gray, polarity: Polarity, base: &FilmBase) -> bool {
+    let (mean, _) = profiles(img, polarity);
+    let brightest = match &base.profile {
+        Some(profile) => profile.iter().copied().fold(base.level, f32::max),
+        None => base.level,
+    };
+    base_level(&mean) > brightest + BASE_MARGIN
+}
+
+/// The bare base, measured in a picture of it: a whole unexposed frame (`area` is `None`),
+/// or the part of a picture picked by hand, columns `x0..x1` of rows `y0..y1`. `None` when
+/// what is there is not all bare base, or too little of it to measure.
+pub fn measure_base(
+    img: &Gray,
+    polarity: Polarity,
+    area: Option<(usize, usize, usize, usize)>,
+) -> Option<FilmBase> {
+    let Some((x0, x1, y0, y1)) = area else {
+        let (mean, std) = profiles(img, polarity);
+        let (lo, hi) = lit_columns(img, img);
+        let level = percentile(&mean[lo..hi], 50.0);
+        let grain = percentile(&std[lo..hi], 50.0);
+        // Blank from one side of the window to the other: every column about as bright
+        // (the lamp falls off a little) and as even as the others.
+        let even = GAP_MAX_STD.max(2.0 * grain);
+        let bare = (lo..hi)
+            .filter(|&x| (mean[x] - level).abs() < BLANK_SPREAD && std[x] < even)
+            .count();
+        if grain >= NEARLY_EVEN_STD || (bare as f64) < EMPTY_FRACTION * (hi - lo) as f64 {
+            return None;
+        }
+        // The light across the picture: the level column by column, without what a speck of
+        // dust does to one column. Outside the window, what the nearest column inside has.
+        let profile = (0..img.w)
+            .map(|x| {
+                let x = x.clamp(lo + 4, hi - 5);
+                percentile(&mean[x - 4..x + 5], 50.0)
+            })
+            .collect();
+        return Some(FilmBase {
+            level,
+            grain,
+            profile: Some(profile),
+        });
+    };
+    let (x1, y1) = (x1.min(img.w), y1.min(img.h));
+    if x1 < x0 + MIN_PICKED.0 || y1 < y0 + MIN_PICKED.1 {
+        return None;
+    }
+    let value = |v: f32| value(polarity, v);
+    let mean = &column_means(img, y0, y1, value)[x0..x1];
+    let std: Vec<f32> = (x0..x1)
+        .zip(mean)
+        .map(|(x, &m)| {
+            let sum: f32 = (y0..y1).map(|y| (value(img.row(y)[x]) - m).powi(2)).sum();
+            (sum / (y1 - y0) as f32).sqrt()
+        })
+        .collect();
+    let (level, grain) = (percentile(mean, 50.0), percentile(&std, 50.0));
+    let even = GAP_MAX_STD.max(2.0 * grain);
+    // Nearly all of it bare base: a speck of dust spoils a column or two, and the level and
+    // the grain, being medians, are those of the columns it didn't touch.
+    let bare = mean
+        .iter()
+        .zip(&std)
+        .filter(|&(&m, &s)| (m - level).abs() < BASE_MARGIN / 2.0 && s < even)
+        .count();
+    let all_bare = bare as f64 >= EMPTY_FRACTION * mean.len() as f64;
+    (grain < NEARLY_EVEN_STD && all_bare).then_some(FilmBase {
+        level,
+        grain,
+        profile: None,
+    })
+}
+
+/// The bare base as a picture shows it in the gaps on either side of a frame found with
+/// both its edges: what a scan learns it from, when it wasn't measured.
+pub fn learn_base(img: &Gray, polarity: Polarity, found: &Detection) -> Option<FilmBase> {
+    let (Status::Ok, Some(offset), Some(width)) =
+        (found.status, found.offset_px, found.frame_width_px)
+    else {
+        return None;
+    };
+    let center = img.w as f64 / 2.0 + offset;
+    let (left, right) = (center - width / 2.0, center + width / 2.0);
+    const INSIDE: usize = 2; // columns kept clear of a gap's ends
+    let seen: Vec<FilmBase> = found
+        .gaps
+        .iter()
+        .filter(|&&(s, e)| (e as f64 - left).abs() <= 12.0 || (s as f64 - right).abs() <= 12.0)
+        .filter_map(|&(s, e)| {
+            let rows = (img.h / 4, 3 * img.h / 4);
+            measure_base(
+                img,
+                polarity,
+                Some((s + INSIDE, e.saturating_sub(INSIDE), rows.0, rows.1)),
+            )
+        })
+        .collect();
+    let n = seen.len() as f32;
+    (!seen.is_empty()).then(|| FilmBase {
+        level: seen.iter().map(|b| b.level).sum::<f32>() / n,
+        grain: seen.iter().map(|b| b.grain).sum::<f32>() / n,
+        profile: None,
+    })
+}
+
 /// `expected_width_px` and `gap_px` come from the calibration: how wide a frame is in the
 /// picture, and how wide the gap between two frames.
 pub fn detect_frame(
@@ -206,26 +344,41 @@ pub fn detect_frame(
     expected_width_px: Option<f64>,
     gap_px: Option<f64>,
 ) -> Detection {
+    detect_frame_with(img, polarity, expected_width_px, gap_px, None)
+}
+
+/// The same, with the bare base as it was measured on this film (when it was): its level
+/// then isn't guessed from the picture's brightest columns, and a gap may be as grainy as
+/// the base was found to be.
+pub fn detect_frame_with(
+    img: &Gray,
+    polarity: Polarity,
+    expected_width_px: Option<f64>,
+    gap_px: Option<f64>,
+    base: Option<&FilmBase>,
+) -> Detection {
     let w = img.w;
     let expected_width_px = expected_width_px.filter(|&width| width != 0.0);
     let (mean, std) = profiles(img, polarity);
-    let base = base_level(&mean);
-    let gap_cols: Vec<bool> = mean
-        .iter()
-        .zip(&std)
-        .map(|(&m, &s)| m > base - BASE_MARGIN && s < GAP_MAX_STD)
-        .collect();
+    let guess = base_level(&mean);
+    let level = |x: usize| base.map_or(guess, |measured| measured.level_at(x, w));
+    let even = base.map_or(GAP_MAX_STD, |measured| {
+        GAP_MAX_STD.max(GRAIN_MARGIN * measured.grain)
+    });
+    let nearly_even = NEARLY_EVEN_STD.max(2.0 * even);
+    let bright_and = |limit: f32| -> Vec<bool> {
+        (0..w)
+            .map(|x| mean[x] > level(x) - BASE_MARGIN && std[x] < limit)
+            .collect()
+    };
+    let gap_cols = bright_and(even);
     let share = gap_cols.iter().filter(|&&g| g).count() as f64 / w as f64;
     if share >= EMPTY_FRACTION {
         return Detection::without_frame(Status::Empty, Vec::new());
     }
 
     let min_width = ((0.01 * w as f64) as usize).max(4);
-    let nearly: Vec<bool> = mean
-        .iter()
-        .zip(&std)
-        .map(|(&m, &s)| m > base - BASE_MARGIN && s < NEARLY_EVEN_STD)
-        .collect();
+    let nearly = bright_and(nearly_even);
     let mut gaps = bridge(runs(&gap_cols, 1), &nearly, MAX_BREAK);
     gaps.retain(|&(s, e)| e - s >= min_width);
     let center = w as f64 / 2.0;
@@ -263,7 +416,7 @@ pub fn detect_frame(
             let sum = img.row(y)[x0..x1]
                 .iter()
                 .fold(0f32, |sum, &v| sum + value(polarity, v));
-            (sum / (x1 - x0) as f32) < base - BASE_MARGIN
+            (sum / (x1 - x0) as f32) < level(x0) - BASE_MARGIN
         });
         rows.count() as f64 / (r1 - r0) as f64 >= DENSE_SHARE
     };
@@ -777,6 +930,147 @@ mod tests {
         assert_eq!(d.gaps, [(100, 140), (884, 924)]);
         assert_eq!(d.status, Status::Ok);
         assert!(close(d.offset_px, 0.0, 1.0));
+    }
+
+    // --- the bare base measured on this film, in place of a guess from each picture ---
+
+    /// The bare base as these synthetic strips have it, were it measured.
+    fn measured(grain: f32) -> FilmBase {
+        FilmBase {
+            level: 0.9,
+            grain,
+            profile: None,
+        }
+    }
+
+    #[test]
+    fn measured_grain_lets_a_grainy_gap_be_a_gap() {
+        // A live view grainier than the stills the fixed limit was set on: bare base uneven
+        // by 0.03 along a column, where 0.02 is the most a gap is allowed without a measure.
+        let mut img = strip_1024(&[(100, 140), (884, 924)]);
+        let mut rng = Rng::new(9);
+        for cols in [100..140, 884..924] {
+            img.fill(0..768, cols, |_| rng.normal(0.9, 0.03).clamp(0.0, 1.0));
+        }
+        let guessed = detect_frame(&img, Negative, Some(744.0), Some(40.0));
+        assert_eq!(guessed.status, Status::None);
+        let base = measured(0.03);
+        let d = detect_frame_with(&img, Negative, Some(744.0), Some(40.0), Some(&base));
+        assert_eq!(d.gaps, [(100, 140), (884, 924)]);
+        assert_eq!(d.status, Status::Ok);
+        assert!(close(d.offset_px, 0.0, 1.0));
+    }
+
+    #[test]
+    fn measured_level_is_not_replaced_by_the_brightest_of_a_picture_with_no_gap() {
+        // No gap in view, and an even band in the picture, the brightest thing there: a
+        // guess takes it for the bare base. Measured, the base is known to be brighter.
+        let mut img = strip_1024(&[]);
+        img.fill(0..768, 300..340, |_| 0.72);
+        let guessed = detect_frame(&img, Negative, Some(744.0), Some(40.0));
+        assert_eq!(guessed.gaps, [(300, 340)]);
+        let base = measured(0.008);
+        let d = detect_frame_with(&img, Negative, Some(744.0), Some(40.0), Some(&base));
+        assert_eq!(d.gaps, []);
+    }
+
+    #[test]
+    fn light_that_falls_off_across_the_picture_is_allowed_for() {
+        // The lamp is 0.08 darker on the right: the right gap is under the level measured
+        // in the middle by more than the margin, but right where a blank frame showed it.
+        let mut img = strip_1024(&[(100, 140), (884, 924)]);
+        img.fill(0..768, 884..924, |v| v - 0.08);
+        let flat = measured(0.008);
+        let d = detect_frame_with(&img, Negative, Some(744.0), Some(40.0), Some(&flat));
+        assert_eq!(d.gaps, [(100, 140)]);
+        let lamp = FilmBase {
+            profile: Some((0..1024).map(|x| 0.9 - 0.08 * x as f32 / 904.0).collect()),
+            ..flat
+        };
+        let d = detect_frame_with(&img, Negative, Some(744.0), Some(40.0), Some(&lamp));
+        assert_eq!(d.gaps, [(100, 140), (884, 924)]);
+        assert_eq!(d.status, Status::Ok);
+    }
+
+    #[test]
+    fn film_brighter_than_the_measured_base_shows_the_measure_is_out_of_date() {
+        // Nothing on a film is clearer than its base. Gaps well above the measured level:
+        // another film, or another exposure, since it was measured.
+        let img = strip_1024(&[(100, 140), (884, 924)]);
+        assert!(!base_out_of_date(&img, Negative, &measured(0.008)));
+        let other_film = FilmBase {
+            level: 0.7,
+            ..measured(0.008)
+        };
+        assert!(base_out_of_date(&img, Negative, &other_film));
+        // a dense frame with no gap in view is darker than the base, and says nothing
+        let mut dense = strip_1024(&[]);
+        dense.fill(0..768, 0..1024, |v| 0.5 * v);
+        assert!(!base_out_of_date(&dense, Negative, &measured(0.008)));
+    }
+
+    #[test]
+    fn blank_frame_gives_the_base_s_level_grain_and_light() {
+        // unexposed film from one side of the window to the other, the lamp falling off
+        let mut img = strip_1024(&[(0, 1024)]);
+        let mut rng = Rng::new(10);
+        for x in 0..1024 {
+            let level = 0.9 - 0.05 * x as f32 / 1024.0;
+            img.fill(0..768, x..x + 1, |_| rng.normal(level as f64, 0.015));
+        }
+        img.fill(0..768, 0..40, |_| 0.01); // the window's edges
+        img.fill(0..768, 984..1024, |_| 0.01);
+        let base = measure_base(&img, Negative, None).unwrap();
+        assert!((base.level - 0.875).abs() < 0.005, "{}", base.level);
+        assert!((base.grain - 0.015).abs() < 0.003, "{}", base.grain);
+        let profile = base.profile.unwrap();
+        assert!((profile[100] - 0.895).abs() < 0.005 && (profile[900] - 0.856).abs() < 0.005);
+        // a frame with a picture in it is not a blank one
+        assert_eq!(
+            measure_base(&strip_1024(&[(100, 140)]), Negative, None),
+            None
+        );
+    }
+
+    #[test]
+    fn gap_picked_by_hand_gives_the_base_s_level_and_grain() {
+        let mut img = strip_1024(&[(100, 140), (884, 924)]);
+        let mut rng = Rng::new(11);
+        img.fill(0..768, 100..140, |_| rng.normal(0.9, 0.015));
+        let base = measure_base(&img, Negative, Some((104, 136, 200, 560))).unwrap();
+        assert!((base.level - 0.9).abs() < 0.003 && (base.grain - 0.015).abs() < 0.003);
+        assert_eq!(base.profile, None); // a strip says nothing of the light elsewhere
+        // picked across the gap's edge into the picture: not all bare base
+        assert_eq!(
+            measure_base(&img, Negative, Some((120, 200, 200, 560))),
+            None
+        );
+        // too small to measure anything
+        assert_eq!(
+            measure_base(&img, Negative, Some((110, 112, 200, 204))),
+            None
+        );
+    }
+
+    #[test]
+    fn speck_of_dust_in_the_gap_picked_does_not_spoil_the_measure() {
+        // a black speck a few pixels across: its columns are not bare base, the rest is
+        let mut img = strip_1024(&[(100, 140), (884, 924)]);
+        img.fill(300..304, 118..121, |_| 0.05);
+        let base = measure_base(&img, Negative, Some((104, 136, 200, 560))).unwrap();
+        assert!((base.level - 0.9).abs() < 0.003 && (base.grain - 0.008).abs() < 0.002);
+    }
+
+    #[test]
+    fn base_is_learned_from_the_gaps_beside_a_frame_found_with_both_edges() {
+        let img = strip_1024(&[(100, 140), (884, 924)]);
+        let found = detect_frame(&img, Negative, Some(744.0), Some(40.0));
+        let base = learn_base(&img, Negative, &found).unwrap();
+        assert!((base.level - 0.9).abs() < 0.003 && (base.grain - 0.008).abs() < 0.002);
+        // a frame placed by one edge is not sure enough to learn from
+        let one_edge = detect_frame(&strip_1024(&[(0, 100)]), Negative, Some(864.0), None);
+        assert_eq!(one_edge.status, Status::Partial);
+        assert_eq!(learn_base(&img, Negative, &one_edge), None);
     }
 
     #[test]

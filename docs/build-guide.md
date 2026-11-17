@@ -195,7 +195,7 @@ On the camera:
 | Setting | Value | Why |
 |---|---|---|
 | Focus | Manual, focused once on the film grain | Autofocus can hunt on a uniform negative |
-| Exposure | Manual | Every frame exposed the same way |
+| Exposure | Manual | Every frame exposed the same way, and the film's base stays where the calibration measured it |
 | Image quality | RAW+JPEG (or JPEG) | The scanner reads the JPEG; keep the RAW for editing |
 | Shutter | Electronic | A frame that needs a nudge is shot again; this spares the mechanical shutter |
 
@@ -220,24 +220,52 @@ line of text underneath says how far the frame is from the center. (If the app s
 
 ## 9. Calibrate
 
-Calibration measures how far the picture moves for each motor step. Do it once, and
-again whenever you change the lens, the camera height or the magnification.
+Calibration measures three things: how far the picture moves for each motor step, how
+wide a frame is in the picture, and how clear this film's bare base is. **Do it for each
+film**: the base changes with the film stock, and cameras differ a little in the width of
+their frames. A scan asks for a calibration made for the roll it is given (the roll's
+name). Do it again, too, whenever you change the lens, the camera height, the exposure or
+the lamp.
 
-Load a strip with a frame roughly centered, choose your film and frame size in the
-app, and press **Calibrate**. Have the whole height of the window in the picture, with
-black above and below it: the calibration reads the size of a frame off the height of
-the film it sees, which works because the window of the printed pressure frame is exactly
-as tall as a frame. With a pressure frame of your own, make its window that tall too. The live view shows what the scanner finds at any time;
-**Check framing** looks once the film is at rest and writes where it found the frame in
-the activity list. A calibration belongs to one format: the app tells you when the format you picked needs a
-new one.
+Choose your film and frame size in the app, and press **Calibrate**. It goes in two steps.
 
-From the command line, the same thing is:
+**1. The film's base.** The scanner finds the gaps between frames by how clear the bare
+film is. Show it, in one of three ways:
+
+- **A blank frame**: put unexposed film in front of the camera (the end of a roll usually
+  has two or three such frames; the leader is no good, it has seen light) and press
+  **Measure this blank frame**. This is the best measure: it also shows how even the light
+  is across the picture.
+- **A gap**: with film that came back already cut and has no blank frame, draw a rectangle
+  on the live view inside a gap between two frames, and press **Measure what I drew**.
+  Stay inside the gap, clear of the two pictures.
+- **Skip**: with neither, the scanner learns the base from the frames it finds as it scans.
+
+**2. A frame.** Put a frame with a picture in front of the camera, roughly centered, and
+press **Calibrate**. Have the whole height of the window in the picture, with black above
+and below it: the calibration reads the size of a frame off the height of the film it
+sees, which works because the window of the printed pressure frame is exactly as tall as
+a frame. With a pressure frame of your own, make its window that tall too.
+
+Keep the camera on **manual exposure** from the calibration to the end of the scan: the
+base is measured at one exposure. If a scan meets film clearer than the base it was given
+(another film, another exposure), it stops and asks before going on with a guess.
+
+The live view shows what the scanner finds at any time; **Check framing** looks once the
+film is at rest and writes where it found the frame in the activity list. A calibration
+belongs to one format and one film: the app tells you when what you picked needs a new
+one.
+
+From the command line, the calibration's second step alone is:
 
 ```bash
 rollscan calibrate
 rollscan preview
 ```
+
+The command line doesn't measure the film's base or record which roll the calibration is
+for: the app asks for a calibration of its own before it scans. `rollscan scan` uses the
+one made here, and guesses the base from each picture.
 
 `calibrate` looks at the film four times (through the live view, without taking a
 picture, when the camera has one): it moves the film 200 steps, then 600 more, then 200 back.

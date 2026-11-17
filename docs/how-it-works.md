@@ -64,6 +64,13 @@ careful about what it believes:
 When it can't tell, the scan asks you to line the frame up rather than move the film on a
 guess.
 
+How bright "the brightest level" is depends on the film: a colour negative's orange base
+is not as clear as a black-and-white one's. So a calibration is made for each film, and
+starts by measuring its bare base: in an unexposed frame, or in a gap you draw a rectangle
+over on the live view. With neither, the scanner learns it from the first frames it finds.
+A scan that meets film clearer than the base it was given stops and asks before it goes
+back to guessing.
+
 ## Centering
 
 [`calibrate`](build-guide.md#9-calibrate) measures how many pixels the picture moves per

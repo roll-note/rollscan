@@ -35,6 +35,7 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | Camera control on a Fujifilm X-T5 (tethered over USB, from Arch Linux) | Tested |
 | Live view in the app on the X-T5 (about 20 frames a second, back after every shot) | Tested, during scans too |
 | Centering and calibrating through the live view, with every photo checked | Run on the real scanner (X-T5, 35mm negatives), a few frames at a time |
+| The film's base measured at the calibration (blank frame, or a gap drawn on the live view) | Run on the real scanner on three thin frames that had not been found before; learning it during the scan, and the stop when the measure is out of date, only in a simulated scanner |
 | Frame detection and centering | Tuned on real 35mm negatives, thin ones included; slides and 120 film only in a simulated scanner |
 | A full roll scanned end to end | Not yet done |
 | 120 parts (film bed, frames, O-ring roller) | Designed, **not printed or tested** |
@@ -67,7 +68,7 @@ calibration. More detail in [docs/how-it-works.md](docs/how-it-works.md).
 it found between frames, the green line is the frame's center.*
 
 Choose your film and frame size, press **Test motor & servo** to check the hardware
-(no camera needed), **Calibrate** once, then **Start scan**. If a frame can't be found,
+(no camera needed), **Calibrate** for the film you loaded, then **Start scan**. If a frame can't be found,
 the scan pauses and asks you to line it up with the arrows. The window shows what the
 camera sees, live, with the gaps and the frame's center drawn on it. Your settings are
 remembered. The app runs on your computer only, in its own window.
@@ -96,7 +97,8 @@ In short:
    Then open **Rollscan** from your applications. Details and manual steps:
    [installation](docs/installation.md).
 
-Prefer the command line? Everything the app does is also a command:
+Prefer the command line? Calibrating and scanning are commands too (measuring the film's
+base is in the app only):
 
 ```bash
 rollscan calibrate --format 35mm
