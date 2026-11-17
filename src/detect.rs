@@ -289,10 +289,14 @@ pub fn measure_base(
         .collect();
     let (level, grain) = (percentile(mean, 50.0), percentile(&std, 50.0));
     let even = GAP_MAX_STD.max(2.0 * grain);
-    let all_bare = mean
+    // Nearly all of it bare base: a speck of dust spoils a column or two, and the level and
+    // the grain, being medians, are those of the columns it didn't touch.
+    let bare = mean
         .iter()
         .zip(&std)
-        .all(|(&m, &s)| (m - level).abs() < BASE_MARGIN / 2.0 && s < even);
+        .filter(|&(&m, &s)| (m - level).abs() < BASE_MARGIN / 2.0 && s < even)
+        .count();
+    let all_bare = bare as f64 >= EMPTY_FRACTION * mean.len() as f64;
     (grain < NEARLY_EVEN_STD && all_bare).then_some(FilmBase {
         level,
         grain,
@@ -1046,6 +1050,15 @@ mod tests {
             measure_base(&img, Negative, Some((110, 112, 200, 204))),
             None
         );
+    }
+
+    #[test]
+    fn speck_of_dust_in_the_gap_picked_does_not_spoil_the_measure() {
+        // a black speck a few pixels across: its columns are not bare base, the rest is
+        let mut img = strip_1024(&[(100, 140), (884, 924)]);
+        img.fill(300..304, 118..121, |_| 0.05);
+        let base = measure_base(&img, Negative, Some((104, 136, 200, 560))).unwrap();
+        assert!((base.level - 0.9).abs() < 0.003 && (base.grain - 0.008).abs() < 0.002);
     }
 
     #[test]
