@@ -39,20 +39,53 @@ async function act(method, path, body) {
     if (snap && snap.state) render(snap);
     return snap;
   } catch (e) {
-    showStatus(e.message, true);
+    toast(e.message);
     return null;
   }
 }
 
-function showStatus(text, isError = false) {
-  const el = $("status");
-  el.textContent = text;
-  el.classList.toggle("is-error", isError);
+// what the app is doing or what state it is in: kind is info, busy, warn or error
+const STATUS_ICONS = { info: "info", busy: "spinner", warn: "warn", error: "alert" };
+function showStatus(text, kind = "info") {
+  $("status").hidden = !text;
+  $("status").dataset.kind = kind;
+  $("status-text").textContent = text;
+  $("status-icon").setAttribute("href", `#i-${STATUS_ICONS[kind]}`);
+}
+
+// what an action answered: shown over the page until dismissed, or for a few seconds
+function toast(text, kind = "error") {
+  for (const old of $("toasts").children) if (old.dataset.text === text) old.remove();
+  const box = document.createElement("div");
+  box.className = `toast is-${kind}`;
+  box.dataset.text = text;
+  box.setAttribute("role", kind === "error" ? "alert" : "status");
+  const close = Object.assign(document.createElement("button"), { type: "button", className: "toast-close" });
+  close.setAttribute("aria-label", "Dismiss");
+  close.append(icon("close"));
+  close.addEventListener("click", () => box.remove());
+  box.append(icon(kind === "error" ? "alert" : "info"), Object.assign(document.createElement("p"), { textContent: text }), close);
+  $("toasts").append(box);
+  setTimeout(() => box.remove(), 9000);
+}
+
+// a question with two answers, in the app's own dialog: resolves to true on `ok`
+function ask({ title, text, ok, danger = false }) {
+  const dialog = $("confirm");
+  $("confirm-title").textContent = title;
+  $("confirm-text").textContent = text;
+  $("confirm-ok").textContent = ok;
+  $("confirm-ok").className = `btn ${danger ? "btn-danger" : "btn-primary"}`;
+  dialog.returnValue = "cancel";
+  dialog.showModal();
+  return new Promise((done) => {
+    dialog.addEventListener("close", () => done(dialog.returnValue === "ok"), { once: true });
+  });
 }
 
 async function reload() {
   try { render(await api("GET", "/api/state")); }
-  catch { showStatus("Lost contact with the app. Is it still running?", true); }
+  catch { showStatus("Lost contact with the app. Is it still running?", "error"); }
 }
 
 function scheduleReload() {
@@ -102,7 +135,77 @@ function showImage(version) {
   img.hidden = false;
   $("empty").hidden = true;
   $("legend").hidden = false;
+  $("zoom-tools").hidden = false;
 }
+
+// ------------------------------------------------------------------ zooming in the picture
+const MAX_ZOOM = 8;
+const view = { z: 1, x: 0, y: 0 }; // how much bigger, and how far from the middle, in pixels
+let panning = null;
+const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+const pictureShown = () => !$("shot").hidden || !$("live").hidden;
+// a rectangle is being drawn on the live view: dragging draws, it doesn't move the picture
+const drawingMode = () => baseStep === "base" && !!(state && state.live);
+
+function applyZoom() {
+  const box = $("canvas").getBoundingClientRect();
+  const maxX = box.width * (view.z - 1) / 2;
+  const maxY = box.height * (view.z - 1) / 2;
+  view.x = clamp(view.x, -maxX, maxX);
+  view.y = clamp(view.y, -maxY, maxY);
+  $("zoom").style.transform = view.z === 1 ? "" : `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
+  $("zoom-level").textContent = `${Math.round(view.z * 100)}%`;
+  $("zoom-out").disabled = view.z <= 1;
+  $("zoom-in").disabled = view.z >= MAX_ZOOM;
+  $("canvas").classList.toggle("is-zoomed", view.z > 1);
+}
+
+// zoom to `z`, keeping what is under `at` (pixels from the middle of the viewer) where it is
+function zoomTo(z, at = [0, 0]) {
+  z = clamp(z, 1, MAX_ZOOM);
+  if (Math.abs(z - 1) < 0.02) z = 1;
+  const k = z / view.z;
+  view.x = at[0] - k * (at[0] - view.x);
+  view.y = at[1] - k * (at[1] - view.y);
+  view.z = z;
+  applyZoom();
+}
+
+function fromMiddle(e) {
+  const box = $("canvas").getBoundingClientRect();
+  return [e.clientX - box.left - box.width / 2, e.clientY - box.top - box.height / 2];
+}
+
+$("canvas").addEventListener("wheel", (e) => {
+  if (!pictureShown()) return;
+  e.preventDefault();
+  zoomTo(view.z * Math.exp(-e.deltaY * (e.deltaMode ? 0.05 : 0.0015)), fromMiddle(e));
+}, { passive: false });
+$("zoom").addEventListener("dblclick", (e) => {
+  if (!drawingMode()) zoomTo(view.z > 1 ? 1 : 3, fromMiddle(e));
+});
+$("zoom").addEventListener("pointerdown", (e) => {
+  if (view.z <= 1 || drawingMode() || e.button !== 0) return;
+  $("zoom").setPointerCapture(e.pointerId);
+  panning = [e.clientX - view.x, e.clientY - view.y];
+  $("canvas").classList.add("is-panning");
+});
+$("zoom").addEventListener("pointermove", (e) => {
+  if (!panning) return;
+  view.x = e.clientX - panning[0];
+  view.y = e.clientY - panning[1];
+  applyZoom();
+});
+for (const end of ["pointerup", "pointercancel"]) {
+  $("zoom").addEventListener(end, () => {
+    panning = null;
+    $("canvas").classList.remove("is-panning");
+  });
+}
+$("zoom-in").addEventListener("click", () => zoomTo(view.z * 1.5));
+$("zoom-out").addEventListener("click", () => zoomTo(view.z / 1.5));
+$("zoom-reset").addEventListener("click", () => zoomTo(1));
+window.addEventListener("resize", applyZoom);
 
 // ------------------------------------------------------------------ the live view
 const LIVE = { gap: "#ff3b30", faint: "rgb(150 120 120)", frame: "#30d158", middle: "#fff", picked: "#ffd60a" };
@@ -168,14 +271,20 @@ function drawLive(picture, found) {
   }
 }
 
-// where on the picture the detector looks at (its own pixels) a pointer is
+// where on the picture the detector looks at (its own pixels) a pointer is. The picture is
+// fitted inside its element (object-fit: contain), so it may have bands beside or above it.
 function pictureXY(e) {
   const canvas = $("live");
   const box = canvas.getBoundingClientRect();
-  const clamp = (v, max) => Math.max(0, Math.min(max, Math.round(v)));
+  const ratio = canvas.width / canvas.height;
+  let w = box.width;
+  let h = box.height;
+  if (w / h > ratio) w = h * ratio; else h = w / ratio;
+  const left = box.left + (box.width - w) / 2;
+  const top = box.top + (box.height - h) / 2;
   return [
-    clamp((e.clientX - box.left) / box.width * liveSize.w, liveSize.w),
-    clamp((e.clientY - box.top) / box.height * liveSize.h, liveSize.h),
+    clamp(Math.round((e.clientX - left) / w * liveSize.w), 0, liveSize.w),
+    clamp(Math.round((e.clientY - top) / h * liveSize.h), 0, liveSize.h),
   ];
 }
 
@@ -211,7 +320,7 @@ async function watchLive() {
   liveOn = true;
   liveSeq = 0;
   for (const id of ["shot", "empty"]) $(id).hidden = true;
-  for (const id of ["live", "live-status", "legend"]) $(id).hidden = false;
+  for (const id of ["live", "live-status", "legend", "zoom-tools"]) $(id).hidden = false;
   while (state && state.live) {
     try {
       const res = await fetch(`/api/live/frame?after=${liveSeq}`);
@@ -234,9 +343,9 @@ async function watchLive() {
     } catch { await sleep(1000); }
   }
   liveOn = false;
-  for (const id of ["live", "live-note", "live-status"]) $(id).hidden = true;
+  for (const id of ["live", "live-note", "live-status", "legend", "zoom-tools"]) $(id).hidden = true;
   $("empty").hidden = false;
-  $("legend").hidden = true;
+  zoomTo(1);
   if (state && state.image_version) showImage(state.image_version);
 }
 
@@ -268,14 +377,17 @@ function renderSettings(s, locked) {
     && document.activeElement.type !== "radio";
   if (!typing) {
     $("name").value = s.name;
+    $("file-name").value = s.file_name;
     $("frames").value = s.frames;
     $("start").value = s.start;
   }
-  for (const id of ["name", "frames", "start", "browse", "open-folder"]) $(id).disabled = locked;
+  for (const id of ["name", "file-name", "frames", "start", "browse", "open-folder"]) $(id).disabled = locked;
+  $("file-name").placeholder = s.name; // left empty, the files are named after the roll
   $("folder-path").textContent = shortPath(s.out_dir);
   $("folder-path").title = s.out_dir;
   const first = String(s.start).padStart(2, "0");
-  $("file-example").textContent = `Files: ${s.name}_${first}.jpg, ${s.name}_${first}.raf…`;
+  const stem = s.file_name.trim() || s.name;
+  $("file-example").textContent = `Files: ${stem}_${first}.jpg, ${stem}_${first}.raf…`;
 }
 
 function renderDevices(snap) {
@@ -293,6 +405,17 @@ function renderDevices(snap) {
   else if (!snap.arduino) options.unshift(new Option("Not connected", "", true, true));
   port.replaceChildren(...options);
   port.disabled = !snap.ports.length || !IDLE_STATES.includes(snap.state);
+}
+
+// nothing to show yet: say what would put a picture here
+function renderEmpty(snap) {
+  const [title, text] = !snap.camera
+    ? ["No camera yet", "Connect it over USB in tethered mode, then press Refresh."]
+    : snap.live
+      ? ["Waiting for the live view", "What the camera sees will show here."]
+      : ["Nothing to look at yet", "Load a strip, then press Check framing to see what the camera sees."];
+  $("empty-title").textContent = title;
+  $("empty-text").textContent = text;
 }
 
 function lastScanText(progress) {
@@ -390,7 +513,10 @@ function render(snap) {
   $("calibrate").disabled = need(true);
   $("calibrate").textContent = snap.calibration ? "Calibrate again" : "Calibrate";
   $("scan").disabled = need(true) || !snap.calibration;
-  document.querySelectorAll("[data-move]").forEach((b) => { b.disabled = !snap.arduino || busy; });
+  $("test-shot").hidden = !!snap.live; // the live view already shows what it would
+  document.querySelectorAll("[data-step], [data-frame], #steps input")
+    .forEach((b) => { b.disabled = !snap.arduino || busy; });
+  renderEmpty(snap);
   $("refresh").disabled = !IDLE_STATES.includes(snap.state);
 
   $("scan").hidden = scanning;
@@ -402,23 +528,24 @@ function render(snap) {
   $("setup-note").classList.toggle("is-warn", !cal.ok);
   if (!cal.ok && !$("setup").dataset.touched) $("setup").open = true;
 
-  if (snap.state === "error") showStatus(snap.message, true);
-  else if (snap.state === "shooting" && snap.live) showStatus("Checking the framing…");
-  else if (BUSY[snap.state]) showStatus(BUSY[snap.state]);
+  if (snap.state === "error") showStatus(snap.message, "error");
+  else if (snap.state === "shooting" && snap.live) showStatus("Checking the framing…", "busy");
+  else if (BUSY[snap.state]) showStatus(BUSY[snap.state], "busy");
   else if (snap.state === "waiting_for_user") {
     showStatus(snap.waiting && snap.waiting.kind === "film_base"
       ? "Waiting for you: go on with a guess of the film's base, or stop."
-      : "Waiting for you to line up the frame.");
+      : "Waiting for you to line up the frame.", "warn");
   }
   else if (snap.state === "idle") showStatus(snap.message || lastScanText(snap.progress));
 
   $("pause").hidden = !snap.waiting;
   if (snap.waiting) {
     const base = snap.waiting.kind === "film_base";
+    $("pause-title").textContent = base ? "This film's base looks different" : `Frame ${snap.waiting.n} wasn't found`;
     $("pause-text").textContent = base
       ? "This film is clearer than the base measured at the calibration, so that measure is not this film's. "
         + "Go on with a guess of the base from each picture, or stop and calibrate again for this film."
-      : `Frame ${snap.waiting.n} wasn't found. Line it up with the arrows below, then shoot it.`;
+      : "Line it up with the arrows below, then shoot it.";
     $("shoot").textContent = base ? "Go on with a guess" : "Shoot it";
   }
   renderBaseStep(snap, busy || scanning);
@@ -447,6 +574,7 @@ document.querySelectorAll("input[name=film]").forEach((r) =>
 document.querySelectorAll("input[name=polarity]").forEach((r) =>
   r.addEventListener("change", () => saveSetting({ polarity: r.value })));
 $("name").addEventListener("change", (e) => saveSetting({ name: e.target.value }));
+$("file-name").addEventListener("change", (e) => saveSetting({ file_name: e.target.value.trim() }));
 for (const id of ["frames", "start"]) {
   $(id).addEventListener("change", (e) => saveSetting({ [id]: Number(e.target.value) }));
 }
@@ -496,9 +624,13 @@ $("live").addEventListener("pointerup", (e) => {
 $("scan").addEventListener("click", async () => {
   const cal = state && state.calibration;
   if (cal && cal.matches_selection === false) {
-    const ok = confirm(`The scanner is calibrated for ${FORMAT_NAMES[cal.format] || cal.format}, `
-      + `but you picked ${FORMAT_NAMES[state.settings.format]}. Frames may not center well.\n\n`
-      + "Scan anyway? (Cancel, then Calibrate again in Setup, to fix it.)");
+    const ok = await ask({
+      title: "Scan with another format's calibration?",
+      text: `The scanner is calibrated for ${FORMAT_NAMES[cal.format] || cal.format}, `
+        + `but you picked ${FORMAT_NAMES[state.settings.format]}. Frames may not center well.\n\n`
+        + "To fix it, cancel, then Calibrate again in Setup.",
+      ok: "Scan anyway",
+    });
     if (!ok) return;
   }
   const snap = await act("POST", "/api/scan/start");
@@ -507,21 +639,100 @@ $("scan").addEventListener("click", async () => {
 $("stop").addEventListener("click", () => act("POST", "/api/scan/stop"));
 $("pause-stop").addEventListener("click", () => act("POST", "/api/scan/stop"));
 $("shoot").addEventListener("click", () => act("POST", "/api/scan/shoot"));
-document.querySelectorAll("[data-move]").forEach((b) => b.addEventListener("click", () =>
-  act("POST", "/api/move", { size: b.dataset.move, direction: Number(b.dataset.dir) })));
 
-// arrow keys move the film when nothing else wants them
+// ------------------------------------------------------------------ moving the film
+// The arrows move the film by a length picked among these, in millimetres; a frame at a
+// time has its own buttons.
+const STEPS_MM = [0.25, 0.5, 1, 2, 5, 10];
+let stepMm = 0.5;
+let moving = false; // one move at a time: a key held down doesn't queue them up
+try {
+  const saved = Number(localStorage.getItem("rollscan.step"));
+  if (STEPS_MM.includes(saved)) stepMm = saved;
+} catch { /* no storage: the default */ }
+
+function pickStep(mm) {
+  stepMm = mm;
+  try { localStorage.setItem("rollscan.step", String(mm)); } catch { /* not kept */ }
+  $("steps").querySelectorAll("input").forEach((i) => { i.checked = Number(i.value) === mm; });
+  for (const b of document.querySelectorAll("[data-step]")) {
+    const back = b.dataset.step === "-1";
+    b.title = `${back ? "Back" : "Forward"} ${mm} mm (${back ? "←" : "→"})`;
+    b.setAttribute("aria-label", `${back ? "Back" : "Forward"} ${mm} millimetres`);
+  }
+}
+
+$("steps").replaceChildren(...STEPS_MM.map((mm) => {
+  const label = document.createElement("label");
+  const input = Object.assign(document.createElement("input"), { type: "radio", name: "step", value: mm, disabled: true });
+  input.addEventListener("change", () => pickStep(mm));
+  const span = document.createElement("span");
+  span.textContent = String(mm).replace(/^0\./, ".");
+  label.title = `Move ${mm} mm at a time`;
+  label.append(input, span);
+  return label;
+}));
+pickStep(stepMm);
+
+async function move(body) {
+  if (moving) return;
+  moving = true;
+  try { await act("POST", "/api/move", body); } finally { moving = false; }
+}
+document.querySelectorAll("[data-step]").forEach((b) => b.addEventListener("click", () =>
+  move({ mm: stepMm, direction: Number(b.dataset.step) })));
+document.querySelectorAll("[data-frame]").forEach((b) => b.addEventListener("click", () =>
+  move({ size: "frame", direction: Number(b.dataset.frame) })));
+
+// ------------------------------------------------------------------ keyboard shortcuts
+// (listed in the Shortcuts dialog: keep the two in step)
 document.addEventListener("keydown", (e) => {
-  if (e.target.closest("input, select, textarea, dialog")) return;
-  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-  const size = e.shiftKey ? "big" : "small";
-  const dir = e.key === "ArrowRight" ? "1" : "-1";
-  const btn = document.querySelector(`[data-move="${size}"][data-dir="${dir}"]`);
-  if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest("input, select, textarea, dialog") || document.querySelector("dialog[open]")) return;
+  const press = (button) => {
+    if (!button || button.hidden || button.disabled) return;
+    e.preventDefault();
+    button.click();
+  };
+  switch (e.key) {
+    case "ArrowLeft":
+    case "ArrowRight": {
+      const dir = e.key === "ArrowRight" ? "1" : "-1";
+      press(document.querySelector(e.shiftKey ? `[data-frame="${dir}"]` : `[data-step="${dir}"]`));
+      break;
+    }
+    case "ArrowUp":
+    case "ArrowDown": {
+      const next = STEPS_MM[STEPS_MM.indexOf(stepMm) + (e.key === "ArrowUp" ? 1 : -1)];
+      e.preventDefault();
+      if (next) pickStep(next);
+      break;
+    }
+    case "+": case "=": press($("zoom-tools").hidden ? null : $("zoom-in")); break;
+    case "-": press($("zoom-tools").hidden ? null : $("zoom-out")); break;
+    case "0": press($("zoom-tools").hidden ? null : $("zoom-reset")); break;
+    case "s": case "S": press($("scan")); break;
+    case "Escape": press($("stop")); break;
+    case "Enter":
+      // on a button, Enter presses that button
+      if (!e.target.closest("button, summary, a") && !$("pause").hidden) press($("shoot"));
+      break;
+    case "f": case "F": press($("test-shot")); break;
+    case "r": case "R": press($("refresh")); break;
+    case "?": e.preventDefault(); $("shortcuts").showModal(); break;
+    default:
+  }
 });
+$("show-shortcuts").addEventListener("click", () => $("shortcuts").showModal());
 
 $("quit").addEventListener("click", async () => {
-  if (!confirm("Quit Rollscan? This releases the camera and the scanner.")) return;
+  const sure = await ask({
+    title: "Quit Rollscan?",
+    text: "This releases the camera and the scanner.",
+    ok: "Quit",
+    danger: true,
+  });
+  if (!sure) return;
   const res = await act("POST", "/api/quit");
   if (res) {
     if (events) events.close();       // lets the app shut down right away
@@ -532,10 +743,19 @@ $("quit").addEventListener("click", async () => {
 // ------------------------------------------------------------------ folder browser
 let browsing = null;
 
+function folderError(text) {
+  $("folders-error").textContent = text;
+  $("folders-error").hidden = !text;
+}
+
 async function browse(path) {
   try {
     browsing = await api("GET", `/api/folders${path ? `?path=${encodeURIComponent(path)}` : ""}`);
-  } catch (e) { showStatus(e.message, true); return; }
+  } catch (e) {
+    if ($("folders").open) folderError(e.message); else toast(e.message);
+    return;
+  }
+  folderError("");
   $("dialog-path").textContent = browsing.path;
   const items = [];
   if (browsing.parent) items.push(["up", "Up one level", browsing.parent]);
@@ -562,7 +782,7 @@ $("create-folder").addEventListener("click", async () => {
     await api("POST", "/api/folders", { path: browsing.path, name });
     $("new-folder").value = "";
     await browse(`${browsing.path}/${name}`);
-  } catch (e) { showStatus(e.message, true); }
+  } catch (e) { folderError(e.message); }
 });
 $("use-folder").addEventListener("click", async () => {
   if (browsing) await saveSetting({ out_dir: browsing.path });
