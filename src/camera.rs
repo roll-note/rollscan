@@ -7,6 +7,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::detect::profile_change;
 use crate::image::{jpeg_luma, load_gray, load_shot};
 use crate::process::{self, Runner, Starter, Talk};
 use crate::{Error, Gray, Result};
@@ -332,11 +333,6 @@ impl Gphoto2ShotCamera {
         }
     }
 
-    /// A shot has been taken that `capture` would keep.
-    fn has_shot(&self) -> bool {
-        !self.shot.is_empty()
-    }
-
     fn discard(&mut self) {
         for file in self.shot.drain(..) {
             let _ = std::fs::remove_file(file);
@@ -543,7 +539,73 @@ struct Reader {
     thread: thread::JoinHandle<()>,
 }
 
-/// Shows what the camera sees, all the time, and shoots like `Gphoto2ShotCamera`.
+pub const REST_CHANGE: f32 = 0.01; // two live frames differ by less than this: the film is at rest
+pub const REST_FRAMES: usize = 3; // frames in a row that must show it at rest
+pub const AVERAGE_FRAMES: usize = 5; // frames at rest averaged into the picture that is analysed
+
+/// How long a look at the film through the live view waits for things.
+#[derive(Clone, Copy)]
+pub struct Rest {
+    /// Frames that come this soon after the look was asked for are let go by: the camera
+    /// shows what it saw a moment ago, and the film has only just stopped.
+    pub settle: Duration,
+    /// For the film to be seen at rest.
+    pub limit: Duration,
+}
+
+impl Rest {
+    pub const REAL: Rest = Rest {
+        settle: Duration::from_millis(250),
+        limit: Duration::from_secs(10),
+    };
+}
+
+/// The film as the live view shows it once it has stopped moving: the mean of
+/// `AVERAGE_FRAMES` frames, after `REST_FRAMES` in which nothing moved. The mean has less
+/// noise than any one frame, so the frame's place is read more finely.
+pub fn frame_at_rest(live: &Live, rest: Rest) -> Result<Gray> {
+    let asked = Instant::now();
+    let mut seq = live.latest().map_or(0, |frame| frame.seq);
+    let mut still: Vec<Arc<Gray>> = Vec::new(); // the frames in a row since anything moved
+    loop {
+        if asked.elapsed() > rest.limit {
+            return Err(Error::Camera(
+                "the picture in the live view never came to rest".into(),
+            ));
+        }
+        let Some(frame) = live.next_after(seq, Duration::from_millis(200)) else {
+            if let LiveState::Down(why) = live.state() {
+                return Err(Error::Camera(format!("the live view stopped ({why})")));
+            }
+            continue;
+        };
+        seq = frame.seq;
+        if asked.elapsed() < rest.settle {
+            continue;
+        }
+        if still
+            .last()
+            .is_some_and(|last| profile_change(last, &frame.gray) >= REST_CHANGE)
+        {
+            still.clear();
+        }
+        still.push(frame.gray);
+        if still.len() == REST_FRAMES + AVERAGE_FRAMES {
+            let kept = &still[REST_FRAMES..];
+            let mut mean = (*kept[0]).clone();
+            for frame in &kept[1..] {
+                for (sum, v) in mean.px.iter_mut().zip(&frame.px) {
+                    *sum += v;
+                }
+            }
+            mean.px.iter_mut().for_each(|v| *v /= kept.len() as f32);
+            return Ok(mean);
+        }
+    }
+}
+
+/// Shows what the camera sees, all the time, and looks at the film through that: only the
+/// pictures that are kept are real shots.
 ///
 /// The live view comes through one `gphoto2 --shell` that stays running and is asked for
 /// frame after frame (about 20 a second on the X-T5). A picture can't be taken in that
@@ -560,6 +622,7 @@ pub struct LiveCamera {
     reader: Option<Reader>,
     stores: Vec<String>,
     patience: Patience,
+    rest: Rest,
 }
 
 impl LiveCamera {
@@ -579,6 +642,7 @@ impl LiveCamera {
             reader: None,
             stores: Vec::new(),
             patience: Patience::REAL,
+            rest: Rest::REAL,
         }
     }
 
@@ -657,14 +721,12 @@ impl Camera for LiveCamera {
         Err(Error::Camera(why))
     }
 
+    /// No shot: the film as the live view shows it, once it has stopped moving.
     fn preview(&mut self) -> Result<Gray> {
-        self.shooting(|shot| shot.preview())
+        frame_at_rest(&self.live, self.rest)
     }
 
     fn capture(&mut self, stem: &Path) -> Result<Vec<PathBuf>> {
-        if self.shot.has_shot() {
-            return self.shot.capture(stem); // already taken: only to be kept
-        }
         self.shooting(|shot| shot.capture(stem))
     }
 
@@ -1348,16 +1410,68 @@ mod tests {
     }
 
     #[test]
-    fn a_shot_already_taken_is_kept_without_touching_the_camera() {
+    fn a_look_at_the_film_takes_no_picture() {
         let fake = xt5();
-        let (mut camera, tmp) = live_camera(&fake, &[Answer::Frame]);
+        let (mut camera, _tmp) = live_camera(&fake, &[Answer::Frame]);
         camera.setup().unwrap();
-        camera.preview().unwrap();
-        fresh_frame(&camera);
         fake.calls.lock().unwrap().clear();
-        let files = camera.capture(&tmp.join("roll_01")).unwrap();
-        assert_eq!(names(&files), ["roll_01.jpg", "roll_01.raf"]);
+        let seen = camera.preview().unwrap();
+        assert_eq!((seen.w, seen.h), (64, 48));
+        assert!((seen.px[0] - 200.0 / 255.0).abs() < 0.01);
         assert_eq!(asked(&fake), [] as [&str; 0]);
+    }
+
+    // --- the film at rest ---
+
+    /// A live view showing a strip that moves a pixel a frame for `moving` frames, then
+    /// stays where it is, a frame every few milliseconds, until the test ends.
+    fn strip_coming_to_rest(moving: i64) -> Live {
+        let live = Live::default();
+        let feed = live.clone();
+        thread::spawn(move || {
+            let strip = crate::testing::synth::strip_1024(&[(100, 140), (880, 920)]);
+            for i in 0..400 {
+                let moved = crate::testing::synth::roll(&strip, i.min(moving));
+                feed.publish(Vec::new(), moved);
+                thread::sleep(Duration::from_millis(3));
+            }
+        });
+        live
+    }
+
+    const QUICK_REST: Rest = Rest {
+        settle: Duration::ZERO,
+        limit: Duration::from_secs(5),
+    };
+
+    #[test]
+    fn the_film_is_looked_at_once_it_has_stopped() {
+        let live = strip_coming_to_rest(30);
+        let seen = frame_at_rest(&live, QUICK_REST).unwrap();
+        let stopped = crate::testing::synth::roll(
+            &crate::testing::synth::strip_1024(&[(100, 140), (880, 920)]),
+            30,
+        );
+        assert!(profile_change(&seen, &stopped) < 0.001);
+    }
+
+    #[test]
+    fn film_that_never_stops_is_an_error_not_a_wait_for_ever() {
+        let live = strip_coming_to_rest(i64::MAX);
+        let rest = Rest {
+            limit: Duration::from_millis(200),
+            ..QUICK_REST
+        };
+        let err = frame_at_rest(&live, rest).unwrap_err().to_string();
+        assert_eq!(err, "the picture in the live view never came to rest");
+    }
+
+    #[test]
+    fn a_live_view_that_stops_ends_the_look_at_the_film() {
+        let live = Live::default();
+        live.set_state(LiveState::Down("unplugged".into()));
+        let err = frame_at_rest(&live, QUICK_REST).unwrap_err().to_string();
+        assert_eq!(err, "the live view stopped (unplugged)");
     }
 
     #[test]
@@ -1389,7 +1503,8 @@ mod tests {
         let (mut camera, _tmp) = live_camera(&fake, &[Answer::Frame]);
         camera.setup().unwrap();
         fake.calls.lock().unwrap().clear();
-        assert!(camera.preview().unwrap_err().to_string().contains("JPEG"));
+        let err = camera.capture(&_tmp.join("roll_01")).unwrap_err();
+        assert!(err.to_string().contains("JPEG"));
         fresh_frame(&camera);
         assert!(asked(&fake).contains(&"delete-all-files".to_string()));
     }

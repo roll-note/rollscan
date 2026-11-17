@@ -474,6 +474,7 @@ impl Session {
                 "format": cal.format,
                 "date": iso_utc(made),
                 "matches_selection": cal.format.as_ref().map(|f| *f == format),
+                "matches_camera": cal.fits(lock(&self.live).is_some()),
             })
         });
         let mut settings = serde_json::to_value(&settings).expect("settings are a JSON object");
@@ -593,8 +594,12 @@ impl Session {
 
     fn check_scan(&self) -> std::result::Result<(), Refused> {
         let s = self.store.load();
-        if self.calibration().is_none() {
+        let Some(cal) = self.calibration() else {
             return not_available("Calibrate first");
+        };
+        let live = lock(&self.live).is_some();
+        if !cal.fits(live) {
+            return not_available(&Calibration::misfit(live));
         }
         let clash =
             operations::existing_files(&expand_user(&s.out_dir), &s.name, s.start, s.frames);
@@ -939,6 +944,7 @@ pub(crate) mod tests {
                 gap_px: None,
                 play_steps: None,
                 dead_steps: None,
+                source: None,
             };
             cal.save(&cal_path).unwrap();
         }
@@ -1031,7 +1037,10 @@ pub(crate) mod tests {
                     "film": "35mm", "frame": "standard", "polarity": "negative", "name": "roll",
                     "out_dir": dir.join("scans"), "frames": 36, "start": 1, "port": null, "format": "35mm",
                 },
-                "calibration": { "format": "35mm", "date": date, "matches_selection": true },
+                "calibration": {
+                    "format": "35mm", "date": date, "matches_selection": true,
+                    "matches_camera": true,
+                },
                 "progress": null, "image_version": 0,
                 "live": false, "waiting": null,
                 "last_event_id": snap["last_event_id"],
@@ -1108,6 +1117,28 @@ pub(crate) mod tests {
         rig.state().show_live();
         let shot = s.live_frame(0, Duration::from_millis(50)).unwrap();
         assert!(shot.frame.is_some() && shot.state == "running");
+    }
+
+    #[test]
+    fn a_calibration_made_in_shots_is_not_used_through_the_live_view() {
+        let rig = live_rig();
+        let s = scan_session(&rig, 3); // its calibration was made before there was a live view
+        assert_eq!(s.snapshot()["calibration"]["matches_camera"], false);
+        assert_eq!(
+            refusal(s.start("scan")),
+            (
+                false,
+                "Calibrate again: the camera is now used with its live view".into()
+            )
+        );
+
+        s.start("calibrate").unwrap();
+        wait_for(&s, State::Idle);
+        assert_eq!(s.calibration().unwrap().source.as_deref(), Some("live"));
+        assert_eq!(s.snapshot()["calibration"]["matches_camera"], true);
+        s.start("scan").unwrap();
+        wait_for(&s, State::Idle);
+        assert_eq!(captured(&rig), 3);
     }
 
     #[test]
@@ -1562,6 +1593,7 @@ pub(crate) mod tests {
             gap_px: None,
             play_steps: Some(53),
             dead_steps: Some(6),
+            source: None,
         };
         measured.save(&dir.join("calibration.json")).unwrap();
         s.move_film("big", 1).unwrap(); // the play is taken up forwards

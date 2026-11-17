@@ -281,6 +281,25 @@ pub fn detect_frame(
 
 /// The columns the light reaches in both previews, a little inside the edges. Outside
 /// them is the pressure frame's window (the mask), which doesn't move with the film.
+/// How much two pictures of the same view differ: the largest change in a column's mean
+/// brightness, once a change of the whole picture's brightness (a lamp that flickers) is
+/// taken out. Close to 0 when nothing moved; film moving by half a pixel changes the
+/// columns at a frame's edge by a quarter of the edge's contrast.
+pub fn profile_change(a: &Gray, b: &Gray) -> f32 {
+    if (a.w, a.h) != (b.w, b.h) {
+        return f32::INFINITY;
+    }
+    let (pa, pb) = (
+        column_means(a, 0, a.h, |v| v),
+        column_means(b, 0, b.h, |v| v),
+    );
+    let overall = pa.iter().zip(&pb).map(|(x, y)| y - x).sum::<f32>() / a.w.max(1) as f32;
+    pa.iter()
+        .zip(&pb)
+        .map(|(x, y)| (y - x - overall).abs())
+        .fold(0.0, f32::max)
+}
+
 fn lit_columns(a: &Gray, b: &Gray) -> (usize, usize) {
     let w = a.w;
     let (mut lo, mut hi) = (0, w);
@@ -348,7 +367,7 @@ pub fn measure_shift(a: &Gray, b: &Gray) -> f64 {
 mod tests {
     use super::Polarity::{Negative, Positive};
     use super::*;
-    use crate::testing::synth::{Rng, roll, strip, strip_1024};
+    use crate::testing::synth::{Rng, roll, strip, strip_1024, strip_sized};
 
     const R0: usize = 115; // int(0.15 * 768): the picture's first row in a synthetic strip
     const R1: usize = 652; // int(0.85 * 768)
@@ -517,6 +536,18 @@ mod tests {
             detect_frame(&img, Negative, None, None).status,
             Status::Empty
         );
+    }
+
+    #[test]
+    fn a_picture_that_moved_differs_and_one_that_only_got_brighter_does_not() {
+        let still = strip_1024(&[(100, 140), (880, 920)]);
+        assert_eq!(profile_change(&still, &still), 0.0);
+        let mut brighter = still.clone();
+        brighter.px.iter_mut().for_each(|v| *v += 0.03);
+        assert!(profile_change(&still, &brighter) < 0.001);
+        assert!(profile_change(&still, &roll(&still, 1)) > 0.05);
+        let other = strip_sized(512, 384, &[(50, 70)]);
+        assert_eq!(profile_change(&still, &other), f32::INFINITY);
     }
 
     #[test]

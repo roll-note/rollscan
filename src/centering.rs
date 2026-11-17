@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::arduino::{Arduino, BACKLASH, Play};
-use crate::camera::Camera;
+use crate::camera::{ANALYSIS_WIDTH, Camera};
 use crate::detect::{Detection, Polarity, Status, detect_frame};
 use crate::formats::Format;
+use crate::image::load_shot;
 use crate::{Gray, Result};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -22,6 +23,17 @@ pub struct Calibration {
     pub play_steps: Option<i64>, // steps the motor turns before the film follows, on reversing
     #[serde(default)]
     pub dead_steps: Option<i64>, // ...and at the start of a move in the same direction as the last
+    #[serde(default)]
+    pub source: Option<String>, // what the pixels were measured in: "live" (the live view) or "shot"
+}
+
+/// What a camera looks at the film through, as a calibration records it.
+pub fn source_of(camera: &dyn Camera) -> &'static str {
+    if camera.live().is_some() {
+        "live"
+    } else {
+        "shot"
+    }
 }
 
 impl Calibration {
@@ -34,6 +46,20 @@ impl Calibration {
                 .map_or(BACKLASH, |play| (play * 3 / 2).max(BACKLASH)),
             dead_start: self.dead_steps.unwrap_or(0),
         }
+    }
+
+    /// Whether it was measured the way the film is looked at now: through the live view
+    /// (`live`) or in real shots. One made before there was a live view was made in shots.
+    pub fn fits(&self, live: bool) -> bool {
+        (self.source.as_deref() == Some("live")) == live
+    }
+
+    /// What to tell someone whose calibration doesn't fit the camera as it is used now.
+    pub fn misfit(live: bool) -> String {
+        format!(
+            "Calibrate again: the camera is now used {} its live view",
+            if live { "with" } else { "without" }
+        )
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -62,10 +88,12 @@ pub struct CenterResult {
     pub detection: Detection,
     pub corrections: u32,
     pub image: Gray, // the last preview analysed
+    pub off_px: f64, // how far the frame was left from where it was wanted
 }
 
 pub const MAX_OFFSET_PX: f64 = 4.0; // centering tolerance
 pub const MAX_CORRECTIONS: u32 = 4; // moves tried on one frame before giving up on centering it
+pub const RETAKE_PX: f64 = 2.0 * MAX_OFFSET_PX; // a photo found further off-center than this is taken again
 pub const MOSTLY_BARE: f64 = 0.7; // frame not found and this share of the view is bare film: nothing here
 // (thin negatives stay under 0.45; past the strip's end is ~0.85)
 
@@ -74,18 +102,21 @@ fn bare_share(result: &CenterResult) -> f64 {
     bare as f64 / result.image.w as f64
 }
 
+/// Moves the film until the frame's center is `target_px` from the middle of the preview
+/// (0 unless the photos are known to come out shifted from the preview).
 pub fn center_frame(
     camera: &mut dyn Camera,
     arduino: &mut Arduino,
     cal: &Calibration,
     polarity: Polarity,
     play: Play,
+    target_px: f64,
 ) -> Result<CenterResult> {
     let mut corrections = 0;
     loop {
         let image = camera.preview()?;
         let detection = detect_frame(&image, polarity, cal.frame_width_px, cal.gap_px);
-        let offset = detection.offset_px.unwrap_or(0.0);
+        let offset = detection.offset_px.map_or(0.0, |found| found - target_px);
         let status = match detection.status {
             Status::Empty => CenterStatus::Empty,
             Status::None => CenterStatus::Failed,
@@ -104,7 +135,46 @@ pub fn center_frame(
             detection,
             corrections,
             image,
+            off_px: offset,
         });
+    }
+}
+
+/// Where the frame is in a photo just taken, in pixels from its middle at the size
+/// previews are analysed at. `None` when the photo has no JPEG, or the frame isn't found
+/// in it with both its edges: only a sure answer is worth acting on.
+fn frame_in_photo(files: &[PathBuf], job: &ScanJob) -> Option<f64> {
+    let jpeg = files.iter().find(|file| {
+        file.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
+    })?;
+    let photo = load_shot(jpeg, ANALYSIS_WIDTH).ok()?;
+    let seen = detect_frame(&photo, job.polarity, job.cal.frame_width_px, job.cal.gap_px);
+    seen.offset_px.filter(|_| seen.status == Status::Ok)
+}
+
+/// How far the photos come out from where the live view showed the frame, learned from
+/// the photos themselves: the median of the last few differences.
+#[derive(Default)]
+pub struct PhotoShift(Vec<f64>);
+
+impl PhotoShift {
+    const WINDOW: usize = 5;
+
+    pub fn record(&mut self, px: f64) {
+        self.0.push(px);
+        let extra = self.0.len().saturating_sub(Self::WINDOW);
+        self.0.drain(..extra);
+    }
+
+    pub fn px(&self) -> f64 {
+        let mut sorted = self.0.clone();
+        sorted.sort_by(f64::total_cmp);
+        match sorted.len() {
+            0 => 0.0,
+            n if n % 2 == 1 => sorted[n / 2],
+            n => (sorted[n / 2 - 1] + sorted[n / 2]) / 2.0,
+        }
     }
 }
 
@@ -186,6 +256,11 @@ pub fn scan_strip(
     let mut last_centered = false;
     let mut skipped = 0; // frame positions with nothing on them since the last capture
     let mut clicks = arduino.clicks;
+    // Through a live view the frame is centered without a photo, so the photo that is
+    // kept is checked: it is what counts. (Without one, the photo kept is the very
+    // picture the frame was centered in.)
+    let live = camera.live().is_some();
+    let mut photo_shift = PhotoShift::default();
 
     while captured < job.frames {
         let n = job.start + captured;
@@ -197,7 +272,14 @@ pub fn scan_strip(
             let target = last + tracker.next_steps() * (1 + skipped);
             arduino.move_settled(target - arduino.position, job.play)?;
         }
-        let result = center_frame(camera, arduino, job.cal, job.polarity, job.play)?;
+        let result = center_frame(
+            camera,
+            arduino,
+            job.cal,
+            job.polarity,
+            job.play,
+            -photo_shift.px(),
+        )?;
         if arduino.clicks != clicks {
             clicks = arduino.clicks;
             events.log(
@@ -228,7 +310,7 @@ pub fn scan_strip(
             events.log(&format!("frame {n}: frame not found"));
             lined_up_by_hand = true;
         } else if result.status == CenterStatus::Uncertain {
-            let off = result.detection.offset_px.unwrap_or(0.0);
+            let off = result.off_px;
             if off.abs() > 4.0 * MAX_OFFSET_PX {
                 events.log(&format!(
                     "frame {n}: won't center ({off:+.0} px off); calibration may be stale"
@@ -250,7 +332,28 @@ pub fn scan_strip(
         if let (true, true, Some(last)) = (centered, last_centered, last_pos) {
             tracker.record(arduino.position - last);
         }
-        let files = camera.capture(&job.out_dir.join(format!("{}_{n:02}", job.name)))?;
+        let stem = job.out_dir.join(format!("{}_{n:02}", job.name));
+        let mut files = camera.capture(&stem)?;
+        // A frame lined up by hand is shot where it was put, and so is one the photo
+        // doesn't show clearly: the live view's answer stands.
+        if let (true, false, Some(off)) = (live, lined_up_by_hand, frame_in_photo(&files, job)) {
+            if let Some(seen) = result.detection.offset_px {
+                photo_shift.record(off - seen);
+            }
+            if off.abs() > RETAKE_PX {
+                events.log(&format!(
+                    "frame {n}: the photo came out {off:+.0} px off-center, taking it again"
+                ));
+                for file in &files {
+                    let _ = std::fs::remove_file(file);
+                }
+                arduino.move_settled(
+                    (-off / job.cal.px_per_step).round_ties_even() as i64,
+                    job.play,
+                )?;
+                files = camera.capture(&stem)?;
+            }
+        }
         let names: Vec<_> = files
             .iter()
             .filter_map(|f| f.file_name())
@@ -282,6 +385,7 @@ mod tests {
             gap_px: None,
             play_steps: None,
             dead_steps: None,
+            source: None,
         }
     }
 
@@ -296,6 +400,7 @@ mod tests {
             &default_cal(),
             Negative,
             Play::UNMEASURED,
+            0.0,
         )
         .unwrap()
     }
@@ -394,6 +499,7 @@ mod tests {
             gap_px: None,
             play_steps: None,
             dead_steps: None,
+            source: None,
         };
         assert_eq!(Calibration::load(&path).unwrap(), expected);
         std::fs::write(&path, "{\"px_per_step\": 0.5}").unwrap();
@@ -493,6 +599,108 @@ mod tests {
             n_frames,
             ..Default::default()
         })
+    }
+
+    // --- through a live view: centered without a photo, and the photo checked ---
+
+    /// A rig whose camera has a live view and saves real photos, `shift` pixels from
+    /// where the live view shows the film.
+    fn live_rig(n_frames: usize, shift: f64) -> Rig {
+        Rig::new(RigSpec {
+            n_frames,
+            live: true,
+            shot_shift_px: Some(shift),
+            ..Default::default()
+        })
+    }
+
+    fn count(rig: &Rig, event: &str) -> usize {
+        rig.state().events.iter().filter(|e| **e == event).count()
+    }
+
+    #[test]
+    fn through_a_live_view_each_frame_costs_one_photo() {
+        let mut rig = live_rig(4, 0.0);
+        rig.state().film_pos += 60.0; // the first frame starts 30 px off: centered by looking
+        let mut scan = Scan::of(4);
+        let (names, _) = scan.run(&mut rig);
+        assert_eq!(names.len(), 4);
+        assert_eq!(count(&rig, "capture"), 4);
+        assert!(all_centered(&rig));
+        assert!(!scan.events.logs.iter().any(|l| l.contains("again")));
+    }
+
+    #[test]
+    fn a_photo_that_comes_out_off_center_is_taken_again_and_the_next_ones_allow_for_it() {
+        let mut rig = live_rig(4, 20.0);
+        let mut scan = Scan::of(4);
+        let (names, _) = scan.run(&mut rig);
+        assert_eq!(names.len(), 4);
+        // only the first frame found out: one more photo than frames
+        assert_eq!(count(&rig, "capture"), 5);
+        let again: Vec<_> = scan
+            .events
+            .logs
+            .iter()
+            .filter(|l| l.contains("again"))
+            .collect();
+        assert_eq!(
+            again,
+            ["frame 1: the photo came out +20 px off-center, taking it again"]
+        );
+        // the photos kept are centered: the film sits 20 px the other way in the live view
+        let kept: Vec<f64> = {
+            let state = rig.state();
+            let mut last = std::collections::BTreeMap::new();
+            for (stem, offset) in &state.captured {
+                last.insert(stem.clone(), *offset);
+            }
+            last.into_values().collect()
+        };
+        assert_eq!(kept.len(), 4);
+        assert!(kept.iter().all(|off| (off + 20.0).abs() <= 5.0), "{kept:?}");
+    }
+
+    #[test]
+    fn a_frame_lined_up_by_hand_is_shot_where_it_was_put() {
+        let mut rig = Rig::new(RigSpec {
+            n_frames: 1,
+            live: true,
+            shot_shift_px: Some(0.0),
+            undetectable: &[0],
+            ..Default::default()
+        });
+        rig.state().film_pos += 60.0;
+        let mut scan = Scan::of(1);
+        let (names, _) = scan.run(&mut rig);
+        assert_eq!(names.len(), 1);
+        assert_eq!(count(&rig, "capture"), 1);
+        assert!((rig.state().captured[0].1 - 30.0).abs() < 2.0);
+    }
+
+    #[test]
+    fn the_shift_of_the_photos_is_the_median_of_the_last_few() {
+        let mut shift = PhotoShift::default();
+        assert_eq!(shift.px(), 0.0);
+        for px in [20.0, 200.0, 21.0, 19.0, 20.0, 22.0] {
+            shift.record(px);
+        }
+        assert_eq!(shift.px(), 21.0); // of 200, 21, 19, 20, 22
+    }
+
+    #[test]
+    fn a_calibration_fits_the_way_it_was_made() {
+        let shots = default_cal(); // made before there was a live view
+        assert!(shots.fits(false) && !shots.fits(true));
+        let live = Calibration {
+            source: Some("live".into()),
+            ..default_cal()
+        };
+        assert!(live.fits(true) && !live.fits(false));
+        assert_eq!(
+            Calibration::misfit(true),
+            "Calibrate again: the camera is now used with its live view"
+        );
     }
 
     fn all_centered(rig: &Rig) -> bool {

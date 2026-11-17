@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use clap::{Parser, Subcommand};
 
 use crate::arduino::{Arduino, Play};
-use crate::camera::{Camera, Gphoto2ShotCamera};
+use crate::camera::{Camera, TetheredCamera};
 use crate::centering::{Calibration, PitchTracker, ScanEvents, ScanJob, scan_strip};
 use crate::detect::Polarity;
 use crate::operations::{self, CAL_STEPS};
@@ -96,9 +96,9 @@ pub struct Cli<'a> {
 }
 
 pub fn default_make_rig(port: &str) -> Result<(Box<dyn Camera>, Arduino)> {
-    // Frames are centered from real shots. The command line has nowhere to show a live
-    // view, so it doesn't start one (see LiveCamera for the app's).
-    Ok((Box::new(Gphoto2ShotCamera::new()?), Arduino::open(port)?))
+    // Through its live view when the camera has one, as in the app: a calibration made
+    // in either works in both.
+    Ok((Box::new(TetheredCamera::new()?), Arduino::open(port)?))
 }
 
 /// The command line as typed by the user; the exit code.
@@ -275,6 +275,15 @@ fn run_command(
             start,
         } => {
             let cal = cal.expect("loaded before the hardware was touched");
+            let live = camera.live().is_some();
+            if !cal.fits(live) {
+                writeln!(
+                    cli.out,
+                    "{}: run rollscan calibrate.",
+                    Calibration::misfit(live)
+                )?;
+                return Ok(1);
+            }
             let format = formats::by_name(format).expect("checked when the command line was read");
             let job = ScanJob {
                 cal: &cal,
@@ -351,10 +360,37 @@ mod tests {
             gap_px: None,
             play_steps: None,
             dead_steps: None,
+            source: None,
         }
         .save(&cal)
         .unwrap();
         (dir, cal)
+    }
+
+    #[test]
+    fn a_calibration_made_through_a_live_view_is_not_used_without_one() {
+        let dir = tmp_dir();
+        let cal = dir.join("live.json");
+        Calibration {
+            px_per_step: 0.5,
+            frame_width_px: Some(772.0),
+            format: None,
+            gap_px: None,
+            play_steps: None,
+            dead_steps: None,
+            source: Some("live".into()),
+        }
+        .save(&cal)
+        .unwrap();
+        let rig = Rig::new(RigSpec::default());
+        let args = ["scan", "35mm", "3", "--out", dir.to_str().unwrap()];
+        let (code, out) = run(&rig, &cal, &args, "");
+        assert_eq!(code, 1);
+        assert_eq!(
+            out.trim(),
+            "Calibrate again: the camera is now used without its live view: run rollscan calibrate."
+        );
+        assert!(rig.state().moves.is_empty());
     }
 
     #[test]

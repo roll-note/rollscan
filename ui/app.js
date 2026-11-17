@@ -277,6 +277,10 @@ function calibrationInfo(snap) {
   if (cal.matches_selection === false) {
     return { ok: false, text: `Calibrated for ${made}: calibrate again for ${picked}`, short: "Calibrate again" };
   }
+  if (cal.matches_camera === false && snap.camera) {
+    const how = snap.live ? "with" : "without";
+    return { ok: false, text: `Calibrate again: the camera is now used ${how} its live view`, short: "Calibrate again" };
+  }
   if (cal.format == null) return { ok: true, text: `Calibrated on ${date}`, short: `Calibrated ${date}` };
   return { ok: true, text: `Calibrated for ${made}, ${date}`, short: `Calibrated ${date}` };
 }
@@ -325,6 +329,7 @@ function render(snap) {
   if (!cal.ok && !$("setup").dataset.touched) $("setup").open = true;
 
   if (snap.state === "error") showStatus(snap.message, true);
+  else if (snap.state === "shooting" && snap.live) showStatus("Checking the framing…");
   else if (BUSY[snap.state]) showStatus(BUSY[snap.state]);
   else if (snap.state === "waiting_for_user") showStatus("Waiting for you to line up the frame.");
   else if (snap.state === "idle") showStatus(snap.message || lastScanText(snap.progress));

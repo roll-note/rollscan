@@ -25,6 +25,9 @@ pub struct RigSpec {
     pub undetectable: &'static [usize],
     pub blank: &'static [usize], // unexposed frames: bare base, like a gap
     pub live: bool,              // the camera has a live view
+    /// The camera saves a real JPEG for each shot, with the film this many pixels from
+    /// where its previews show it.
+    pub shot_shift_px: Option<f64>,
 }
 
 impl Default for RigSpec {
@@ -42,8 +45,27 @@ impl Default for RigSpec {
             undetectable: &[],
             blank: &[],
             live: false,
+            shot_shift_px: None,
         }
     }
+}
+
+fn to_jpeg(gray: &Gray) -> Vec<u8> {
+    let levels: Vec<u8> = gray
+        .px
+        .iter()
+        .map(|&v| (v.clamp(0.0, 1.0) * 255.0) as u8)
+        .collect();
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, 85)
+        .encode(
+            &levels,
+            gray.w as u16,
+            gray.h as u16,
+            jpeg_encoder::ColorType::Luma,
+        )
+        .expect("a picture this size is a JPEG");
+    jpeg
 }
 
 type OnCapture = Box<dyn FnMut(usize, &mut RigState) + Send>;
@@ -71,7 +93,8 @@ pub struct RigState {
     pub last_move_at: Option<Instant>,    // when the last move finished
     pub camera_bug: Option<&'static str>, // the camera code panics with this
     last_dir: i64,
-    pub live: Option<Live>, // the camera's live view, when it has one
+    pub live: Option<Live>,         // the camera's live view, when it has one
+    pub shot_shift_px: Option<f64>, // shots are real JPEGs, this far from what previews show
 }
 
 impl RigState {
@@ -79,21 +102,7 @@ impl RigState {
     pub fn show_live(&self) {
         let Some(live) = &self.live else { return };
         let gray = self.render();
-        let levels: Vec<u8> = gray
-            .px
-            .iter()
-            .map(|&v| (v.clamp(0.0, 1.0) * 255.0) as u8)
-            .collect();
-        let mut jpeg = Vec::new();
-        jpeg_encoder::Encoder::new(&mut jpeg, 85)
-            .encode(
-                &levels,
-                gray.w as u16,
-                gray.h as u16,
-                jpeg_encoder::ColorType::Luma,
-            )
-            .expect("a picture this size is a JPEG");
-        live.publish(jpeg, gray);
+        live.publish(to_jpeg(&gray), gray);
     }
 
     /// Image x of frame k's center.
@@ -229,6 +238,7 @@ impl Rig {
             camera_bug: None,
             last_dir: 0,
             live: spec.live.then(Live::default),
+            shot_shift_px: spec.shot_shift_px,
         }));
         state.lock().unwrap().show_live();
         Rig {
@@ -301,7 +311,17 @@ impl Camera for FakeCamera {
             on_capture(rig.captured.len(), &mut rig);
             rig.on_capture = Some(on_capture);
         }
-        Ok(vec![PathBuf::from(format!("{}.RAF", stem.display()))])
+        let Some(shift) = rig.shot_shift_px else {
+            return Ok(vec![PathBuf::from(format!("{}.RAF", stem.display()))]);
+        };
+        // the photo: the film as it is, seen `shift` pixels further along
+        let seen_from = rig.film_pos;
+        rig.film_pos += shift / rig.px_per_step;
+        let photo = rig.render();
+        rig.film_pos = seen_from;
+        let file = PathBuf::from(format!("{}.jpg", stem.display()));
+        std::fs::write(&file, to_jpeg(&photo))?;
+        Ok(vec![file])
     }
 }
 
