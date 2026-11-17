@@ -13,6 +13,11 @@ use crate::Gray;
 
 pub const BASE_MARGIN: f32 = 0.04; // a gap column is within this of the bare-base level (sky: 0.05+ below)...
 pub const GAP_MAX_STD: f32 = 0.02; // ...and this uniform along the column (bare base: ~0.01, picture: 0.03+)
+// In a live view the bare base is grainier (0.015, some columns to 0.03), and a speck of dust
+// on it makes a few columns more uneven still: a break of at most `MAX_BREAK` columns, all
+// as bright as the base and this even, doesn't cut a gap in two.
+pub const NEARLY_EVEN_STD: f32 = 0.04;
+pub const MAX_BREAK: usize = 6;
 pub const MIN_FRAME_FRACTION: f64 = 0.3; // a frame is at least this share of the image width
 pub const EMPTY_FRACTION: f64 = 0.9; // this share of gap columns = no film in view
 pub const WIDTH_TOLERANCE: f64 = 0.05; // a frame is within this of the calibrated width (cameras: ~1 mm of 36)
@@ -162,6 +167,21 @@ fn runs(mask: &[bool], min_width: usize) -> Vec<(usize, usize)> {
     merged
 }
 
+/// Runs a few columns apart are one run when every column between them is as bright as the
+/// base and only a little too uneven: grain and noise, not picture.
+fn bridge(runs: Vec<(usize, usize)>, nearly: &[bool], max_break: usize) -> Vec<(usize, usize)> {
+    let mut bridged: Vec<(usize, usize)> = Vec::new();
+    for (s, e) in runs {
+        match bridged.last_mut() {
+            Some(last) if s - last.1 <= max_break && nearly[last.1..s].iter().all(|&n| n) => {
+                last.1 = e
+            }
+            _ => bridged.push((s, e)),
+        }
+    }
+    bridged
+}
+
 /// `expected_width_px` and `gap_px` come from the calibration: how wide a frame is in the
 /// picture, and how wide the gap between two frames.
 pub fn detect_frame(
@@ -184,7 +204,14 @@ pub fn detect_frame(
         return Detection::without_frame(Status::Empty, Vec::new());
     }
 
-    let gaps = runs(&gap_cols, ((0.01 * w as f64) as usize).max(4));
+    let min_width = ((0.01 * w as f64) as usize).max(4);
+    let nearly: Vec<bool> = mean
+        .iter()
+        .zip(&std)
+        .map(|(&m, &s)| m > base - BASE_MARGIN && s < NEARLY_EVEN_STD)
+        .collect();
+    let mut gaps = bridge(runs(&gap_cols, 1), &nearly, MAX_BREAK);
+    gaps.retain(|&(s, e)| e - s >= min_width);
     let center = w as f64 / 2.0;
 
     let Some(width) = expected_width_px else {
@@ -633,6 +660,24 @@ mod tests {
         assert_eq!(d.gaps, [(100, 140), (780, 900)]);
         assert_eq!(d.status, Status::Partial);
         assert!(close(d.offset_px, 140.0 + 350.0 - 512.0, 1.0));
+    }
+
+    #[test]
+    fn grain_and_a_speck_of_dust_do_not_cut_a_gap_in_two() {
+        // Seen in a live view: the gap's columns are close to too uneven, and from one
+        // picture to the next a few of them are. What is left of the gap next to the frame
+        // can then be too narrow to count, and the frame's edge is lost.
+        let mut img = strip_1024(&[(100, 140), (884, 924)]);
+        let mut rng = Rng::new(8);
+        img.fill(0..768, 127..132, |_| rng.normal(0.9, 0.03).clamp(0.0, 1.0));
+        let d = detect_frame(&img, Negative, Some(744.0), Some(40.0));
+        assert_eq!(d.gaps, [(100, 140), (884, 924)]);
+        assert_eq!(d.status, Status::Ok);
+        assert!(close(d.offset_px, 0.0, 1.0));
+        // a break that wide in a gap is not grain: picture, and the gap stays cut
+        img.fill(0..768, 120..132, |_| rng.normal(0.9, 0.03).clamp(0.0, 1.0));
+        let d = detect_frame(&img, Negative, Some(744.0), Some(40.0));
+        assert_eq!(d.gaps, [(100, 120), (884, 924)]);
     }
 
     #[test]
