@@ -21,6 +21,10 @@ pub const MAX_GAP_FRACTION: f64 = 0.15; // a gap is at most this share of the fr
 pub const LONE_GAP_RANGE: f64 = 0.15; // one gap alone is trusted only if it puts the frame this close to center
 pub const LONE_GAP_AGREEMENT: f64 = 0.02; // ...and other lone gaps agree with it to this share of the frame width
 pub const WIDE_RUN: f64 = 1.5; // a bright run wider than this many gap widths is a gap merged with clear picture
+// A bright run this close to the gap's width, with a frame's dense edge on one side, is the
+// gap: the frame on its other side starts there, however clear it is (measured on a real
+// roll: gaps of 41 px where the calibration said 43).
+pub const GAP_TOLERANCE: f64 = 0.25;
 pub const EDGE_PROBE: i64 = 4; // columns looked at just outside a run, to see what borders it
 // ...or up to this many columns further out: between a gap and the picture there can be a
 // soft fringe, as bright as the base but too uneven to be part of the run (measured in the
@@ -221,6 +225,9 @@ pub fn detect_frame(
         rows.count() as f64 / (r1 - r0) as f64 >= DENSE_SHARE
     };
     let (mut lefts, mut rights): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new()); // where this frame may start, and end
+    // The same, but not seen: worked out from the edge on the other side of a gap. Only
+    // ever good for a lone reading, and nothing is worked out from these in turn.
+    let (mut unseen_lefts, mut unseen_rights): (Vec<f64>, Vec<f64>) = (Vec::new(), Vec::new());
     for &(s, e) in &gaps {
         // Where dense picture borders a run, a frame ends or starts: this one. Or, if the
         // run is wider than any real gap (a gap merged with picture as clear as the base, or
@@ -257,6 +264,17 @@ pub fn detect_frame(
             lefts.push(x as f64);
             rights.extend(neighbour_gap.map(|gap| x as f64 - gap));
         }
+        // A frame's edge on one side only, and from it to the run's other end is a gap's
+        // width: the run is the gap, and the other frame's edge is at its other end, in
+        // picture too clear to show it.
+        let is_gap = |from: i64, to: i64| {
+            gap_px.is_some_and(|gap| ((to - from) as f64 - gap).abs() <= GAP_TOLERANCE * gap)
+        };
+        match (before, after) {
+            (Some(x), None) if is_gap(x, e) => unseen_lefts.push(e as f64),
+            (None, Some(x)) if is_gap(s, x) => unseen_rights.push(s as f64),
+            _ => {}
+        }
     }
 
     // Both edges, the right distance apart: a false edge inside the picture is skipped over.
@@ -283,12 +301,17 @@ pub fn detect_frame(
     // (the film was just moved by a frame, or lined up by hand). Several that disagree: no
     // telling.
     let (half, near) = (width / 2.0, LONE_GAP_RANGE * width);
-    let readings: Vec<f64> = lefts
-        .iter()
-        .map(|x0| x0 + half - center)
-        .chain(rights.iter().map(|x1| x1 - half - center))
-        .filter(|offset| offset.abs() <= near)
-        .collect();
+    let near_center = |lefts: &[f64], rights: &[f64]| -> Vec<f64> {
+        let lefts = lefts.iter().map(|x0| x0 + half - center);
+        let rights = rights.iter().map(|x1| x1 - half - center);
+        lefts
+            .chain(rights)
+            .filter(|offset| offset.abs() <= near)
+            .collect()
+    };
+    lefts.extend(unseen_lefts);
+    rights.extend(unseen_rights);
+    let readings = near_center(&lefts, &rights);
     let min = readings.iter().copied().fold(f64::INFINITY, f64::min);
     let max = readings.iter().copied().fold(f64::NEG_INFINITY, f64::max);
     if !readings.is_empty() && max - min <= LONE_GAP_AGREEMENT * width {
@@ -522,6 +545,70 @@ mod tests {
         assert_eq!(d.status, Status::Ok);
         assert!(close(d.offset_px, 0.0, 1.0));
         assert!(close(d.frame_width_px, 732.0, 1.0)); // the picture, without the fringe
+    }
+
+    /// A strip whose one gap is at 100..`gap_end`, and whose frame after it starts as clear
+    /// as the base: bright, but uneven like a picture, so not part of the bright run.
+    fn clear_start_after_gap(gap_end: usize) -> Gray {
+        let mut img = strip_1024(&[(100, gap_end as i64)]);
+        let mut rng = Rng::new(7);
+        img.fill(0..768, gap_end..gap_end + 60, |_| {
+            rng.normal(0.9, 0.04).clamp(0.0, 1.0)
+        });
+        img
+    }
+
+    #[test]
+    fn gap_wide_band_after_a_frame_s_dense_end_is_the_gap() {
+        // Seen on a real thin negative: the previous frame ends in dense picture, then comes
+        // a bright band as wide as a gap, then this frame, as clear as the base where it
+        // starts. The band is the gap: this frame starts where it stops.
+        let d = detect_frame(
+            &clear_start_after_gap(140),
+            Negative,
+            Some(700.0),
+            Some(40.0),
+        );
+        assert_eq!(d.gaps, [(100, 140)]);
+        assert_eq!(d.status, Status::Partial); // one edge, and not a seen one: never more
+        assert!(close(d.offset_px, 140.0 + 350.0 - 512.0, 1.0));
+        // without the gap's width in the calibration: no telling
+        let d = detect_frame(&clear_start_after_gap(140), Negative, Some(700.0), None);
+        assert_eq!(d.status, Status::None);
+    }
+
+    #[test]
+    fn band_that_is_not_a_gap_s_width_is_not_taken_for_the_gap() {
+        // Too wide for a gap, too narrow to be a gap merged with clear picture: a clear
+        // stripe in a picture, next to something dense.
+        let d = detect_frame(
+            &clear_start_after_gap(155),
+            Negative,
+            Some(700.0),
+            Some(40.0),
+        );
+        assert_eq!(d.gaps, [(100, 155)]);
+        assert_eq!(d.status, Status::None);
+        // and too narrow
+        let d = detect_frame(
+            &clear_start_after_gap(125),
+            Negative,
+            Some(700.0),
+            Some(40.0),
+        );
+        assert_eq!(d.gaps, [(100, 125)]);
+        assert_eq!(d.status, Status::None);
+    }
+
+    #[test]
+    fn gap_wide_band_with_no_dense_picture_beside_it_is_not_trusted() {
+        // The same band, but what is left of it is the window's edge, not a frame: nothing
+        // says it is a gap.
+        let mut img = clear_start_after_gap(140);
+        img.fill(0..768, 0..100, |_| 0.0);
+        let d = detect_frame(&img, Negative, Some(700.0), Some(40.0));
+        assert_eq!(d.gaps, [(100, 140)]);
+        assert_eq!(d.status, Status::None);
     }
 
     #[test]
