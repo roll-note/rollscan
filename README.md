@@ -39,7 +39,7 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | Frame detection and centering | Tuned on real 35mm negatives, thin ones included; slides and 120 film only in a simulated scanner |
 | A full roll scanned end to end | Not yet done |
 | 120 parts (film bed, frames, O-ring roller) | Designed, **not printed or tested** |
-| The app | Checked against a simulated scanner; **not yet run with the real camera and Arduino since it was rewritten in Rust** |
+| The app | Run with the real camera and Arduino on Arch Linux: calibration, Check framing and scans of a few frames. **Not run on Windows or macOS** |
 | Linux packages (`.deb`, AppImage) | Built; the `.deb` installed and opened on Debian 13 |
 | macOS app and Windows installer | Written, **never run** |
 
