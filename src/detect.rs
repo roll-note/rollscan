@@ -143,6 +143,22 @@ fn percentile(values: &[f32], q: f64) -> f32 {
     }) as f32
 }
 
+/// The bare base's level: that of the brightest columns, once the picture's thinnest bright
+/// lines are taken out (each column replaced by the median of the `FRINGE` around it). A
+/// camera sharpens its live view, and leaves a column or two brighter than anything on the
+/// film beside every sharp dark edge: those are not the base.
+fn base_level(mean: &[f32]) -> f32 {
+    const FRINGE: usize = 9;
+    let half = FRINGE / 2;
+    let smooth: Vec<f32> = (0..mean.len())
+        .map(|x| {
+            let around = &mean[x.saturating_sub(half)..(x + half + 1).min(mean.len())];
+            percentile(around, 50.0)
+        })
+        .collect();
+    percentile(&smooth, 99.0)
+}
+
 /// Runs of true columns: runs less than `MERGE` columns apart are joined, then runs
 /// narrower than `min_width` are dropped.
 fn runs(mask: &[bool], min_width: usize) -> Vec<(usize, usize)> {
@@ -193,7 +209,7 @@ pub fn detect_frame(
     let w = img.w;
     let expected_width_px = expected_width_px.filter(|&width| width != 0.0);
     let (mean, std) = profiles(img, polarity);
-    let base = percentile(&mean, 99.0);
+    let base = base_level(&mean);
     let gap_cols: Vec<bool> = mean
         .iter()
         .zip(&std)
@@ -745,6 +761,22 @@ mod tests {
         assert_eq!(film_height_px(&strip_1024(&[(100, 140)])), None);
         let img = through_a_window(strip_1024(&[(100, 140)]), 0, 648);
         assert_eq!(film_height_px(&img), None);
+    }
+
+    #[test]
+    fn bright_fringes_along_sharp_edges_are_not_the_base_level() {
+        // Seen in a live view: the camera sharpens what it shows, which leaves a column or
+        // two brighter than anything on the film beside every sharp dark edge (the window's,
+        // and each dense bar in the picture). Enough of them and the brightest columns of
+        // the picture are fringes: the bare base, a little darker, must still be found.
+        let mut img = strip_1024(&[(100, 140), (884, 924)]);
+        for x in (200..800).step_by(40) {
+            img.fill(0..768, x..x + 2, |_| 0.97);
+        }
+        let d = detect_frame(&img, Negative, Some(744.0), Some(40.0));
+        assert_eq!(d.gaps, [(100, 140), (884, 924)]);
+        assert_eq!(d.status, Status::Ok);
+        assert!(close(d.offset_px, 0.0, 1.0));
     }
 
     #[test]
