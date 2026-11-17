@@ -1,8 +1,12 @@
 # Frame detection and centering, in depth
 
 This is the long version of [How it works › Finding the frame](how-it-works.md#finding-the-frame).
-It follows one shot through the whole chain: from the camera's JPEG to "move the film 70
-steps forward", with the reasoning behind each threshold.
+It follows one picture through the whole chain: from what the camera sends to "move the
+film 70 steps forward", with the reasoning behind each threshold.
+
+The picture is a look through the camera's **live view** when it has one, and a real shot
+when it hasn't. Everything from section 3 on is the same for both; where the two differ,
+it is said.
 
 The code lives in three files:
 
@@ -10,10 +14,12 @@ The code lives in three files:
 |---|---|
 | [`detect.rs`](../src/detect.rs) | Looks at **one picture** and says where the frame is (`detect_frame`), or compares **two pictures** and says how far the film moved (`measure_shift`). Pure image analysis, no hardware. |
 | [`operations.rs`](../src/operations.rs) | `calibrate`: links pixels to motor steps. `annotate`: draws what the detector saw. |
-| [`centering.rs`](../src/centering.rs) | `center_frame`: the detect → move → detect loop. `scan_strip`: the whole strip, frame after frame. |
+| [`centering.rs`](../src/centering.rs) | `center_frame`: the detect → move → detect loop. `scan_strip`: the whole strip, frame after frame, and the check of each photo. |
+| [`camera.rs`](../src/camera.rs) | `frame_at_rest`: the film as the live view shows it once it has stopped moving. |
 
 The plots below come from running the real detector on synthetic shots (see
-[Reproducing the figures](#14-reproducing-the-figures)).
+[Reproducing the figures](#14-reproducing-the-figures)). They were drawn before the live
+view was used: where a figure says "shoot", read "look at the film".
 
 ---
 
@@ -35,10 +41,31 @@ means the frame is left of center, **positive** means right.
 
 ## 2. Getting a picture to analyse
 
-With a live view, the picture is the **mean of five live frames** taken once the film has
-stopped moving (`frame_at_rest()` in [`camera.rs`](../src/camera.rs)): 1024 px wide as the
-camera sends it, brightness only, values from 0.0 to 1.0. See
-[centering through the live view](how-it-works.md#centering-through-the-live-view).
+### Through the live view
+
+`frame_at_rest()` in [`camera.rs`](../src/camera.rs) reads the live view, about 20 frames
+a second on the X-T5, each 1024 px wide:
+
+1. **Let the first quarter of a second go by.** The camera shows what it saw a moment
+   ago, and the film has only just stopped.
+2. **Wait for the film to be at rest.** Each frame is compared with the one before
+   (`profile_change()` in [`detect.rs`](../src/detect.rs)): the largest change in a
+   column's mean brightness, once a change of the whole picture's brightness is taken out
+   (a lamp that flickers changes every column alike). Under **0.01**, nothing moved. Film
+   moving by half a pixel changes the columns at a frame's edge by a quarter of the edge's
+   contrast, far more than that.
+3. **Three frames at rest, then the mean of the next five.** Any frame that differs from
+   the one before starts the count again. The mean has less noise than a single frame,
+   so the frame's place is read more finely.
+
+If nothing comes to rest within **10 seconds**, or the live view stops, that is an error
+and the scan ends: film is never moved on a picture that can't be trusted.
+
+No shot is taken. The picture is brightness only, values from **0.0 (black) to 1.0
+(white)**, with the black bars the camera adds above and below a 3:2 picture; they are
+outside the rows the detector reads (section 4).
+
+### In a real shot
 
 Without one, and for the check of every shot that is kept, the picture is a **real
 shot**. `Gphoto2ShotCamera::preview()` in [`camera.rs`](../src/camera.rs), with
@@ -239,7 +266,7 @@ time what the rig loses between the motor and the film.
 The sign matters. Depending on how the camera is mounted, a positive motor move can push
 the picture left or right in the image. Keeping the sign means the scanner doesn't care.
 
-### Four shots, two distances
+### Four looks, two distances
 
 The obvious way is to shoot, move 200 steps, shoot again, and divide. On the prototype that
 reads **5% too low**, because every move loses a few steps at its start whatever its length:
@@ -249,9 +276,12 @@ while the motor is at rest the film relaxes, and the first steps only take that 
 So calibration moves **twice**, and uses the difference:
 
 1. forwards 100 steps, further than any play, so the film starts from a known state;
-2. shot A, forwards **200 steps**, shot B;
-3. forwards **600 steps**, shot C;
-4. backwards 200 steps, shot D; then the film is brought back to about where it started.
+2. picture A, forwards **200 steps**, picture B;
+3. forwards **600 steps**, picture C;
+4. backwards 200 steps, picture D; then the film is brought back to about where it started.
+
+Each picture is a look through the live view (section 2), so calibrating takes no shot.
+Without a live view, each is a real shot.
 
 ![The picture's shift against the steps sent, for 200 and 600 steps: the line through the two points gives the true scale and crosses zero at the steps lost; a line from zero through the first point alone is too flat](images/frame-detection/two-distances.png)
 
@@ -307,6 +337,14 @@ a frame of 758.
 `px_per_step = 0.491`, a 36 mm frame is `0.491 × 42.9 × 36 ≈ 758 px` wide in a 1024 px shot,
 and the 2 mm gap `≈ 42 px`.
 
+### Live view or shots: a calibration is used the way it was made
+
+The calibration file records what its pixels were measured in: `"source": "live"` or
+`"shot"`. A scan refuses a calibration of the other kind ("Calibrate again: the camera is
+now used with its live view"), because nothing guarantees that a live frame and a shot
+show the film at exactly the same scale. A file with no source was made in shots, before
+the live view was used.
+
 ---
 
 ## 10. Centering: closing the loop
@@ -320,9 +358,17 @@ and the 2 mm gap `≈ 42 px`.
 `px_per_step = 0.455` give `steps = round(32 / 0.455) = +70`.
 
 **Why a loop, and not one move?** The calibration is never perfect, the motor's gears have
-play, and the film can slip a little. Shooting again after each move checks the result,
+play, and the film can slip a little. Looking again after each move checks the result,
 and the next correction fixes what's left. It usually takes 0 or 1 correction. Four is
 the limit.
+
+Through the live view a look costs under a second and no shot. Without one, each look is a
+real shot, and the last one is the one that is kept.
+
+**Where the frame is wanted.** Normally in the middle: offset 0. When the photos are known
+to come out shifted from the live view (next section), the loop aims at the opposite of
+that shift, so that the *photo* is centered. Everything in the loop is then measured from
+that target instead of from 0.
 
 **Tolerance: 4 px.** In a 1024 px shot of a 36 mm frame, that's about 0.2 mm on the film.
 
@@ -352,8 +398,31 @@ the same way.
 
 ## 11. Over a whole strip
 
-`scan_strip()` repeats: advance one frame, `center_frame()`, shoot, and so on. Three
+`scan_strip()` repeats: advance one frame, `center_frame()`, shoot, and so on. Four
 more ideas sit on top of the detector.
+
+### Checking the photo (live view only)
+
+Through the live view, the frame is centered in one picture and photographed in another.
+The photo is what counts, so it is checked: the frame is looked for in its JPEG, scaled to
+1024 px, exactly as in section 2.
+
+- **The photo shows the frame with both edges (`ok`), more than 8 px off-center:** the
+  film is moved by what the photo shows, the photo is deleted and taken once more. The
+  log says "the photo came out +20 px off-center, taking it again". Once only: the second
+  photo is kept as it is.
+- **The photo doesn't show the frame clearly** (`partial`, `none`), or has no JPEG: it is
+  kept. The live view's answer stands.
+- **The frame was lined up by hand:** never corrected. It is shot where it was put.
+
+**Learning the shift.** Each checked photo also gives a number: where the photo shows the
+frame, minus where the live view showed it. `PhotoShift` keeps the last five and takes
+their **median**. The next frames are centered at minus that in the live view. So a camera
+whose photos come out 20 px from its live view costs one retake on the first frame of a
+roll, and none after.
+
+Without a live view there is nothing to check: the photo kept *is* the picture the frame
+was centered in.
 
 ### Learning the frame spacing (`PitchTracker`)
 
@@ -392,8 +461,10 @@ time in a row, it's the end of the strip and the scan stops.
 
 ## 12. Seeing what the detector saw
 
-The app's **Check framing** button (and `rollscan preview`) runs the detector on one
-shot and draws its findings with `annotate()`:
+With a live view, the app draws the detector's findings on every live frame, all the
+time: the same marks as below. The **Check framing** button looks once the film is at
+rest and writes the result in the activity list; without a live view it takes a shot and
+shows it. `rollscan preview` saves the picture with the findings drawn by `annotate()`:
 
 ![The annotated shot: red boxes for the gaps used, a faint box for a bright band not used, green lines for the frame edges and center, a white line for the image center](images/frame-detection/annotate.png)
 
@@ -421,6 +492,13 @@ table in step 5 usually says why.
 | `MASK_LEVEL` | 0.04 | detect | columns darker than this are the pressure-frame mask |
 | `MAX_OFFSET_PX` | 4 | centering | centered when within this many pixels |
 | `MAX_CORRECTIONS` | 4 | centering | corrections before giving up |
+| `RETAKE_PX` | 8 | centering | live view: a photo found further off-center than this is taken again |
+| `PhotoShift::WINDOW` | 5 | centering | live view: photos the shift between live view and photo is learned from |
+| `REST_CHANGE` | 0.01 | camera | two live frames differ by less than this: the film is at rest |
+| `REST_FRAMES` | 3 | camera | frames in a row that must show it at rest |
+| `AVERAGE_FRAMES` | 5 | camera | frames at rest averaged into the picture that is analysed |
+| `Rest::REAL.settle` | 0.25 s | camera | live frames let go by after a move, before looking |
+| `Rest::REAL.limit` | 10 s | camera | longest wait for the film to be seen at rest |
 | `MOSTLY_BARE` | 0.7 | centering | this share of bare film, frame not found: nothing here |
 | `BACKLASH` | 30 | arduino | overshoot steps for backwards moves, when the play wasn't measured (else 1.5 × the play) |
 | `TAKE_UP_STEPS` | 100 | arduino | calibration's first move forwards, longer than any play |
