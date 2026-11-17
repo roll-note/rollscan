@@ -12,8 +12,8 @@ The code lives in three files:
 
 | File | What it does |
 |---|---|
-| [`detect.rs`](../src/detect.rs) | Looks at **one picture** and says where the frame is (`detect_frame`), or compares **two pictures** and says how far the film moved (`measure_shift`). Pure image analysis, no hardware. |
-| [`operations.rs`](../src/operations.rs) | `calibrate`: links pixels to motor steps. `annotate`: draws what the detector saw. |
+| [`detect.rs`](../src/detect.rs) | Looks at **one picture** and says where the frame is (`detect_frame`, `detect_frame_with` when the film's base was measured), or compares **two pictures** and says how far the film moved (`measure_shift`). `measure_base`: the film's bare base, in a picture of it. Pure image analysis, no hardware. |
+| [`operations.rs`](../src/operations.rs) | `film_base`: measures the film's base before a calibration. `calibrate`: links pixels to motor steps. `annotate`: draws what the detector saw. |
 | [`centering.rs`](../src/centering.rs) | `center_frame`: the detect → move → detect loop. `scan_strip`: the whole strip, frame after frame, and the check of each photo. |
 | [`camera.rs`](../src/camera.rs) | `frame_at_rest`: the film as the live view shows it once it has stopped moving. |
 
@@ -144,6 +144,13 @@ one of three ways, from the surest to the least sure:
    9 columns are taken out (a camera's sharpening leaves bright fringes beside sharp dark
    edges, brighter than anything on the film).
 
+**For the guess, lines thinner than 9 columns are taken out first** (each column is replaced by the median
+of the 9 around it, for this one number only). A camera sharpens what its live view shows,
+and that leaves a column or two brighter than anything on the film beside every sharp dark
+edge: the window's sides, each dense bar in a picture. On a picture with many such edges
+those fringes were the brightest hundredth of the columns, the level came out 0.04 too
+high, and the real gaps were just too dark to count: no gap was found at all.
+
 ### The film's base, measured
 
 A guess from each picture goes wrong on a frame with no gap in view (the brightest part of
@@ -182,13 +189,6 @@ to 0.003 while it wasn't). So:
 
 The photos themselves are read without the measure: a photo's tones are not the live
 view's.
-
-**Lines thinner than 9 columns are taken out first** (each column is replaced by the median
-of the 9 around it, for this one number only). A camera sharpens what its live view shows,
-and that leaves a column or two brighter than anything on the film beside every sharp dark
-edge: the window's sides, each dense bar in a picture. On a picture with many such edges
-those fringes were the brightest hundredth of the columns, the level came out 0.04 too
-high, and the real gaps were just too dark to count: no gap was found at all.
 
 Then each column must pass **both** tests. Plotting every column of the shot above by its
 two numbers shows why one test alone isn't enough:
@@ -534,6 +534,15 @@ roll, and none after.
 Without a live view there is nothing to check: the photo kept *is* the picture the frame
 was centered in.
 
+### Learning the film's base (`BaseLearner`)
+
+When the base was not measured at the calibration, the scan learns it: after each frame
+found with **both** its edges, the gaps on either side of it are measured like a gap picked
+by hand (`learn_base()`), and the base the next frames are looked for with is the
+**median of the last five** such measures. A frame placed by one edge teaches nothing: it
+isn't sure enough. Until the first frame is found with both edges, the base is the guess
+of section 5. A base that was measured is never replaced by what is learned.
+
 ### Learning the frame spacing (`PitchTracker`)
 
 ![The advance starts at the nominal 1630 steps, then follows the median of the measured spacings, about 1650; a 2104-step outlier from a slip is ignored](images/frame-detection/pitch.png)
@@ -637,7 +646,8 @@ the Python the app was ported from, kept in [`reference/`](../reference/README.m
 synthetic strips from [`reference/tests/synth.py`](../reference/tests/synth.py). The code
 shown on this page is that Python too: it reads more easily than the loops of
 [`detect.rs`](../src/detect.rs), and [`tools/parity.py`](../tools/parity.py) checks that
-the two find the same thing. The script needs Python;
+the two find the same thing. (The Python has no measured base: it is the detector as it
+guesses the base from each picture, and that is what the check compares.) The script needs Python;
 [uv](https://docs.astral.sh/uv/) fetches what it imports:
 
 ```sh

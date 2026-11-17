@@ -256,12 +256,16 @@ film is at rest and writes where it found the frame in the activity list. A cali
 belongs to one format and one film: the app tells you when what you picked needs a new
 one.
 
-From the command line, the same thing is:
+From the command line, the calibration's second step alone is:
 
 ```bash
 rollscan calibrate
 rollscan preview
 ```
+
+The command line doesn't measure the film's base or record which roll the calibration is
+for: the app asks for a calibration of its own before it scans. `rollscan scan` uses the
+one made here, and guesses the base from each picture.
 
 `calibrate` looks at the film four times (through the live view, without taking a
 picture, when the camera has one): it moves the film 200 steps, then 600 more, then 200 back.
