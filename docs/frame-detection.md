@@ -35,9 +35,13 @@ means the frame is left of center, **positive** means right.
 
 ## 2. Getting a picture to analyse
 
-The camera takes a **real shot**: the live view is shown in the app, but frames aren't
-centered from it yet (see [why not live view](how-it-works.md#shooting-why-not-live-view)).
-`Gphoto2ShotCamera::preview()` in [`camera.rs`](../src/camera.rs), with
+With a live view, the picture is the **mean of five live frames** taken once the film has
+stopped moving (`frame_at_rest()` in [`camera.rs`](../src/camera.rs)): 1024 px wide as the
+camera sends it, brightness only, values from 0.0 to 1.0. See
+[centering through the live view](how-it-works.md#centering-through-the-live-view).
+
+Without one, and for the check of every shot that is kept, the picture is a **real
+shot**. `Gphoto2ShotCamera::preview()` in [`camera.rs`](../src/camera.rs), with
 [`image.rs`](../src/image.rs), then:
 
 1. reads the JPEG's brightness only, and averages it in blocks of 2×2, 4×4 or 8×8 pixels

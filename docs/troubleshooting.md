@@ -72,12 +72,26 @@ over USB.
 ### The app shows no live view
 
 When the camera gives no live view, the app says so in the activity list ("Live view not
-available") and works without it: Check framing takes a real shot and shows that.
+available") and works without it: frames are centered from real shots, and Check framing
+takes one and shows it.
 
 If the live view stops while the app is running, press **Refresh**. If it doesn't come
 back, unplug the camera for a few seconds: a shot left in the camera's memory blocks its
 live view, and unplugging empties that memory. See
 [how it works](how-it-works.md#shooting-why-not-live-view).
+
+### "Calibrate again: the camera is now used with its live view"
+
+A calibration is measured either through the live view or in real shots, and is only
+used the way it was made. Calibrating again takes a minute. You see this once after
+updating to a version with the live view, and again if the camera stops giving one.
+
+### "The picture in the live view never came to rest"
+
+Before looking at the film, the scanner waits for the live view to stop changing. If
+something in the picture keeps moving or flickering for ten seconds (a lamp that
+flickers, a strip that is still curling, a hand in the way), it gives up. Check the light
+and the film, then try again.
 
 ### "The camera refused to take the picture"
 

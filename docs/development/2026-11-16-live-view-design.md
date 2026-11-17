@@ -1,6 +1,12 @@
 # Live view: seeing the film, and centering from it
 
-Design, 2026-11-16. Status: waiting for approval.
+Design, 2026-11-16. Approved 2026-11-16.
+
+Built so far: the live view in the app (sections 1, 2, 6), and centering and calibrating
+through it at rest, with every photo checked (section 4, steps 2 to 4, and the `source`
+of section 5). Instead of measuring the difference between the live view and the photos
+at calibration, the scan learns it from the photos it takes. Not built: recording, the
+tracker of section 3, and what depends on it (the slip check).
 
 ## Intent
 

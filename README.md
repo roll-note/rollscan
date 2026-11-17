@@ -34,6 +34,7 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | Electronics and firmware (stepper, servo, buttons) | Built and tested |
 | Camera control on a Fujifilm X-T5 (tethered over USB, from Arch Linux) | Tested |
 | Live view in the app on the X-T5 (about 20 frames a second, back after every shot) | Tested with the camera alone; **not yet during a scan** |
+| Centering and calibrating through the live view, with every photo checked | Tested in a simulated scanner; **not yet run on the real one** |
 | Frame detection and centering | Tested in a simulated scanner; not yet tuned on real negatives |
 | A full roll scanned end to end | Not yet done |
 | 120 parts (film bed, frames, O-ring roller) | Designed, **not printed or tested** |
