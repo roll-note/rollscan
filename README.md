@@ -33,9 +33,9 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | Deck, legs, 35mm film bed, 35mm pressure frame, 35mm sprocket | Printed and assembled |
 | Electronics and firmware (stepper, servo, buttons) | Built and tested |
 | Camera control on a Fujifilm X-T5 (tethered over USB, from Arch Linux) | Tested |
-| Live view in the app on the X-T5 (about 20 frames a second, back after every shot) | Tested with the camera alone; **not yet during a scan** |
-| Centering and calibrating through the live view, with every photo checked | Tested in a simulated scanner; **not yet run on the real one** |
-| Frame detection and centering | Tested in a simulated scanner; not yet tuned on real negatives |
+| Live view in the app on the X-T5 (about 20 frames a second, back after every shot) | Tested, during scans too |
+| Centering and calibrating through the live view, with every photo checked | Run on the real scanner (X-T5, 35mm negatives), a few frames at a time |
+| Frame detection and centering | Tuned on real 35mm negatives, thin ones included; slides and 120 film only in a simulated scanner |
 | A full roll scanned end to end | Not yet done |
 | 120 parts (film bed, frames, O-ring roller) | Designed, **not printed or tested** |
 | The app | Checked against a simulated scanner; **not yet run with the real camera and Arduino since it was rewritten in Rust** |

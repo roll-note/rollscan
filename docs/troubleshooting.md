@@ -118,7 +118,9 @@ least a few pixels wide and tall. With no bare film to show, press **Skip**.
 Before looking at the film, the scanner waits for the live view to stop changing. If
 something in the picture keeps moving or flickering for ten seconds (a lamp that
 flickers, a strip that is still curling, a hand in the way), it gives up. Check the light
-and the film, then try again.
+and the film, then try again. A room that shakes the camera a little is allowed for (a
+tenth of a pixel from one frame to the next is normal); a camera that visibly wobbles on
+its mount is not: tighten it.
 
 ### "The camera refused to take the picture"
 

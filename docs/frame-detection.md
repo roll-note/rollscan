@@ -128,7 +128,7 @@ for a gap:
 ## 5. Which columns are gap columns?
 
 ```python
-base     = np.percentile(mean, 99)                 # brightness of bare film
+base     = np.percentile(median_of_9(mean), 99)    # brightness of bare film
 gap_cols = (mean > base - 0.04) & (std < 0.02)     # bright enough AND even enough
 ```
 
@@ -183,6 +183,13 @@ to 0.003 while it wasn't). So:
 The photos themselves are read without the measure: a photo's tones are not the live
 view's.
 
+**Lines thinner than 9 columns are taken out first** (each column is replaced by the median
+of the 9 around it, for this one number only). A camera sharpens what its live view shows,
+and that leaves a column or two brighter than anything on the film beside every sharp dark
+edge: the window's sides, each dense bar in a picture. On a picture with many such edges
+those fringes were the brightest hundredth of the columns, the level came out 0.04 too
+high, and the real gaps were just too dark to count: no gap was found at all.
+
 Then each column must pass **both** tests. Plotting every column of the shot above by its
 two numbers shows why one test alone isn't enough:
 
@@ -199,13 +206,18 @@ two numbers shows why one test alone isn't enough:
 
 ## 6. From gap columns to gaps
 
-`gap_cols` is a row of 1024 true/false values. `_runs()` turns it into a list of
-`(start, end)` ranges, in two clean-up passes:
+`gap_cols` is a row of 1024 true/false values. `_runs()` and `_bridge()` turn it into a
+list of `(start, end)` ranges, in three clean-up passes:
 
 ![Three rows of cells: the raw gap columns, then a 2-px hole filled, then a 4-px speck dropped, leaving two gaps](images/frame-detection/runs.png)
 
 1. **Holes narrower than 3 px are filled.** One noisy column shouldn't split a gap in two.
-2. **Runs narrower than max(4 px, 1% of the width)** (10 px at 1024) are dropped. That's
+2. **A break of at most 6 px is bridged when it is grain, not picture**: every column in it
+   as bright as the base, and no more uneven than **0.04** (twice the limit for a gap
+   column). In a live view the bare base sits close to the 0.02 limit (0.015, some columns
+   0.03), and a speck of dust on it pushes a few columns over: from one frame to the next
+   a gap was cut in two, and its edge lost. (The figure shows passes 1 and 3.)
+3. **Runs narrower than max(4 px, 1% of the width)** (10 px at 1024) are dropped. That's
    a speck of dust or a bright scratch, not a gap.
 
 **Empty check:** if **90%** or more of the columns are gap columns, there's no film in
@@ -232,7 +244,10 @@ gets denser.
 
 So for each end of each run, the detector looks at the **4 columns just outside it** and
 counts in how many rows the picture is dense there (darker than the base by more than
-0.04). A frame's edge is a straight line from top to bottom: wherever the picture next to
+0.04). If they aren't, it looks **up to 8 columns further out**: between a gap and the
+picture a live view shows a soft fringe, 3 to 8 columns as bright as the base but too
+uneven to belong to the run, and the dense picture starts right after it. The edge is put
+at the first dense column found, not at the run's end. A frame's edge is a straight line from top to bottom: wherever the picture next to
 it has any density, it shows. Measured on real thin negatives, a frame edge is dense in
 **60 to 100%** of the rows, and the fading end of a clear band in **35% or less**. The limit
 is **50%**.
@@ -251,6 +266,18 @@ Two more rules:
 
 That gives two lists: places where this frame may **start**, and places where it may
 **end**.
+
+Two kinds of edges are told apart from those, for the case where only one side can be
+used (section 8):
+
+- **A gap seen from both sides**: dense picture on both sides of a run, a gap's width apart
+  (within 25%). Nothing in a picture looks like that from top to bottom: its two edges are
+  the surest there are.
+- **An edge that is not seen**: dense picture on one side of a run only, and from that edge
+  to the run's other end is a gap's width (within 25%). The run is then the gap, and the
+  other frame starts (or ends) at its other end, in picture too clear to show it. This is
+  the thin negative whose frame begins as clear as the base, next to a neighbour that
+  doesn't.
 
 ### Both edges: status `ok`
 
@@ -293,6 +320,15 @@ likely a false edge.
 
 **The readings must agree.** If several believable readings differ by more than **2%** of
 the frame width, nobody can tell which is right.
+
+**Except that a gap seen from both sides is believed over the rest.** When one of its two
+edges gives a believable reading, the other readings are not asked: an edge inside a
+picture (where it turns as clear as the base, say) can look like a frame's end and point
+somewhere else, and used to veto the one reading that was right.
+
+**An edge that is not seen only ever counts here**, as one reading among the others: it is
+never paired with another edge to call a frame `ok`, and nothing is worked out from it in
+turn.
 
 If it passes: status `partial` (the average of the readings). If not: status `none`. The
 scan then asks you to line the frame up instead of moving film on a guess. On a very thin
