@@ -806,6 +806,7 @@ const room = {
   base: null,      // { area, from, rgb }: drawn on the negative `from`, measured as `rgb`
   frame: null,     // [x0, x1, y0, y1] in the RAW file's pixels, the same for every negative
   converted: new Set(), // the ids of the negatives shown as positives: the others as shot
+  cropView: false, // show only the frame, when there is one
   adjust: new Map(), // what is changed on each negative's positive: id -> { black, white, ... }
   picture: null,   // what is shown of the current negative
   report: null,    // what its conversion found, when it is shown converted
@@ -818,6 +819,7 @@ let developTimer = null;
 
 const ADJUSTS = [...document.querySelectorAll("input[data-adjust]")];
 const currentNegative = () => room.negatives.find((n) => n.id === room.current) || null;
+const showsCrop = () => room.cropView && !!room.frame;
 const drawKind = () => document.querySelector("input[name=draw]:checked").value;
 
 function setMode(next) {
@@ -868,13 +870,22 @@ function drawPositive() {
   canvas.hidden = !picture || !negative;
   $("positive-empty").hidden = !canvas.hidden || room.current != null;
   if (canvas.hidden) return;
-  if (canvas.width !== picture.width || canvas.height !== picture.height) {
-    canvas.width = picture.width;
-    canvas.height = picture.height;
+  const scale = picture.width / negative.w;
+  // only the frame, when that is asked for and there is one: nothing is drawn on it then
+  const cropped = showsCrop();
+  canvas.classList.toggle("is-drawable", !cropped);
+  if (cropped) canvas.style.cursor = "";
+  const [sx, sy, sw, sh] = cropped
+    ? [Math.floor(room.frame[0] * scale), Math.floor(room.frame[2] * scale),
+      Math.max(1, Math.round((room.frame[1] - room.frame[0]) * scale)), Math.max(1, Math.round((room.frame[3] - room.frame[2]) * scale))]
+    : [0, 0, picture.width, picture.height];
+  if (canvas.width !== sw || canvas.height !== sh) {
+    canvas.width = sw;
+    canvas.height = sh;
   }
   const ctx = canvas.getContext("2d");
-  ctx.drawImage(picture, 0, 0);
-  const scale = picture.width / negative.w;
+  ctx.drawImage(picture, sx, sy, sw, sh, 0, 0, sw, sh);
+  if (cropped) return;
   const outline = (area, color, dashed) => {
     const [x0, x1, y0, y1] = area.map((v) => v * scale);
     ctx.lineWidth = Math.max(2, picture.width / 600);
@@ -918,7 +929,11 @@ function renderRoom() {
 
   $("draw-step").hidden = !negative;
   const from = room.base && room.negatives.find((n) => n.id === room.base.from);
-  $("draw-text").textContent = drawKind() === "base"
+  $("crop-view").disabled = !room.frame;
+  $("crop-view").checked = showsCrop();
+  $("draw-text").textContent = showsCrop()
+    ? "Only the frame is shown. Switch off Crop to the frame, On the screen, to draw on the picture or to move what is drawn."
+    : drawKind() === "base"
     ? "Click on bare film, in a gap between two frames or on the rebate, or drag a rectangle there: bare film and nothing else. "
       + "It is measured once and serves for every negative here, so they must be of the same film. "
       + (room.base
@@ -1227,13 +1242,13 @@ function drawTo(e) {
 }
 
 $("positive").addEventListener("pointerdown", (e) => {
-  if (!currentNegative() || room.busy || e.button !== 0) return;
+  if (!currentNegative() || room.busy || e.button !== 0 || showsCrop()) return;
   $("positive").setPointerCapture(e.pointerId);
   roomDrawing = { kind: drawKind(), from: negativeXY(e), area: null, grip: gripAt(e) };
 });
 $("positive").addEventListener("pointermove", (e) => {
   if (roomDrawing) drawTo(e);
-  else if (currentNegative()) $("positive").style.cursor = room.busy ? "" : gripCursor(gripAt(e));
+  else if (currentNegative()) $("positive").style.cursor = room.busy || showsCrop() ? "" : gripCursor(gripAt(e));
 });
 $("positive").addEventListener("pointerup", (e) => {
   if (!roomDrawing) return;
@@ -1301,6 +1316,11 @@ for (const slider of ADJUSTS) {
   typed.addEventListener("blur", renderRoom);
   document.querySelector(`[data-adjust-reset="${key}"]`).addEventListener("click", () => adjustTo(key, 0));
 }
+$("crop-view").addEventListener("change", (e) => {
+  room.cropView = e.target.checked;
+  renderRoom();
+  drawPositive();
+});
 $("adj-reset").addEventListener("click", () => {
   room.adjust.delete(room.current);
   renderRoom();
