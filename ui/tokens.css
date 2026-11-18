@@ -1,9 +1,9 @@
-/* Hallmark · tokens · route: custom (tuned) · vibe: "soft, utilitarian, warm stone dark"
- * The dark palette of Rollnote (rollnote-front/src/lib/styles/_tokens.scss), with its ember
- * accent swapped for blue: Rollscan is the same family, told apart by one colour.
- * paper: #1c1917 · accent: #60a5fa
+/* Hallmark · tokens · route: custom (tuned) · vibe: "soft, utilitarian, neutral darkroom grey"
+ * Neutral greys, so nothing on the page tints the picture, and one accent: blue, where
+ * Rollnote has ember. Rollscan is the same family, told apart by one colour.
+ * paper: #171717 · accent: #60a5fa
  * display + body: Geist · outlier: Geist Mono (frame counter, folder path)
- * axes: dark / grotesk-sans / warm
+ * axes: dark / grotesk-sans / neutral
  */
 @font-face {
   font-family: "Geist";
@@ -21,30 +21,32 @@
 :root {
   color-scheme: dark;
 
-  /* Rollnote's stone neutrals. The steps between its named colours are ours. */
-  --color-viewer:     #0c0a09;   /* Rollnote bg */
-  --color-paper:      #141211;
-  --color-paper-2:    #1c1917;   /* Rollnote surface */
-  --color-paper-3:    #292524;   /* Rollnote surface-pressed */
-  --color-paper-4:    #36312f;
-  --color-rule:       #57534e;
-  --color-rule-2:     #292524;   /* Rollnote border */
-  --color-ink:        #fafaf9;   /* Rollnote text */
-  --color-ink-2:      #d6d3d1;
-  --color-muted:      #a8a29e;   /* Rollnote text-muted */
+  /* neutral greys: no warm or cool cast next to a picture being judged */
+  --color-viewer:     #0a0a0a;
+  --color-paper:      #111111;
+  --color-paper-2:    #171717;
+  --color-paper-3:    #222222;
+  --color-paper-4:    #2e2e2e;
+  --color-rule:       #474747;
+  --color-rule-2:     #262626;
+  --color-ink:        #fafafa;
+  --color-ink-2:      #d4d4d4;
+  --color-muted:      #a1a1a1;
 
-  /* one accent: blue, where Rollnote has ember. Start scan, progress, focus. Nothing else. */
-  --color-accent:     #60a5fa;
-  --color-accent-hi:  #93c5fd;
-  --color-accent-ink: #0c0a09;
-  --color-focus:      #93c5fd;
+  /* one accent, blue: the main action, what is selected, progress, focus */
+  --color-accent:      #60a5fa;
+  --color-accent-hi:   #93c5fd;
+  --color-accent-ink:  #0a0a0a;
+  --color-accent-bg:   rgb(96 165 250 / 0.14);
+  --color-accent-rule: rgb(96 165 250 / 0.5);
+  --color-focus:       #93c5fd;
 
-  /* states, always paired with an icon and words: Rollnote's */
-  --color-ok:         #9aa86a;
-  --color-danger:     #f07866;
-  --color-danger-bg:  #2c1512;
-  --color-warn:       #f59e0b;
-  --color-warn-bg:    #2a1a07;
+  /* states, always paired with an icon and words */
+  --color-ok:         #7cc48d;
+  --color-danger:     #f47c6c;
+  --color-danger-bg:  rgb(244 124 108 / 0.12);
+  --color-warn:       #f5b13d;
+  --color-warn-bg:    rgb(245 177 61 / 0.12);
   --color-scrim:      rgb(0 0 0 / 0.6);
 
   --font-body: "Geist", ui-sans-serif, sans-serif;

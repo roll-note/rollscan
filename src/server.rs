@@ -13,19 +13,21 @@ use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime};
 
 use axum::body::Body;
-use axum::extract::{Query, Request, State};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path as InPath, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, watch};
 
+use crate::darkroom::{Darkroom, Recipe};
 use crate::session::{Devices, Refused, Session, iso_utc};
 use crate::settings::{SettingsStore, config_dir, expand_user, home, is_wsl};
-use crate::{Error, folders, process};
+use crate::{Error, folders, process, raw};
 
 pub const HOST: Ipv4Addr = Ipv4Addr::LOCALHOST;
 pub const ALLOWED_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
@@ -35,6 +37,8 @@ pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 const QUIT_DELAY: Duration = Duration::from_millis(300); // let the answer reach the page first
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 const MAX_POLL: f64 = 30.0;
+/// The biggest RAW file the page may hand over to convert.
+const MAX_RAW: usize = 512 * 1024 * 1024;
 
 /// The page, built into the program.
 const PAGE: [(&str, &str, &[u8]); 7] = [
@@ -129,6 +133,7 @@ struct App {
     shell: Shell,
     log: Arc<Log>,
     wsl: bool,
+    darkroom: Arc<Darkroom>,
 }
 
 /// What surrounds the page: the app's window, or nothing when the page is in a browser.
@@ -268,10 +273,11 @@ async fn set_port(State(app): State<App>, Json(body): Json<Value>) -> Response {
 
 async fn move_film(State(app): State<App>, Json(body): Json<Value>) -> Response {
     app.act(move |session| {
-        session.move_film(
-            body["size"].as_str().unwrap_or(""),
-            body["direction"].as_i64().unwrap_or(0),
-        )
+        let direction = body["direction"].as_i64().unwrap_or(0);
+        match body["mm"].as_f64() {
+            Some(mm) => session.move_film_mm(mm, direction),
+            None => session.move_film(body["size"].as_str().unwrap_or(""), direction),
+        }
     })
     .await
 }
@@ -452,6 +458,105 @@ async fn open_folder(State(app): State<App>) -> Response {
     .await
 }
 
+#[derive(Deserialize)]
+struct Named {
+    name: Option<String>,
+}
+
+/// A RAW file to convert: its content is the request's, its name is in the address.
+async fn add_negative(
+    State(app): State<App>,
+    Query(query): Query<Named>,
+    content: Bytes,
+) -> Response {
+    app.answer(move |app| {
+        Ok(app
+            .darkroom
+            .add(query.name.as_deref().unwrap_or(""), &content)?)
+    })
+    .await
+}
+
+/// `{"path": "..."}`: a RAW file dropped on the app's window, read where it lies.
+async fn add_negative_at(State(app): State<App>, Json(body): Json<Value>) -> Response {
+    app.answer(move |app| {
+        let path = body["path"]
+            .as_str()
+            .ok_or_else(|| Error::Invalid("path: where the file is".into()))?;
+        Ok(app.darkroom.add_path(&app.local_path(path)?)?)
+    })
+    .await
+}
+
+async fn remove_negative(State(app): State<App>, InPath(id): InPath<u64>) -> Response {
+    app.answer(move |app| Ok(app.darkroom.remove(id)?)).await
+}
+
+/// The negative as it was shot, small: a JPEG.
+async fn show_negative(State(app): State<App>, InPath(id): InPath<u64>) -> Response {
+    let work = app.clone();
+    match tokio::task::spawn_blocking(move || work.darkroom.negative_jpeg(id)).await {
+        Ok(Ok(jpeg)) => (
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            jpeg,
+        )
+            .into_response(),
+        Ok(Err(e)) => app.refusal(e.into()),
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something went wrong in the app",
+        ),
+    }
+}
+
+/// The positive as the recipe makes it, small: a JPEG, with what the conversion found in
+/// the `X-Report` header.
+async fn preview_negative(
+    State(app): State<App>,
+    InPath(id): InPath<u64>,
+    Json(recipe): Json<Recipe>,
+) -> Response {
+    let work = app.clone();
+    let done = tokio::task::spawn_blocking(move || work.darkroom.preview(id, &recipe)).await;
+    match done {
+        Ok(Ok((jpeg, report))) => {
+            let report = HeaderValue::from_str(&report.to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("{}"));
+            let mut response = (
+                [
+                    (header::CONTENT_TYPE, "image/jpeg"),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                jpeg,
+            )
+                .into_response();
+            response.headers_mut().insert("X-Report", report);
+            response
+        }
+        Ok(Err(e)) => app.refusal(e.into()),
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something went wrong in the app",
+        ),
+    }
+}
+
+/// Converts the whole file and saves the positive where the scans go.
+async fn save_negative(
+    State(app): State<App>,
+    InPath(id): InPath<u64>,
+    Json(recipe): Json<Recipe>,
+) -> Response {
+    app.answer(move |app| {
+        let folder = expand_user(&app.session.store.load().out_dir);
+        Ok(app.darkroom.save(id, &recipe, Path::new(&folder))?)
+    })
+    .await
+}
+
 async fn quit(State(app): State<App>) -> Response {
     if !app.session.quit_allowed() {
         return error(StatusCode::CONFLICT, "Stop the scan first");
@@ -490,6 +595,10 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
         shell,
         log,
         wsl: is_wsl(),
+        darkroom: Arc::new(Darkroom::new(
+            std::env::temp_dir().join(format!("rollscan-negatives-{}", std::process::id())),
+            raw::load,
+        )),
     };
     let start = |operation: &'static str| {
         post(move |State(app): State<App>| app.act(move |session| session.start(operation)))
@@ -533,6 +642,17 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
         .route("/api/events", get(events))
         .route("/api/folders", get(list_folders).post(create_folder))
         .route("/api/open-folder", post(open_folder))
+        .route(
+            "/api/negatives",
+            get(|State(app): State<App>| async move { Json(app.darkroom.list()) })
+                .post(add_negative)
+                .layer(DefaultBodyLimit::max(MAX_RAW)),
+        )
+        .route("/api/negatives/path", post(add_negative_at))
+        .route("/api/negatives/{id}", delete(remove_negative))
+        .route("/api/negatives/{id}/negative.jpg", get(show_negative))
+        .route("/api/negatives/{id}/preview", post(preview_negative))
+        .route("/api/negatives/{id}/save", post(save_negative))
         .route("/api/quit", post(quit))
         .route("/api/show", post(show))
         .fallback(get(page))
@@ -943,6 +1063,53 @@ mod tests {
     }
 
     #[test]
+    fn negatives_are_taken_in_through_the_page_and_refused_when_they_are_not_raw_files() {
+        let (client, _) = client();
+        assert_eq!(client.get("/api/negatives").json(), json!([]));
+        // whatever is sent is the file: this one is no RAW file
+        let refused = client.post_json("/api/negatives?name=notes.raf", json!({ "not": "raw" }));
+        assert_eq!(refused.status, 400);
+        let why = refused.json()["error"].as_str().unwrap().to_string();
+        assert!(
+            why.starts_with("Can't read notes.raf as a RAW file"),
+            "{why}"
+        );
+        let nowhere = client.post_json("/api/negatives/path", json!({ "path": "/no/such.RAF" }));
+        assert_eq!(nowhere.status, 400);
+        assert!(
+            nowhere.json()["error"]
+                .as_str()
+                .unwrap()
+                .contains("such.RAF")
+        );
+        assert_eq!(
+            client.post_json("/api/negatives/path", json!({})).status,
+            400
+        );
+        assert_eq!(client.get("/api/negatives").json(), json!([]));
+        for (method, path) in [
+            (Method::POST, "/api/negatives/7/preview"),
+            (Method::POST, "/api/negatives/7/save"),
+        ] {
+            let gone = client.send(method, path, Some(json!({ "clip": 0.1 })), &[]);
+            assert_eq!(gone.status, 400, "{path}");
+            assert!(
+                gone.json()["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("add its file again")
+            );
+        }
+        assert_eq!(client.get("/api/negatives/7/negative.jpg").status, 400);
+        assert_eq!(
+            client
+                .send(Method::DELETE, "/api/negatives/7", None, &[])
+                .status,
+            400
+        );
+    }
+
+    #[test]
     fn transport_test_without_camera() {
         let (client, rig) = client_without_camera();
         assert_eq!(client.post("/api/transport-test").status, 200);
@@ -1068,6 +1235,19 @@ mod tests {
             200
         );
         assert_eq!(rig.state().moves, [-50, 30]); // 20 back: further back, then forwards again
+        assert_eq!(
+            client
+                .post_json("/api/move", json!({ "mm": 2, "direction": 1 }))
+                .status,
+            200
+        );
+        assert_eq!(rig.state().moves, [-50, 30, 86]);
+        assert_eq!(
+            client
+                .post_json("/api/move", json!({ "mm": -2, "direction": 1 }))
+                .status,
+            409
+        );
         assert_eq!(
             client
                 .post_json("/api/move", json!({ "size": "huge", "direction": 1 }))

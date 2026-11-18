@@ -129,7 +129,7 @@ Something not working? See [troubleshooting](docs/troubleshooting.md).
 | [`ui/`](ui/) | The app's page |
 | [`packaging/`](packaging/), [`icons/`](icons/) | What goes into the installable packages |
 | [`reference/`](reference/), [`tools/`](tools/) | The Python the app was ported from, and the check that both find the same frames |
-| [`docs/`](docs/) | Build guide, installation, how it works, troubleshooting |
+| [`docs/`](docs/) | Build guide, installation, how it works, negative conversion, troubleshooting |
 
 ## License
 

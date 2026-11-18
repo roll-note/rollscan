@@ -10,12 +10,10 @@
 </head>
 <body>
 <svg class="sprite" aria-hidden="true">
-  <symbol id="i-back-big" viewBox="0 0 24 24"><path d="M11 17l-5-5 5-5M18 17l-5-5 5-5"/></symbol>
   <symbol id="i-back-frame" viewBox="0 0 24 24"><path d="M6 6v12M17 17l-5-5 5-5"/></symbol>
   <symbol id="i-fwd-frame" viewBox="0 0 24 24"><path d="M18 6v12M7 17l5-5-5-5"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
   <symbol id="i-fwd" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></symbol>
-  <symbol id="i-fwd-big" viewBox="0 0 24 24"><path d="M13 17l5-5-5-5M6 17l5-5-5-5"/></symbol>
   <symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></symbol>
   <symbol id="i-scanner" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 5v14M17 5v14M2 9h5M2 15h5M17 9h5M17 15h5"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></symbol>
@@ -28,12 +26,25 @@
   <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
   <symbol id="i-shot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/></symbol>
   <symbol id="i-up" viewBox="0 0 24 24"><path d="M18 15l-6-6-6 6"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 24 24"><path d="M10.3 3.9 2.4 17.5A2 2 0 0 0 4.1 20.5h15.8a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+  <symbol id="i-spinner" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
 </svg>
 
 <a class="skip" href="#viewer">Skip to the picture</a>
 
 <header class="bar">
-  <span class="wordmark">Rollscan</span>
+  <span class="wordmark"><span class="wordmark-mark" aria-hidden="true"></span>Rollscan</span>
+  <div class="segmented modes" role="radiogroup" aria-label="What to do">
+    <label><input type="radio" name="mode" value="scan" checked><span>Scan</span></label>
+    <label><input type="radio" name="mode" value="convert"><span>Convert</span></label>
+  </div>
   <div class="devices" aria-label="Connections">
     <span class="device" id="camera-status">
       <svg aria-hidden="true" class="icon"><use href="#i-camera"/></svg>
@@ -49,12 +60,15 @@
       <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg><span>Refresh</span>
     </button>
   </div>
+  <button type="button" id="show-shortcuts" class="btn btn-quiet" title="Keyboard shortcuts (?)">
+    <svg aria-hidden="true" class="icon"><use href="#i-keyboard"/></svg><span>Shortcuts</span>
+  </button>
   <button type="button" id="quit" class="btn btn-quiet" title="Closing the tab doesn't stop the app. Quit releases the camera and the scanner.">
     <svg aria-hidden="true" class="icon"><use href="#i-power"/></svg><span>Quit</span>
   </button>
 </header>
 
-<div class="shell">
+<div class="shell" id="scan-view">
   <!-- left: what you're scanning, and where it goes -->
   <form class="panel panel-left" id="settings" autocomplete="off">
     <section class="group" aria-labelledby="g-film">
@@ -77,6 +91,10 @@
       <label class="field">Name
         <input name="name" id="name" required>
       </label>
+      <label class="field"><span>File name <span class="optional">(optional)</span></span>
+        <input name="file_name" id="file-name" aria-describedby="file-example">
+      </label>
+      <p class="hint" id="file-example"></p>
       <div class="field">
         <span id="folder-label">Saved in</span>
         <div class="folder">
@@ -97,7 +115,6 @@
           <input name="start" id="start" type="number" min="1" inputmode="numeric" required>
         </label>
       </div>
-      <p class="hint" id="file-example"></p>
     </section>
 
     <details class="group setup" id="setup">
@@ -114,17 +131,35 @@
 
   <!-- centre: the picture, and the film controls right under it -->
   <main class="stage" id="viewer" tabindex="-1">
-    <div class="canvas">
-      <img id="shot" alt="The latest shot, with the gaps between frames outlined and the frame's center marked" hidden>
-      <canvas id="live" role="img" aria-label="What the camera sees, live, with the gaps between frames outlined and the frame's center marked" hidden></canvas>
+    <div class="canvas" id="canvas">
+      <div class="zoom" id="zoom">
+        <img id="shot" alt="The latest shot, with the gaps between frames outlined and the frame's center marked" draggable="false" hidden>
+        <canvas id="live" role="img" aria-label="What the camera sees, live, with the gaps between frames outlined and the frame's center marked" hidden></canvas>
+      </div>
       <p class="live-note" id="live-note" role="status" hidden></p>
       <div class="empty" id="empty">
-        <svg aria-hidden="true" class="icon icon-lg"><use href="#i-shot"/></svg>
-        <p>Load a strip, then check the framing to see what the camera sees.</p>
+        <svg aria-hidden="true" class="empty-art" viewBox="0 0 96 56">
+          <rect x="2" y="6" width="92" height="44" rx="4"/>
+          <g class="empty-perfs"><rect x="8" y="10" width="6" height="4" rx="1"/><rect x="20" y="10" width="6" height="4" rx="1"/><rect x="32" y="10" width="6" height="4" rx="1"/><rect x="44" y="10" width="6" height="4" rx="1"/><rect x="56" y="10" width="6" height="4" rx="1"/><rect x="68" y="10" width="6" height="4" rx="1"/><rect x="80" y="10" width="6" height="4" rx="1"/><rect x="8" y="42" width="6" height="4" rx="1"/><rect x="20" y="42" width="6" height="4" rx="1"/><rect x="32" y="42" width="6" height="4" rx="1"/><rect x="44" y="42" width="6" height="4" rx="1"/><rect x="56" y="42" width="6" height="4" rx="1"/><rect x="68" y="42" width="6" height="4" rx="1"/><rect x="80" y="42" width="6" height="4" rx="1"/></g>
+          <path d="M2 18h20v20H2M94 18H74v20h20"/>
+          <rect class="empty-frame" x="30" y="18" width="36" height="20" rx="1.5"/>
+        </svg>
+        <p class="empty-title" id="empty-title"></p>
+        <p id="empty-text"></p>
+      </div>
+      <div class="zoom-tools" id="zoom-tools" role="group" aria-label="Zoom" hidden>
+        <button type="button" id="zoom-out" class="btn btn-icon btn-small" aria-label="Zoom out" title="Zoom out (-)">
+          <svg aria-hidden="true" class="icon"><use href="#i-minus"/></svg></button>
+        <button type="button" id="zoom-reset" class="btn btn-small zoom-level" title="Show the whole picture (0)"><span id="zoom-level">100%</span></button>
+        <button type="button" id="zoom-in" class="btn btn-icon btn-small" aria-label="Zoom in" title="Zoom in (+)">
+          <svg aria-hidden="true" class="icon"><use href="#i-plus"/></svg></button>
       </div>
       <div class="pause" id="pause" hidden role="alert">
-        <svg aria-hidden="true" class="icon"><use href="#i-alert"/></svg>
-        <p id="pause-text"></p>
+        <svg aria-hidden="true" class="icon"><use href="#i-warn"/></svg>
+        <div class="pause-words">
+          <p class="pause-title" id="pause-title"></p>
+          <p id="pause-text"></p>
+        </div>
         <div class="pause-actions">
           <button type="button" id="shoot" class="btn btn-primary">Shoot it</button>
           <button type="button" id="pause-stop" class="btn btn-danger">Stop scan</button>
@@ -151,21 +186,18 @@
     </p>
     <div class="toolbar">
       <div class="transport" role="group" aria-label="Move the film">
-        <button type="button" class="btn btn-icon" data-move="frame" data-dir="-1" aria-label="Back one frame" title="Back one frame">
+        <button type="button" class="btn btn-icon" data-frame="-1" aria-label="Back one frame" title="Back one frame (Shift + ←)">
           <svg aria-hidden="true" class="icon"><use href="#i-back-frame"/></svg></button>
-        <button type="button" class="btn btn-icon" data-move="big" data-dir="-1" aria-label="Back a fifth of a frame" title="Back a fifth of a frame">
-          <svg aria-hidden="true" class="icon"><use href="#i-back-big"/></svg></button>
-        <button type="button" class="btn btn-icon" data-move="small" data-dir="-1" aria-label="Back a little" title="Back a little (about 0.5 mm)">
+        <button type="button" class="btn btn-icon" data-step="-1" aria-label="Back">
           <svg aria-hidden="true" class="icon"><use href="#i-back"/></svg></button>
-        <span class="transport-label">Move film</span>
-        <button type="button" class="btn btn-icon" data-move="small" data-dir="1" aria-label="Forward a little" title="Forward a little (about 0.5 mm)">
+        <div class="steps" role="radiogroup" aria-label="How far each press moves the film, in millimetres" id="steps"></div>
+        <span class="transport-label">mm</span>
+        <button type="button" class="btn btn-icon" data-step="1" aria-label="Forward">
           <svg aria-hidden="true" class="icon"><use href="#i-fwd"/></svg></button>
-        <button type="button" class="btn btn-icon" data-move="big" data-dir="1" aria-label="Forward a fifth of a frame" title="Forward a fifth of a frame">
-          <svg aria-hidden="true" class="icon"><use href="#i-fwd-big"/></svg></button>
-        <button type="button" class="btn btn-icon" data-move="frame" data-dir="1" aria-label="Forward one frame" title="Forward one frame">
+        <button type="button" class="btn btn-icon" data-frame="1" aria-label="Forward one frame" title="Forward one frame (Shift + →)">
           <svg aria-hidden="true" class="icon"><use href="#i-fwd-frame"/></svg></button>
       </div>
-      <button type="button" id="test-shot" class="btn">
+      <button type="button" id="test-shot" class="btn" title="Take a picture and show what the scanner finds in it (F)">
         <svg aria-hidden="true" class="icon"><use href="#i-shot"/></svg><span>Check framing</span>
       </button>
     </div>
@@ -182,24 +214,118 @@
 
     <ul class="ready" id="ready" aria-label="Ready to scan?"></ul>
 
-    <button type="button" id="scan" class="btn btn-primary btn-big">
+    <button type="button" id="scan" class="btn btn-primary btn-big" title="Start scan (S)">
       <svg aria-hidden="true" class="icon"><use href="#i-play"/></svg><span>Start scan</span>
     </button>
-    <button type="button" id="stop" class="btn btn-danger btn-big" hidden>
+    <button type="button" id="stop" class="btn btn-danger btn-big" title="Stop scan (Esc)" hidden>
       <svg aria-hidden="true" class="icon"><use href="#i-stop"/></svg><span>Stop scan</span>
     </button>
-    <p class="status" id="status" role="status"></p>
+    <div class="note" id="status" role="status" hidden>
+      <svg aria-hidden="true" class="icon"><use id="status-icon" href="#i-info"/></svg>
+      <p id="status-text"></p>
+    </div>
 
     <h3 class="activity-title">Activity</h3>
     <ol class="log" id="log" aria-live="polite"></ol>
   </aside>
 </div>
 
+<!-- the other thing the app does: negatives in, positives out -->
+<div class="shell" id="convert-view" hidden>
+  <form class="panel panel-left" id="recipe" autocomplete="off">
+    <section class="group" aria-labelledby="g-negatives">
+      <h2 id="g-negatives">Negatives</h2>
+      <input type="file" id="raw-files" multiple hidden
+        accept=".raf,.dng,.nef,.nrw,.cr2,.cr3,.arw,.orf,.rw2,.pef,.srw,.iiq,.3fr,.erf,.mrw,.x3f">
+      <button type="button" id="add-negatives" class="btn btn-block">
+        <svg aria-hidden="true" class="icon"><use href="#i-plus"/></svg><span>Add RAW files</span>
+      </button>
+      <p class="hint">Or drop them anywhere on the window. The files themselves are never changed.</p>
+      <ul class="negatives" id="negatives" aria-label="Negatives to convert"></ul>
+    </section>
+
+    <section class="group" aria-labelledby="g-look">
+      <h2 id="g-look">Conversion</h2>
+      <label class="field">Shadows clipped, % of the frame
+        <input id="clip-shadows" type="number" min="0" max="10" step="0.05" value="0.5" inputmode="decimal">
+      </label>
+      <label class="field">Highlights clipped, % of the frame
+        <input id="clip-highlights" type="number" min="0" max="1" step="0.001" value="0.001" inputmode="decimal">
+      </label>
+      <p class="hint">More gives more contrast and a firmer neutral, and loses detail in the darkest or the brightest tones. Dust shows white on a positive: clip more highlights when a dusty frame comes out dark.</p>
+      <label class="check"><input type="checkbox" id="crop" checked><span>Keep only the frame in the saved file</span></label>
+    </section>
+
+    <section class="group" aria-labelledby="g-out">
+      <h2 id="g-out">Saved in</h2>
+      <div class="folder">
+        <span class="folder-path" id="positives-path" aria-labelledby="g-out"></span>
+        <button type="button" id="positives-browse" class="btn btn-small">
+          <svg aria-hidden="true" class="icon"><use href="#i-folder"/></svg><span>Change</span>
+        </button>
+      </div>
+      <p class="hint">16-bit TIFF files, named after the RAW file: <span class="mono">DSCF0012_positive.tif</span>. The same folder as the scans.</p>
+    </section>
+  </form>
+
+  <main class="stage" id="positive-viewer" tabindex="-1">
+    <div class="canvas" id="positive-canvas">
+      <div class="zoom">
+        <canvas id="positive" class="is-drawable" role="img" aria-label="The negative, as shot or converted to a positive, with the film base and the frame you drew outlined" hidden></canvas>
+      </div>
+      <div class="empty" id="positive-empty">
+        <svg aria-hidden="true" class="icon icon-lg"><use href="#i-film"/></svg>
+        <p class="empty-title">No negative yet</p>
+        <p>Add the RAW files of a colour negative, shot on the scanner. Each one shows here as it was shot; Convert turns it into a positive.</p>
+      </div>
+    </div>
+    <section class="base-step" id="draw-step" aria-labelledby="draw-title" hidden>
+      <h2 id="draw-title">Draw on the picture</h2>
+      <div class="segmented draw-what" role="radiogroup" aria-labelledby="draw-title">
+        <label><input type="radio" name="draw" value="base" checked><span><span class="key key-base"></span>Film base</span></label>
+        <label><input type="radio" name="draw" value="frame"><span><span class="key key-frame"></span>Frame</span></label>
+      </div>
+      <p id="draw-text"></p>
+      <div class="base-actions">
+        <button type="button" id="clear-base" class="btn btn-small" disabled>Forget the film base</button>
+        <button type="button" id="clear-frame" class="btn btn-small" disabled>Forget the frame</button>
+      </div>
+    </section>
+  </main>
+
+  <aside class="panel panel-right" aria-labelledby="g-convert">
+    <h2 id="g-convert">Convert</h2>
+    <dl class="measured" id="measured" hidden>
+      <div><dt>Film base</dt><dd id="m-base"></dd></div>
+      <div><dt>White balance</dt><dd id="m-wb"></dd></div>
+      <div><dt>Black at</dt><dd id="m-black"></dd></div>
+      <div><dt>White at</dt><dd id="m-white"></dd></div>
+    </dl>
+    <ul class="ready" id="warnings" aria-label="What to check"></ul>
+    <button type="button" id="convert-one" class="btn btn-primary btn-big" disabled>
+      <svg aria-hidden="true" class="icon"><use href="#i-play"/></svg><span>Convert</span>
+    </button>
+    <button type="button" id="save-one" class="btn btn-big" disabled>
+      <svg aria-hidden="true" class="icon"><use href="#i-save"/></svg><span>Save this positive</span>
+    </button>
+    <button type="button" id="save-all" class="btn btn-block" disabled>Save all</button>
+    <div class="note" id="convert-status" role="status" hidden>
+      <svg aria-hidden="true" class="icon"><use id="convert-status-icon" href="#i-info"/></svg>
+      <p id="convert-status-text"></p>
+    </div>
+    <h3 class="activity-title">Saved</h3>
+    <ol class="log" id="convert-log" aria-live="polite"></ol>
+  </aside>
+</div>
+
+<div class="drop-here" id="drop-here" hidden><p>Drop the RAW files to convert them</p></div>
+
 <dialog id="folders" aria-labelledby="folders-title">
   <form method="dialog" class="dialog-body">
     <h2 id="folders-title">Choose where scans are saved</h2>
     <p class="dialog-path" id="dialog-path"></p>
     <ul class="folder-list" id="folder-list"></ul>
+    <p class="dialog-error" id="folders-error" role="alert" hidden></p>
     <div class="row">
       <label class="sr-only" for="new-folder">New folder name</label>
       <input id="new-folder" placeholder="New folder name">
@@ -211,6 +337,42 @@
     </div>
   </form>
 </dialog>
+
+<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+  <form method="dialog" class="dialog-body">
+    <h2 id="confirm-title"></h2>
+    <p class="dialog-text" id="confirm-text"></p>
+    <div class="row row-end">
+      <button value="cancel" class="btn btn-quiet" id="confirm-cancel">Cancel</button>
+      <button value="ok" class="btn btn-primary" id="confirm-ok">OK</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="shortcuts" aria-labelledby="shortcuts-title">
+  <form method="dialog" class="dialog-body">
+    <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+    <dl class="keys">
+      <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Move the film back or forward by the chosen length</dd></div>
+      <div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Choose a longer or shorter length</dd></div>
+      <div><dt><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></dt><dd>Move the film by one frame</dd></div>
+      <div><dt><kbd>+</kbd> <kbd>-</kbd></dt><dd>Zoom in or out of the picture</dd></div>
+      <div><dt><kbd>0</kbd></dt><dd>Show the whole picture</dd></div>
+      <div><dt><kbd>S</kbd></dt><dd>Start the scan</dd></div>
+      <div><dt><kbd>Esc</kbd></dt><dd>Stop the scan</dd></div>
+      <div><dt><kbd>Enter</kbd></dt><dd>Shoot the frame a paused scan is waiting for</dd></div>
+      <div><dt><kbd>F</kbd></dt><dd>Check the framing (cameras without a live view)</dd></div>
+      <div><dt><kbd>R</kbd></dt><dd>Refresh: look for the camera and the scanner again</dd></div>
+      <div><dt><kbd>?</kbd></dt><dd>Show this list</dd></div>
+    </dl>
+    <p class="hint">Shortcuts wait while you type in a field. On the picture, the mouse wheel zooms and dragging moves it.</p>
+    <div class="row row-end">
+      <button value="close" class="btn btn-primary">Close</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toasts" id="toasts"></div>
 
 <div class="stopped" id="stopped" hidden>
   <p>Rollscan has stopped and released the camera and the scanner. You can close this tab.</p>
