@@ -811,6 +811,7 @@ const room = {
   seq: 0,          // only the last conversion asked for is shown
   busy: false,     // saving
 };
+const MOVING = "Drag inside it to move it, its edges or corners to resize it; start outside it to draw another.";
 let roomDrawing = null; // while a rectangle is being drawn: { kind, from: [x, y], area }
 let developTimer = null;
 
@@ -915,11 +916,11 @@ function renderRoom() {
     ? "Click on bare film, in a gap between two frames or on the rebate, or drag a rectangle there: bare film and nothing else. "
       + "It is measured once and serves for every negative here, so they must be of the same film. "
       + (room.base
-        ? (room.base.rgb ? `Measured${from ? ` in ${from.name}` : ""}.` : "Measuring…")
+        ? (room.base.rgb ? `Measured${from ? ` in ${from.name}` : ""}. ` : "Measuring… ") + (drawnArea("base") ? MOVING : "")
         : "Not drawn yet: the clearest film in each picture is taken for it.")
     : "Drag a rectangle just inside the frame, leaving out the rebate, the gaps and the film holder. "
       + "The black and white points are measured there, at the same place in every negative here. "
-      + (room.frame ? "" : "Not drawn yet: the middle of each picture is used.");
+      + (room.frame ? MOVING : "Not drawn yet: the middle of each picture is used.");
   $("clear-base").disabled = !room.base;
   $("clear-frame").disabled = !room.frame;
 
@@ -1118,46 +1119,116 @@ async function saveNegatives(ids) {
   renderRoom();
 }
 
-// where in the RAW file's pixels a pointer is; the picture is fitted inside its element
-function negativeXY(e) {
-  const negative = currentNegative();
+// where the picture is on the screen: it is fitted inside its element
+function pictureBox() {
   const canvas = $("positive");
   const box = canvas.getBoundingClientRect();
   const ratio = canvas.width / canvas.height;
   let w = box.width;
   let h = box.height;
   if (w / h > ratio) w = h * ratio; else h = w / ratio;
-  const left = box.left + (box.width - w) / 2;
-  const top = box.top + (box.height - h) / 2;
+  return { left: box.left + (box.width - w) / 2, top: box.top + (box.height - h) / 2, w, h };
+}
+
+// where in the RAW file's pixels a pointer is
+function negativeXY(e) {
+  const negative = currentNegative();
+  const { left, top, w, h } = pictureBox();
   return [
     clamp(Math.round((e.clientX - left) / w * negative.w), 0, negative.w),
     clamp(Math.round((e.clientY - top) / h * negative.h), 0, negative.h),
   ];
 }
 
+// the rectangle of the kind being drawn, when it shows on this negative
+function drawnArea(kind) {
+  const negative = currentNegative();
+  if (!negative) return null;
+  if (kind === "frame") return room.frame;
+  return room.base && room.base.from === negative.id ? room.base.area : null;
+}
+
+// What a pointer would take hold of: nothing (a new rectangle is drawn from there), the
+// inside of the rectangle (it is moved), or its edges and corners (it is resized). The
+// edges are caught within a few pixels of the screen; a rectangle too small to tell its
+// edges from its inside is only moved.
+function gripAt(e) {
+  const kind = drawKind();
+  const area = drawnArea(kind);
+  if (!area) return null;
+  const negative = currentNegative();
+  const [x, y] = negativeXY(e);
+  const near = 8 * negative.w / pictureBox().w;
+  const [x0, x1, y0, y1] = area;
+  if (x < x0 - near || x > x1 + near || y < y0 - near || y > y1 + near) return null;
+  const small = x1 - x0 < 4 * near || y1 - y0 < 4 * near;
+  const edges = small ? [false, false, false, false]
+    : [Math.abs(x - x0) <= near, Math.abs(x - x1) <= near, Math.abs(y - y0) <= near, Math.abs(y - y1) <= near];
+  if (small && (x < x0 || x > x1 || y < y0 || y > y1)) return null;
+  return { kind, area, edges, move: !edges.some(Boolean) };
+}
+
+function gripCursor(grip) {
+  if (!grip) return "crosshair";
+  if (grip.move) return "move";
+  const [l, r, t, b] = grip.edges;
+  if ((l && t) || (r && b)) return "nwse-resize";
+  if ((r && t) || (l && b)) return "nesw-resize";
+  return l || r ? "ew-resize" : "ns-resize";
+}
+
 function drawTo(e) {
+  const negative = currentNegative();
   const [x, y] = negativeXY(e);
   const [fx, fy] = roomDrawing.from;
-  roomDrawing.area = [Math.min(fx, x), Math.max(fx, x), Math.min(fy, y), Math.max(fy, y)];
+  const grip = roomDrawing.grip;
+  if (!grip) {
+    roomDrawing.area = [Math.min(fx, x), Math.max(fx, x), Math.min(fy, y), Math.max(fy, y)];
+  } else if (grip.move) {
+    // the whole rectangle follows the pointer, and stays in the picture
+    const [x0, x1, y0, y1] = grip.area;
+    const dx = clamp(x - fx, -x0, negative.w - x1);
+    const dy = clamp(y - fy, -y0, negative.h - y1);
+    roomDrawing.area = [x0 + dx, x1 + dx, y0 + dy, y1 + dy];
+  } else {
+    // the edges held follow the pointer; the others stay, and are never crossed
+    const least = Math.round(Math.max(negative.w, negative.h) / 100);
+    let [x0, x1, y0, y1] = grip.area;
+    const [l, r, t, b] = grip.edges;
+    if (l) x0 = clamp(x0 + x - fx, 0, x1 - least);
+    if (r) x1 = clamp(x1 + x - fx, x0 + least, negative.w);
+    if (t) y0 = clamp(y0 + y - fy, 0, y1 - least);
+    if (b) y1 = clamp(y1 + y - fy, y0 + least, negative.h);
+    roomDrawing.area = [x0, x1, y0, y1];
+  }
   drawPositive();
 }
 
 $("positive").addEventListener("pointerdown", (e) => {
   if (!currentNegative() || room.busy || e.button !== 0) return;
   $("positive").setPointerCapture(e.pointerId);
-  roomDrawing = { kind: drawKind(), from: negativeXY(e), area: null };
+  roomDrawing = { kind: drawKind(), from: negativeXY(e), area: null, grip: gripAt(e) };
 });
-$("positive").addEventListener("pointermove", (e) => { if (roomDrawing) drawTo(e); });
+$("positive").addEventListener("pointermove", (e) => {
+  if (roomDrawing) drawTo(e);
+  else if (currentNegative()) $("positive").style.cursor = room.busy ? "" : gripCursor(gripAt(e));
+});
 $("positive").addEventListener("pointerup", (e) => {
   if (!roomDrawing) return;
   drawTo(e);
-  const { kind, area } = roomDrawing;
+  const { kind, area, grip } = roomDrawing;
   roomDrawing = null;
   const negative = currentNegative();
   // a click, not a rectangle: less than a hundredth of the picture across
   const least = Math.max(negative.w, negative.h) / 100;
   let picked = area;
-  if (area[1] - area[0] < least || area[3] - area[2] < least) {
+  if (grip) {
+    // taken hold of and let go where it was: nothing changes
+    if (area.every((v, i) => v === grip.area[i])) {
+      drawPositive();
+      return;
+    }
+  } else if (area[1] - area[0] < least || area[3] - area[2] < least) {
     if (kind !== "base") {
       drawPositive();
       return;

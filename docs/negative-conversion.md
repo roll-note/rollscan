@@ -19,6 +19,10 @@ Pick **Convert** at the top of the window.
 3. Pick **Frame** and drag a rectangle just inside the frame, leaving out the rebate, the
    gaps and the film holder. The black and white points are measured there, at the same
    place in every negative.
+
+   A rectangle drawn roughly is put right afterwards: drag inside it to move it, or one
+   of its edges or corners to resize it. The film's base moves the same way. Starting
+   outside it draws another.
 4. Press **Convert**: the negative shows as a positive, and from then on follows the
    clipping chosen on the left, and what is drawn on it. **Show the negative again**
    goes back.
