@@ -854,7 +854,10 @@ function recipeFor(id) {
   };
   if (room.base && room.base.from === id) recipe.base_area = room.base.area;
   else if (room.base && room.base.rgb) recipe.base = room.base.rgb;
-  if (room.adjust.has(id)) recipe.adjust = room.adjust.get(id);
+  // the sliders run from -100 to 100, the conversion counts from -1 to 1
+  if (room.adjust.has(id)) {
+    recipe.adjust = Object.fromEntries(Object.entries(room.adjust.get(id)).map(([k, v]) => [k, v / 100]));
+  }
   return recipe;
 }
 
@@ -952,13 +955,21 @@ function renderRoom() {
   $("convert-one").replaceChildren(...(converted
     ? [document.createTextNode("Show the negative again")]
     : [icon("play"), Object.assign(document.createElement("span"), { textContent: "Convert" })]));
-  // the sliders are the shown negative's own, and move nothing until it is converted
+  // the adjustments are the shown negative's own, and move nothing until it is converted
   const adjusted = (negative && room.adjust.get(negative.id)) || {};
+  const locked = !converted || room.busy;
   for (const slider of ADJUSTS) {
-    slider.value = adjusted[slider.dataset.adjust] || 0;
-    slider.disabled = !converted || room.busy;
+    const key = slider.dataset.adjust;
+    const value = adjusted[key] || 0;
+    const typed = document.querySelector(`[data-adjust-value="${key}"]`);
+    slider.value = value;
+    slider.disabled = locked;
+    // what is being typed is left alone: "-" or an empty field on the way to a number
+    if (document.activeElement !== typed) typed.value = value;
+    typed.disabled = locked;
+    document.querySelector(`[data-adjust-reset="${key}"]`).disabled = locked || !value;
   }
-  $("adj-reset").disabled = !converted || room.busy || !Object.values(adjusted).some((v) => v);
+  $("adj-reset").disabled = locked || !Object.values(adjusted).some((v) => v);
   $("save-one").classList.toggle("btn-primary", converted);
   $("save-one").disabled = !negative || room.busy;
   $("save-all").disabled = room.negatives.length < 2 || room.busy;
@@ -1267,16 +1278,28 @@ const developIfConverted = () => { if (room.converted.has(room.current)) develop
 for (const id of ["clip-shadows", "clip-highlights"]) {
   $(id).addEventListener("input", () => { if (room.converted.has(room.current)) developSoon(); });
 }
+// one adjustment of the negative shown is set to a value, from its slider, typed, or put
+// back to none: kept with the negative, shown everywhere, and the positive made again
+function adjustTo(key, value) {
+  if (!room.converted.has(room.current)) return;
+  const mine = { ...room.adjust.get(room.current) };
+  const held = clamp(Math.round(Number(value)) || 0, -100, 100);
+  if (held) mine[key] = held; else delete mine[key];
+  if (Object.keys(mine).length) room.adjust.set(room.current, mine); else room.adjust.delete(room.current);
+  renderRoom();
+  developSoon();
+}
 for (const slider of ADJUSTS) {
-  slider.addEventListener("input", () => {
-    if (!room.converted.has(room.current)) return;
-    const mine = { ...room.adjust.get(room.current), [slider.dataset.adjust]: Number(slider.value) || 0 };
-    room.adjust.set(room.current, mine);
-    $("adj-reset").disabled = !Object.values(mine).some((v) => v);
-    developSoon();
-  });
+  const key = slider.dataset.adjust;
+  const typed = document.querySelector(`[data-adjust-value="${key}"]`);
+  slider.addEventListener("input", () => adjustTo(key, slider.value));
   // back to no change with a double click
-  slider.addEventListener("dblclick", () => { slider.value = 0; slider.dispatchEvent(new Event("input")); });
+  slider.addEventListener("dblclick", () => adjustTo(key, 0));
+  typed.addEventListener("input", () => { if (typed.value !== "" && typed.value !== "-") adjustTo(key, typed.value); });
+  // leaving the field shows what was kept: a value out of range held, an empty one as 0
+  typed.addEventListener("change", () => { typed.blur(); adjustTo(key, typed.value); });
+  typed.addEventListener("blur", renderRoom);
+  document.querySelector(`[data-adjust-reset="${key}"]`).addEventListener("click", () => adjustTo(key, 0));
 }
 $("adj-reset").addEventListener("click", () => {
   room.adjust.delete(room.current);

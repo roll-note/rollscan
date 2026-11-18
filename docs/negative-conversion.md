@@ -26,9 +26,10 @@ Pick **Convert** at the top of the window.
 4. Press **Convert**: the negative shows as a positive, and from then on follows the
    clipping chosen on the left, and what is drawn on it. **Show the negative again**
    goes back.
-5. Under **Adjustments**, move a slider to change the positive shown: black point, white
-   point, warmth, tint, saturation, brightness. Each negative keeps its own; a double
-   click on a slider, or **Reset adjustments**, puts it back.
+5. Under **Adjustments**, change the positive shown: black point, white point, warmth,
+   tint, saturation, brightness. Drag a slider or type its value, from -100 to 100; 0
+   changes nothing. Each negative keeps its own. The arrow beside a slider, or a double
+   click on it, puts that one back; **Reset all adjustments** puts them all back.
 6. **Save this positive**, or **Save all**, converted on the screen or not. The files go
    where the scans go, named after the RAW file: `DSCF0012_positive.tif`. Saving again
    replaces the file saved before.
@@ -158,7 +159,7 @@ Anything done before the inversion acts backwards: brightening the negative dark
 positive, warming it cools the positive. So the adjustments act on the positive, after
 the levels and before the decoding, in this order:
 
-| Adjustment | What it does | At 1 |
+| Adjustment | What it does | At its end (100 in the app, 1 on the command line) |
 |---|---|---|
 | Black point | Moves every channel's black point up into the picture: a deeper black | A quarter of the way to the white point |
 | White point | Moves every channel's white point down into the picture: a brighter white | A quarter of the way to the black point |
