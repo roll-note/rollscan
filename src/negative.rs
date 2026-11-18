@@ -21,6 +21,8 @@
 use std::io::Write;
 use std::path::Path;
 
+use serde::Deserialize;
+
 use crate::{Error, Result};
 
 /// How much brighter the positive is than the bare reciprocal of the light.
@@ -118,6 +120,89 @@ pub struct Levels {
     pub hi: [f32; 3],
 }
 
+/// What a person changes on the positive, once it is converted. Every value is 0 for
+/// "no change" and is held between -1 and 1; one that is not a number counts as 0.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Adjust {
+    /// Above 0, a deeper black: the black point moves up into the picture.
+    pub black: f32,
+    /// Above 0, a brighter white: the white point moves down into the picture.
+    pub white: f32,
+    /// Above 0, warmer mid-tones: more red, less blue.
+    pub warmth: f32,
+    /// Above 0, more magenta in the mid-tones; below, more green.
+    pub tint: f32,
+    /// -1 is no colour at all, 1 twice as much.
+    pub saturation: f32,
+    /// Above 0, brighter mid-tones.
+    pub brightness: f32,
+}
+
+/// How far the black or the white point moves when its adjustment is at 1, as a share
+/// of what lies between the two.
+const POINT_REACH: f32 = 0.25;
+/// How much warmth and tint bend a channel: at 1, its exponent is 2 to this power.
+const COLOUR_REACH: f32 = 0.5;
+
+impl Adjust {
+    /// The same adjustments, each one held in its range.
+    pub fn held(self) -> Adjust {
+        let hold = |v: f32| if v.is_nan() { 0.0 } else { v.clamp(-1.0, 1.0) };
+        Adjust {
+            black: hold(self.black),
+            white: hold(self.white),
+            warmth: hold(self.warmth),
+            tint: hold(self.tint),
+            saturation: hold(self.saturation),
+            brightness: hold(self.brightness),
+        }
+    }
+
+    /// The levels once the black and the white points are moved, all channels alike.
+    pub fn levels(&self, levels: Levels) -> Levels {
+        let it = self.held();
+        let mut moved = levels;
+        for c in 0..3 {
+            let span = levels.hi[c] - levels.lo[c];
+            moved.lo[c] += it.black * POINT_REACH * span;
+            moved.hi[c] -= it.white * POINT_REACH * span;
+        }
+        moved
+    }
+
+    /// A stretched colour, 0..1 in each channel, once adjusted: warmth and tint, then
+    /// saturation, then brightness. Black stays black and white stays white.
+    pub fn apply(&self, w: [f32; 3]) -> [f32; 3] {
+        let it = self.held();
+        if it
+            == (Adjust {
+                black: it.black,
+                white: it.white,
+                ..Adjust::default()
+            })
+        {
+            return w;
+        }
+        // each channel raised to its own power: the ends stay, the middle moves
+        let colour = [
+            -COLOUR_REACH * it.warmth - COLOUR_REACH / 2.0 * it.tint,
+            COLOUR_REACH * it.tint,
+            COLOUR_REACH * it.warmth - COLOUR_REACH / 2.0 * it.tint,
+        ];
+        let mut w: [f32; 3] =
+            std::array::from_fn(|c| w[c].clamp(0.0, 1.0).powf(2f32.powf(colour[c])));
+        let grey = 0.299 * w[0] + 0.587 * w[1] + 0.114 * w[2];
+        let bend = 2f32.powf(-it.brightness);
+        for v in &mut w {
+            *v = (grey + (1.0 + it.saturation) * (*v - grey))
+                .clamp(0.0, 1.0)
+                .powf(bend);
+        }
+        w
+    }
+}
+
 /// What a conversion found on the way, to tell the person who asked for it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Report {
@@ -151,6 +236,8 @@ pub struct Options {
     /// Encoded values, 0 to 1, to use as black and white instead of the measured ones.
     pub black: Option<[f32; 3]>,
     pub white: Option<[f32; 3]>,
+    /// What is changed on the positive after that.
+    pub adjust: Adjust,
 }
 
 impl Default for Options {
@@ -164,6 +251,7 @@ impl Default for Options {
             shrink: 4,
             black: None,
             white: None,
+            adjust: Adjust::default(),
         }
     }
 }
@@ -546,11 +634,15 @@ pub fn convert(img: &Linear, options: &Options) -> Result<(Positive, Report)> {
     let table: Vec<u16> = (0..=u16::MAX)
         .map(|i| (srgb(decode(i as f32 / 65535.0)).clamp(0.0, 1.0) * 65535.0).round() as u16)
         .collect();
+    let adjust = options.adjust.held();
+    let used = adjust.levels(levels);
     let mut px = Vec::with_capacity(img.px.len() * 3);
     for p in &img.px {
-        for c in 0..3 {
-            let e = encode(positive(p[c], wb[c], n_sat));
-            px.push(table[(stretch(e, levels.lo[c], levels.hi[c]) * 65535.0).round() as usize]);
+        let w = std::array::from_fn(|c| {
+            stretch(encode(positive(p[c], wb[c], n_sat)), used.lo[c], used.hi[c])
+        });
+        for v in adjust.apply(w) {
+            px.push(table[(v * 65535.0).round() as usize]);
         }
     }
     let positive = Positive {
@@ -945,6 +1037,133 @@ mod tests {
             ..by_hand
         };
         assert!(convert(&wedge(), &upside_down).is_err());
+    }
+
+    #[test]
+    fn no_adjustment_changes_nothing() {
+        for w in [[0.0, 0.3, 1.0], [0.4, 0.5, 0.6]] {
+            assert_eq!(Adjust::default().apply(w), w);
+        }
+        let plain = convert(&wedge(), &options()).unwrap();
+        let adjusted = Options {
+            adjust: Adjust::default(),
+            ..options()
+        };
+        assert_eq!(convert(&wedge(), &adjusted).unwrap(), plain);
+    }
+
+    #[test]
+    fn each_adjustment_moves_the_picture_its_own_way() {
+        let w = [0.4, 0.5, 0.6];
+        let with = |adjust: Adjust| adjust.apply(w);
+        let brighter = with(Adjust {
+            brightness: 0.5,
+            ..Adjust::default()
+        });
+        assert!((0..3).all(|c| brighter[c] > w[c]), "{brighter:?}");
+        let warmer = with(Adjust {
+            warmth: 0.5,
+            ..Adjust::default()
+        });
+        assert!(
+            warmer[0] > w[0] && warmer[1] == w[1] && warmer[2] < w[2],
+            "{warmer:?}"
+        );
+        let magenta = with(Adjust {
+            tint: 0.5,
+            ..Adjust::default()
+        });
+        assert!(
+            magenta[0] > w[0] && magenta[1] < w[1] && magenta[2] > w[2],
+            "{magenta:?}"
+        );
+        let grey = with(Adjust {
+            saturation: -1.0,
+            ..Adjust::default()
+        });
+        assert!((grey[0] - grey[1]).abs() < 1e-6 && (grey[1] - grey[2]).abs() < 1e-6);
+        let vivid = with(Adjust {
+            saturation: 0.5,
+            ..Adjust::default()
+        });
+        assert!(vivid[2] - vivid[0] > w[2] - w[0], "{vivid:?}");
+    }
+
+    #[test]
+    fn black_and_white_stay_where_they_are() {
+        let all = Adjust {
+            black: 0.0,
+            white: 0.0,
+            warmth: 0.7,
+            tint: -0.4,
+            saturation: 0.9,
+            brightness: -0.6,
+        };
+        assert_eq!(all.apply([0.0; 3]), [0.0; 3]);
+        assert_eq!(all.apply([1.0; 3]), [1.0; 3]);
+    }
+
+    #[test]
+    fn the_black_and_white_points_move_with_their_sliders() {
+        let levels = Levels {
+            lo: [0.2; 3],
+            hi: [0.6; 3],
+        };
+        let deeper = Adjust {
+            black: 1.0,
+            ..Adjust::default()
+        }
+        .levels(levels);
+        let brighter = Adjust {
+            white: 1.0,
+            ..Adjust::default()
+        }
+        .levels(levels);
+        for c in 0..3 {
+            assert!((deeper.lo[c] - 0.3).abs() < 1e-6 && deeper.hi[c] == 0.6);
+            assert!((brighter.hi[c] - 0.5).abs() < 1e-6 && brighter.lo[c] == 0.2);
+        }
+        // in the picture: a deeper black darkens it, and the report keeps what was measured
+        let (plain, measured) = convert(&grey_wedge(), &options()).unwrap();
+        let adjusted = Options {
+            adjust: Adjust {
+                black: 1.0,
+                ..Adjust::default()
+            },
+            ..options()
+        };
+        let (darker, report) = convert(&grey_wedge(), &adjusted).unwrap();
+        assert!(at(&darker, 105)[1] < at(&plain, 105)[1]);
+        assert_eq!(report.levels, measured.levels);
+    }
+
+    #[test]
+    fn a_value_out_of_range_or_not_a_number_is_held() {
+        let wild = Adjust {
+            brightness: f32::NAN,
+            saturation: 40.0,
+            black: -9.0,
+            ..Adjust::default()
+        };
+        let held = wild.held();
+        assert_eq!(
+            (held.brightness, held.saturation, held.black),
+            (0.0, 1.0, -1.0)
+        );
+        let asked = Options {
+            adjust: wild,
+            ..options()
+        };
+        let (positive, _) = convert(&wedge(), &asked).unwrap();
+        assert_eq!(positive.px.len(), wedge().px.len() * 3);
+        let parsed: Adjust = serde_json::from_str(r#"{"brightness": 0.5}"#).unwrap();
+        assert_eq!(
+            parsed,
+            Adjust {
+                brightness: 0.5,
+                ..Adjust::default()
+            }
+        );
     }
 
     #[test]
