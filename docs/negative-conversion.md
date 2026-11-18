@@ -59,8 +59,7 @@ rollscan convert DSCF0012.RAF \
   the negative instead.
 - `--base-rgb r,g,b` gives the base as the sensor reads it, when it was measured before.
 - `--black-point`, `--white-point`, `--warmth`, `--tint`, `--saturation` and
-  `--brightness` adjust the positive, each from -1 to 1, 0 changing nothing. Write a
-  value below zero with an equals sign: `--tint=-0.2`.
+  `--brightness` adjust the positive, each from -1 to 1, 0 changing nothing.
 
 The command prints the base, the white balance and the two points it measured, so that a
 roll can be converted with the same numbers from one frame to the next.
@@ -168,10 +167,11 @@ the levels and before the decoding, in this order:
 | Saturation | Moves each pixel away from its own grey, or towards it | Twice as far; -1 is no colour at all |
 | Brightness | Raises the three channels to one power | Exponent 0.5 |
 
-Warmth, tint and brightness are powers, so black stays black and white stays white:
-only what lies between moves. That is also why warmth and tint do not undo the levels,
-which a white balance changed on the negative would: the levels set the two ends, these
-set the middle.
+Warmth, tint and brightness are powers, counted between the picture's black and its
+white (the two targets of the levels): those two stay where they are, and only what lies
+between moves. That is also why warmth and tint do not undo the levels, which a white
+balance changed on the negative would: the levels set the two ends, these set the
+middle.
 
 Saturation is there for what is not done below: with no colour profile of the camera,
 colours come out less saturated than they were, and this brings them back.

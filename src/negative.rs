@@ -172,7 +172,7 @@ impl Adjust {
     }
 
     /// A stretched colour, 0..1 in each channel, once adjusted: warmth and tint, then
-    /// saturation, then brightness. Black stays black and white stays white.
+    /// saturation, then brightness. The picture's black and white stay where they are.
     pub fn apply(&self, w: [f32; 3]) -> [f32; 3] {
         let it = self.held();
         if it
@@ -184,22 +184,26 @@ impl Adjust {
         {
             return w;
         }
-        // each channel raised to its own power: the ends stay, the middle moves
+        // Everything is done between the picture's black and white, the two targets,
+        // counted as 0 and 1: raised to a power, the two ends stay and the middle moves.
+        // What was clipped past them is left as it is.
+        let span = TARGET.1 - TARGET.0;
+        let bend = |u: f32, power: f32| {
+            if u > 0.0 && u < 1.0 { u.powf(power) } else { u }
+        };
         let colour = [
             -COLOUR_REACH * it.warmth - COLOUR_REACH / 2.0 * it.tint,
             COLOUR_REACH * it.tint,
             COLOUR_REACH * it.warmth - COLOUR_REACH / 2.0 * it.tint,
         ];
-        let mut w: [f32; 3] =
-            std::array::from_fn(|c| w[c].clamp(0.0, 1.0).powf(2f32.powf(colour[c])));
-        let grey = 0.299 * w[0] + 0.587 * w[1] + 0.114 * w[2];
-        let bend = 2f32.powf(-it.brightness);
-        for v in &mut w {
-            *v = (grey + (1.0 + it.saturation) * (*v - grey))
-                .clamp(0.0, 1.0)
-                .powf(bend);
-        }
-        w
+        let u: [f32; 3] =
+            std::array::from_fn(|c| bend((w[c] - TARGET.0) / span, 2f32.powf(colour[c])));
+        let grey = 0.299 * u[0] + 0.587 * u[1] + 0.114 * u[2];
+        let brightness = 2f32.powf(-it.brightness);
+        u.map(|v| {
+            let v = bend(grey + (1.0 + it.saturation) * (v - grey), brightness);
+            (TARGET.0 + v * span).clamp(0.0, 1.0)
+        })
     }
 }
 
@@ -1090,17 +1094,29 @@ mod tests {
     }
 
     #[test]
-    fn black_and_white_stay_where_they_are() {
+    fn the_black_and_the_white_of_the_picture_stay_where_they_are() {
         let all = Adjust {
             black: 0.0,
             white: 0.0,
             warmth: 0.7,
             tint: -0.4,
             saturation: 0.9,
-            brightness: -0.6,
+            brightness: 0.8,
         };
-        assert_eq!(all.apply([0.0; 3]), [0.0; 3]);
-        assert_eq!(all.apply([1.0; 3]), [1.0; 3]);
+        // the two targets are the picture's black and white: neither moves, in any channel
+        for end in [TARGET.0, TARGET.1] {
+            for v in all.apply([end; 3]) {
+                assert!((v - end).abs() < 1e-6, "{end} became {v}");
+            }
+        }
+        // nor does what was clipped past them
+        for end in [0.0, 1.0] {
+            for v in all.apply([end; 3]) {
+                assert!((v - end).abs() < 1e-6, "{end} became {v}");
+            }
+        }
+        // while the middle does
+        assert!(all.apply([0.5; 3])[1] > 0.5);
     }
 
     #[test]

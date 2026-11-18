@@ -956,9 +956,9 @@ function renderRoom() {
   const adjusted = (negative && room.adjust.get(negative.id)) || {};
   for (const slider of ADJUSTS) {
     slider.value = adjusted[slider.dataset.adjust] || 0;
-    slider.disabled = !converted;
+    slider.disabled = !converted || room.busy;
   }
-  $("adj-reset").disabled = !converted || !Object.values(adjusted).some((v) => v);
+  $("adj-reset").disabled = !converted || room.busy || !Object.values(adjusted).some((v) => v);
   $("save-one").classList.toggle("btn-primary", converted);
   $("save-one").disabled = !negative || room.busy;
   $("save-all").disabled = room.negatives.length < 2 || room.busy;
