@@ -246,15 +246,13 @@
 
     <section class="group" aria-labelledby="g-look">
       <h2 id="g-look">Conversion</h2>
-      <p class="field-label" id="look-label">Rendering</p>
-      <div class="segmented" role="radiogroup" aria-labelledby="look-label">
-        <label><input type="radio" name="look" value="print" checked><span>Print</span></label>
-        <label><input type="radio" name="look" value="linear"><span>Scene light</span></label>
-      </div>
-      <label class="field">Clipping, % of the frame at each end
-        <input id="clip" type="number" min="0" max="10" step="0.05" value="0.1" inputmode="decimal">
+      <label class="field">Shadows clipped, % of the frame
+        <input id="clip-shadows" type="number" min="0" max="10" step="0.05" value="0.5" inputmode="decimal">
       </label>
-      <p class="hint">More gives more contrast and a firmer neutral, and loses detail in the darkest and the brightest tones.</p>
+      <label class="field">Highlights clipped, % of the frame
+        <input id="clip-highlights" type="number" min="0" max="1" step="0.001" value="0.001" inputmode="decimal">
+      </label>
+      <p class="hint">More gives more contrast and a firmer neutral, and loses detail in the darkest or the brightest tones. Dust shows white on a positive: clip more highlights when a dusty frame comes out dark.</p>
       <label class="check"><input type="checkbox" id="crop" checked><span>Keep only the frame in the saved file</span></label>
     </section>
 
@@ -299,6 +297,7 @@
     <h2 id="g-convert">Convert</h2>
     <dl class="measured" id="measured" hidden>
       <div><dt>Film base</dt><dd id="m-base"></dd></div>
+      <div><dt>White balance</dt><dd id="m-wb"></dd></div>
       <div><dt>Black at</dt><dd id="m-black"></dd></div>
       <div><dt>White at</dt><dd id="m-white"></dd></div>
     </dl>

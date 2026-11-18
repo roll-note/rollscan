@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::negative::{self, Area, Linear, Look, Options, Positive, Report};
+use crate::negative::{self, Area, Linear, Options, Positive, Report};
 use crate::operations::Rgb;
 use crate::{Error, Result};
 
@@ -26,10 +26,10 @@ pub struct Recipe {
     pub base_area: Option<[usize; 4]>,
     /// The frame: where the levels are measured.
     pub frame: Option<[usize; 4]>,
-    /// Percent of the frame left to clip at each end; 0.1 when not given.
-    pub clip: Option<f32>,
-    /// "print" (when not given) or "linear".
-    pub look: Option<String>,
+    /// Percent of the frame left to clip to black, and to white; 0.5 and 0.001 when not
+    /// given.
+    pub clip_shadows: Option<f32>,
+    pub clip_highlights: Option<f32>,
     /// Keep only the frame in the saved file.
     #[serde(default)]
     pub crop: bool,
@@ -45,16 +45,17 @@ impl Recipe {
             let y1 = area[3].div_ceil(scale).clamp(y0 + 1, within.h.max(y0 + 1));
             (x0, x1, y0, y1)
         };
+        let defaults = Options::default();
         Options {
             base: self.base,
             base_area: self.base_area.map(shrink),
             frame: self.frame.map(shrink),
-            clip: self.clip.unwrap_or(0.1),
-            look: match self.look.as_deref() {
-                Some("linear") => Look::LINEAR,
-                _ => Look::PRINT,
-            },
-            ..Options::default()
+            clip_shadows: self.clip_shadows.unwrap_or(defaults.clip_shadows),
+            clip_highlights: self.clip_highlights.unwrap_or(defaults.clip_highlights),
+            // the levels are measured on a picture as small as the one a whole RAW file
+            // is shrunk to, so that what is looked at and what is saved get the same
+            shrink: (defaults.shrink / scale).max(1),
+            ..defaults
         }
     }
 }
@@ -88,6 +89,7 @@ pub struct Darkroom {
 fn report_json(report: &Report) -> Value {
     json!({
         "base": report.base,
+        "wb": report.wb,
         "black": report.levels.lo,
         "white": report.levels.hi,
         "warnings": report.warnings,
@@ -309,7 +311,7 @@ mod tests {
                 let log_h = if x < 400 {
                     0.0
                 } else {
-                    0.2 + 2.0 * (x - 400) as f32 / 3600.0
+                    0.2 + 1.4 * (x - 400) as f32 / 3600.0
                 };
                 [0.55, 0.65, 0.75].map(|gamma| 10f32.powf(-gamma * log_h))
             })
@@ -351,12 +353,32 @@ mod tests {
         assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
         let base = report["base"].as_array().unwrap();
         assert!((base[0].as_f64().unwrap() - 0.6).abs() < 1e-3, "{report}");
+        let wb = report["wb"].as_array().unwrap();
+        assert!((wb[2].as_f64().unwrap() - 2.0).abs() < 1e-2, "{report}");
         assert_eq!(report["warnings"], json!([]));
 
         assert_eq!(room.remove(1).unwrap(), json!([]));
         assert!(!dir.join("in/1").exists());
         assert!(room.preview(1, &recipe()).is_err());
         assert!(room.remove(1).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_is_looked_at_and_what_is_saved_get_the_same_levels() {
+        let (room, dir) = darkroom("same");
+        room.add("a.RAF", b"raw").unwrap();
+        let (_, shown) = room.preview(1, &recipe()).unwrap();
+        let saved = room.save(1, &recipe(), &dir.join("out")).unwrap();
+        for point in ["black", "white"] {
+            for c in 0..3 {
+                let (a, b) = (
+                    shown[point][c].as_f64().unwrap(),
+                    saved["report"][point][c].as_f64().unwrap(),
+                );
+                assert!((a - b).abs() < 0.01, "{point} {c}: {a} shown, {b} saved");
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

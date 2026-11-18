@@ -84,16 +84,16 @@ enum Command {
         /// x0,x1,y0,y1 [default: the middle of the picture]
         #[arg(long, value_parser = area)]
         frame: Option<negative::Area>,
-        /// percent of the frame left to clip at each end of every channel
-        #[arg(long, default_value_t = 0.1)]
-        clip: f32,
-        /// as a print, with a toe and a shoulder, or as the scene's light
-        #[arg(long, default_value = "print", value_parser = ["print", "linear"])]
-        look: String,
-        /// densities above the base to show as black, instead of the measured ones: r,g,b
+        /// percent of the frame left to clip to black in every channel
+        #[arg(long, default_value_t = 0.5)]
+        clip_shadows: f32,
+        /// percent of the frame left to clip to white in every channel
+        #[arg(long, default_value_t = 0.001)]
+        clip_highlights: f32,
+        /// levels to show as black, 0 to 1, instead of the measured ones: r,g,b
         #[arg(long, value_parser = triple, conflicts_with = "black_at")]
         black: Option<[f32; 3]>,
-        /// densities above the base to show as white: r,g,b
+        /// levels to show as white, 0 to 1: r,g,b
         #[arg(long, value_parser = triple, conflicts_with = "white_at")]
         white: Option<[f32; 3]>,
         /// an area of the negative to show as black: x0,x1,y0,y1
@@ -388,8 +388,8 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         base,
         base_rgb,
         frame,
-        clip,
-        look,
+        clip_shadows,
+        clip_highlights,
         black,
         white,
         black_at,
@@ -403,35 +403,32 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         base: *base_rgb,
         base_area: *base,
         frame: *frame,
-        clip: *clip,
+        clip_shadows: *clip_shadows,
+        clip_highlights: *clip_highlights,
         black: *black,
         white: *white,
-        look: if look == "linear" {
-            negative::Look::LINEAR
-        } else {
-            negative::Look::PRINT
-        },
+        ..negative::Options::default()
     };
     if black_at.is_some() || white_at.is_some() {
         // A point picked on the negative goes through the same sums as the picture:
-        // sensor value, over the base, to a density.
+        // sensor value, balanced on the base, inverted and encoded.
         let film_base = match (options.base, options.base_area) {
             (Some(rgb), _) => rgb,
             (None, Some(area)) => negative::measure_base(&img, area)?,
             (None, None) => negative::guess_base(&img)?,
         };
         options.base = Some(film_base);
-        let densities = |area: negative::Area| -> Result<[f32; 3]> {
-            let picked = negative::measure_base(&img, area)?;
-            Ok(std::array::from_fn(|c| {
-                negative::density(picked[c], film_base[c])
-            }))
+        let picked = |area: negative::Area| -> Result<[f32; 3]> {
+            Ok(negative::level(
+                negative::measure_base(&img, area)?,
+                film_base,
+            ))
         };
         if let Some(area) = black_at {
-            options.black = Some(densities(*area)?);
+            options.black = Some(picked(*area)?);
         }
         if let Some(area) = white_at {
-            options.white = Some(densities(*area)?);
+            options.white = Some(picked(*area)?);
         }
     }
     let (positive, report) = negative::convert(&img, &options)?;
@@ -439,10 +436,12 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
     positive.save(&out)?;
     let [r, g, b] = report.base;
     writeln!(cli.out, "Film base: {r:.4} {g:.4} {b:.4}")?;
+    let [r, g, b] = report.wb;
+    writeln!(cli.out, "White balance: {r:.3} {g:.3} {b:.3}")?;
     let (lo, hi) = (report.levels.lo, report.levels.hi);
     writeln!(
         cli.out,
-        "Black at densities {:.3} {:.3} {:.3}, white at {:.3} {:.3} {:.3}",
+        "Black at {:.3} {:.3} {:.3}, white at {:.3} {:.3} {:.3}",
         lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]
     )?;
     for warning in &report.warnings {
@@ -577,10 +576,21 @@ mod tests {
         );
         assert!(!dir.join("frame.tif").exists());
         assert!(rig.state().events.is_empty());
+        // the two clippings are taken: the file is what stops it, not the arguments
+        let clipped = [
+            "convert",
+            not_raw.to_str().unwrap(),
+            "--clip-shadows",
+            "0.2",
+            "--clip-highlights",
+            "0.01",
+        ];
+        assert_eq!(run(&rig, &dir.join("c.json"), &clipped, "").0, 1);
         for args in [
             &["convert"][..],
             &["convert", "a.raf", "--base", "1,2,3"],
-            &["convert", "a.raf", "--look", "sepia"],
+            &["convert", "a.raf", "--look", "print"],
+            &["convert", "a.raf", "--clip", "0.1"],
             &[
                 "convert",
                 "a.raf",

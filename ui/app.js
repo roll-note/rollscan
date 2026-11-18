@@ -844,8 +844,8 @@ function convertLog(text) {
 // as numbers to the other negatives
 function recipeFor(id) {
   const recipe = {
-    clip: clamp(Number($("clip").value) || 0, 0, 10),
-    look: document.querySelector("input[name=look]:checked").value,
+    clip_shadows: clamp(Number($("clip-shadows").value) || 0, 0, 10),
+    clip_highlights: clamp(Number($("clip-highlights").value) || 0, 0, 1),
     crop: $("crop").checked,
     frame: room.frame,
   };
@@ -928,6 +928,7 @@ function renderRoom() {
   const numbers = (values, digits) => values.map((v) => v.toFixed(digits)).join("  ");
   if (report) {
     $("m-base").textContent = numbers(report.base, 3);
+    $("m-wb").textContent = numbers(report.wb, 2);
     $("m-black").textContent = numbers(report.black, 2);
     $("m-white").textContent = numbers(report.white, 2);
   }
@@ -1181,8 +1182,9 @@ document.querySelectorAll("input[name=mode]").forEach((r) =>
 document.querySelectorAll("input[name=draw]").forEach((r) => r.addEventListener("change", renderRoom));
 // the settings change what a converted negative looks like: one shown as shot stays as it is
 const developIfConverted = () => { if (room.converted.has(room.current)) develop(); };
-document.querySelectorAll("input[name=look]").forEach((r) => r.addEventListener("change", developIfConverted));
-$("clip").addEventListener("input", () => { if (room.converted.has(room.current)) developSoon(); });
+for (const id of ["clip-shadows", "clip-highlights"]) {
+  $(id).addEventListener("input", () => { if (room.converted.has(room.current)) developSoon(); });
+}
 $("convert-one").addEventListener("click", () => {
   if (room.current == null) return;
   if (room.converted.has(room.current)) room.converted.delete(room.current);
