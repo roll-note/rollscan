@@ -234,37 +234,128 @@
 <div class="shell" id="convert-view" hidden>
   <form class="panel panel-left" id="recipe" autocomplete="off">
     <section class="group" aria-labelledby="g-negatives">
-      <h2 id="g-negatives">Negatives</h2>
+      <div class="group-head">
+        <h2 id="g-negatives">Negatives</h2>
+        <button type="button" class="tip" aria-label="About the negatives" aria-describedby="tip-negatives">
+          <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
+        </button>
+        <span class="tip-text" role="tooltip" id="tip-negatives">Add RAW files, or drop them anywhere on the window. The files themselves are never changed.</span>
+      </div>
       <input type="file" id="raw-files" multiple hidden
         accept=".raf,.dng,.nef,.nrw,.cr2,.cr3,.arw,.orf,.rw2,.pef,.srw,.iiq,.3fr,.erf,.mrw,.x3f">
       <button type="button" id="add-negatives" class="btn btn-block">
         <svg aria-hidden="true" class="icon"><use href="#i-plus"/></svg><span>Add RAW files</span>
       </button>
-      <p class="hint">Or drop them anywhere on the window. The files themselves are never changed.</p>
       <ul class="negatives" id="negatives" aria-label="Negatives to convert"></ul>
     </section>
 
     <section class="group" aria-labelledby="g-look">
-      <h2 id="g-look">Conversion</h2>
+      <div class="group-head">
+        <h2 id="g-look">Conversion</h2>
+        <button type="button" class="tip" aria-label="About the clipping" aria-describedby="tip-look">
+          <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
+        </button>
+        <span class="tip-text" role="tooltip" id="tip-look">The share of the frame left to turn fully black, and fully white. More gives more contrast and a firmer neutral, and loses detail in the darkest or the brightest tones. Dust shows white on a positive: clip more highlights when a dusty frame comes out dark.</span>
+      </div>
       <label class="field">Shadows clipped, % of the frame
         <input id="clip-shadows" type="number" min="0" max="10" step="0.05" value="0.5" inputmode="decimal">
       </label>
       <label class="field">Highlights clipped, % of the frame
         <input id="clip-highlights" type="number" min="0" max="1" step="0.001" value="0.001" inputmode="decimal">
       </label>
-      <p class="hint">More gives more contrast and a firmer neutral, and loses detail in the darkest or the brightest tones. Dust shows white on a positive: clip more highlights when a dusty frame comes out dark.</p>
-      <label class="check"><input type="checkbox" id="crop" checked><span>Keep only the frame in the saved file</span></label>
+    </section>
+
+    <section class="group" aria-labelledby="g-crop">
+      <div class="group-head">
+        <h2 id="g-crop">Crop to the frame</h2>
+        <button type="button" class="tip" aria-label="About cropping" aria-describedby="tip-crop">
+          <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
+        </button>
+        <span class="tip-text" role="tooltip" id="tip-crop">The frame drawn on the picture is what is kept: on the screen, in the saved file, or both. Show the whole picture again to draw the frame or the film base, or to move them.</span>
+      </div>
+      <label class="switch"><span>On the screen</span><input type="checkbox" role="switch" id="crop-view" disabled></label>
+      <label class="switch"><span>In the saved file</span><input type="checkbox" role="switch" id="crop" checked></label>
+    </section>
+
+    <section class="group" aria-labelledby="g-adjust">
+      <div class="group-head">
+        <h2 id="g-adjust">Adjustments</h2>
+        <button type="button" class="tip" aria-label="About the adjustments" aria-describedby="tip-adjust">
+          <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
+        </button>
+        <span class="tip-text" role="tooltip" id="tip-adjust">For the negative shown, once it is converted. Each negative keeps its own. Type a value, or drag: 0 changes nothing. A double click on a slider, or the arrow beside it, puts it back.</span>
+      </div>
+      <div class="adjust" title="Above 0, a deeper black; below, a lighter one.">
+        <label for="adj-black">Black point</label>
+        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
+          data-adjust-value="black" aria-label="Black point, from -100 to 100">
+        <button type="button" class="adjust-reset" data-adjust-reset="black" aria-label="Reset black point" title="Reset black point">
+          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
+        </button>
+        <input id="adj-black" type="range" min="-100" max="100" step="1" value="0" data-adjust="black">
+      </div>
+      <div class="adjust" title="Above 0, a brighter white; below, a duller one.">
+        <label for="adj-white">White point</label>
+        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
+          data-adjust-value="white" aria-label="White point, from -100 to 100">
+        <button type="button" class="adjust-reset" data-adjust-reset="white" aria-label="Reset white point" title="Reset white point">
+          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
+        </button>
+        <input id="adj-white" type="range" min="-100" max="100" step="1" value="0" data-adjust="white">
+      </div>
+      <div class="adjust" title="Above 0, warmer mid-tones; below, cooler. Black and white stay neutral.">
+        <label for="adj-warmth">Warmth</label>
+        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
+          data-adjust-value="warmth" aria-label="Warmth, from -100 to 100">
+        <button type="button" class="adjust-reset" data-adjust-reset="warmth" aria-label="Reset warmth" title="Reset warmth">
+          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
+        </button>
+        <input id="adj-warmth" type="range" min="-100" max="100" step="1" value="0" data-adjust="warmth">
+      </div>
+      <div class="adjust" title="Above 0, more magenta in the mid-tones; below, more green.">
+        <label for="adj-tint">Tint</label>
+        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
+          data-adjust-value="tint" aria-label="Tint, from -100 to 100">
+        <button type="button" class="adjust-reset" data-adjust-reset="tint" aria-label="Reset tint" title="Reset tint">
+          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
+        </button>
+        <input id="adj-tint" type="range" min="-100" max="100" step="1" value="0" data-adjust="tint">
+      </div>
+      <div class="adjust" title="Above 0, more colour; -100 is none at all.">
+        <label for="adj-saturation">Saturation</label>
+        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
+          data-adjust-value="saturation" aria-label="Saturation, from -100 to 100">
+        <button type="button" class="adjust-reset" data-adjust-reset="saturation" aria-label="Reset saturation" title="Reset saturation">
+          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
+        </button>
+        <input id="adj-saturation" type="range" min="-100" max="100" step="1" value="0" data-adjust="saturation">
+      </div>
+      <div class="adjust" title="Above 0, brighter mid-tones; below, darker. Black and white stay where they are.">
+        <label for="adj-brightness">Brightness</label>
+        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
+          data-adjust-value="brightness" aria-label="Brightness, from -100 to 100">
+        <button type="button" class="adjust-reset" data-adjust-reset="brightness" aria-label="Reset brightness" title="Reset brightness">
+          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
+        </button>
+        <input id="adj-brightness" type="range" min="-100" max="100" step="1" value="0" data-adjust="brightness">
+      </div>
+      <button type="button" id="adj-reset" class="btn btn-block">Reset all adjustments</button>
     </section>
 
     <section class="group" aria-labelledby="g-out">
-      <h2 id="g-out">Saved in</h2>
+      <div class="group-head">
+        <h2 id="g-out">Saved in</h2>
+        <button type="button" class="tip" aria-label="About the saved files" aria-describedby="tip-out">
+          <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
+        </button>
+        <span class="tip-text" role="tooltip" id="tip-out">16-bit TIFF files, named after the RAW file: <span class="mono">DSCF0012_positive.tif</span>. The same folder as the scans.</span>
+      </div>
       <div class="folder">
         <span class="folder-path" id="positives-path" aria-labelledby="g-out"></span>
         <button type="button" id="positives-browse" class="btn btn-small">
           <svg aria-hidden="true" class="icon"><use href="#i-folder"/></svg><span>Change</span>
         </button>
       </div>
-      <p class="hint">16-bit TIFF files, named after the RAW file: <span class="mono">DSCF0012_positive.tif</span>. The same folder as the scans.</p>
     </section>
   </form>
 

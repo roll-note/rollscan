@@ -806,6 +806,8 @@ const room = {
   base: null,      // { area, from, rgb }: drawn on the negative `from`, measured as `rgb`
   frame: null,     // [x0, x1, y0, y1] in the RAW file's pixels, the same for every negative
   converted: new Set(), // the ids of the negatives shown as positives: the others as shot
+  cropView: false, // show only the frame, when there is one
+  adjust: new Map(), // what is changed on each negative's positive: id -> { black, white, ... }
   picture: null,   // what is shown of the current negative
   report: null,    // what its conversion found, when it is shown converted
   seq: 0,          // only the last conversion asked for is shown
@@ -815,7 +817,9 @@ const MOVING = "Drag inside it to move it, its edges or corners to resize it; st
 let roomDrawing = null; // while a rectangle is being drawn: { kind, from: [x, y], area }
 let developTimer = null;
 
+const ADJUSTS = [...document.querySelectorAll("input[data-adjust]")];
 const currentNegative = () => room.negatives.find((n) => n.id === room.current) || null;
+const showsCrop = () => room.cropView && !!room.frame;
 const drawKind = () => document.querySelector("input[name=draw]:checked").value;
 
 function setMode(next) {
@@ -852,6 +856,10 @@ function recipeFor(id) {
   };
   if (room.base && room.base.from === id) recipe.base_area = room.base.area;
   else if (room.base && room.base.rgb) recipe.base = room.base.rgb;
+  // the sliders run from -100 to 100, the conversion counts from -1 to 1
+  if (room.adjust.has(id)) {
+    recipe.adjust = Object.fromEntries(Object.entries(room.adjust.get(id)).map(([k, v]) => [k, v / 100]));
+  }
   return recipe;
 }
 
@@ -862,13 +870,22 @@ function drawPositive() {
   canvas.hidden = !picture || !negative;
   $("positive-empty").hidden = !canvas.hidden || room.current != null;
   if (canvas.hidden) return;
-  if (canvas.width !== picture.width || canvas.height !== picture.height) {
-    canvas.width = picture.width;
-    canvas.height = picture.height;
+  const scale = picture.width / negative.w;
+  // only the frame, when that is asked for and there is one: nothing is drawn on it then
+  const cropped = showsCrop();
+  canvas.classList.toggle("is-drawable", !cropped);
+  if (cropped) canvas.style.cursor = "";
+  const [sx, sy, sw, sh] = cropped
+    ? [Math.floor(room.frame[0] * scale), Math.floor(room.frame[2] * scale),
+      Math.max(1, Math.round((room.frame[1] - room.frame[0]) * scale)), Math.max(1, Math.round((room.frame[3] - room.frame[2]) * scale))]
+    : [0, 0, picture.width, picture.height];
+  if (canvas.width !== sw || canvas.height !== sh) {
+    canvas.width = sw;
+    canvas.height = sh;
   }
   const ctx = canvas.getContext("2d");
-  ctx.drawImage(picture, 0, 0);
-  const scale = picture.width / negative.w;
+  ctx.drawImage(picture, sx, sy, sw, sh, 0, 0, sw, sh);
+  if (cropped) return;
   const outline = (area, color, dashed) => {
     const [x0, x1, y0, y1] = area.map((v) => v * scale);
     ctx.lineWidth = Math.max(2, picture.width / 600);
@@ -912,7 +929,11 @@ function renderRoom() {
 
   $("draw-step").hidden = !negative;
   const from = room.base && room.negatives.find((n) => n.id === room.base.from);
-  $("draw-text").textContent = drawKind() === "base"
+  $("crop-view").disabled = !room.frame;
+  $("crop-view").checked = showsCrop();
+  $("draw-text").textContent = showsCrop()
+    ? "Only the frame is shown. Switch off Crop to the frame, On the screen, to draw on the picture or to move what is drawn."
+    : drawKind() === "base"
     ? "Click on bare film, in a gap between two frames or on the rebate, or drag a rectangle there: bare film and nothing else. "
       + "It is measured once and serves for every negative here, so they must be of the same film. "
       + (room.base
@@ -949,6 +970,21 @@ function renderRoom() {
   $("convert-one").replaceChildren(...(converted
     ? [document.createTextNode("Show the negative again")]
     : [icon("play"), Object.assign(document.createElement("span"), { textContent: "Convert" })]));
+  // the adjustments are the shown negative's own, and move nothing until it is converted
+  const adjusted = (negative && room.adjust.get(negative.id)) || {};
+  const locked = !converted || room.busy;
+  for (const slider of ADJUSTS) {
+    const key = slider.dataset.adjust;
+    const value = adjusted[key] || 0;
+    const typed = document.querySelector(`[data-adjust-value="${key}"]`);
+    slider.value = value;
+    slider.disabled = locked;
+    // what is being typed is left alone: "-" or an empty field on the way to a number
+    if (document.activeElement !== typed) typed.value = value;
+    typed.disabled = locked;
+    document.querySelector(`[data-adjust-reset="${key}"]`).disabled = locked || !value;
+  }
+  $("adj-reset").disabled = locked || !Object.values(adjusted).some((v) => v);
   $("save-one").classList.toggle("btn-primary", converted);
   $("save-one").disabled = !negative || room.busy;
   $("save-all").disabled = room.negatives.length < 2 || room.busy;
@@ -1089,6 +1125,7 @@ async function removeNegative(id) {
   // what was measured on it still holds for the others
   if (room.base && room.base.from === id) room.base = room.base.rgb ? { ...room.base, from: null } : null;
   room.converted.delete(id);
+  room.adjust.delete(id);
   if (room.current === id) selectNegative(room.negatives.length ? room.negatives[0].id : null);
   else renderRoom();
 }
@@ -1205,13 +1242,13 @@ function drawTo(e) {
 }
 
 $("positive").addEventListener("pointerdown", (e) => {
-  if (!currentNegative() || room.busy || e.button !== 0) return;
+  if (!currentNegative() || room.busy || e.button !== 0 || showsCrop()) return;
   $("positive").setPointerCapture(e.pointerId);
   roomDrawing = { kind: drawKind(), from: negativeXY(e), area: null, grip: gripAt(e) };
 });
 $("positive").addEventListener("pointermove", (e) => {
   if (roomDrawing) drawTo(e);
-  else if (currentNegative()) $("positive").style.cursor = room.busy ? "" : gripCursor(gripAt(e));
+  else if (currentNegative()) $("positive").style.cursor = room.busy || showsCrop() ? "" : gripCursor(gripAt(e));
 });
 $("positive").addEventListener("pointerup", (e) => {
   if (!roomDrawing) return;
@@ -1256,6 +1293,39 @@ const developIfConverted = () => { if (room.converted.has(room.current)) develop
 for (const id of ["clip-shadows", "clip-highlights"]) {
   $(id).addEventListener("input", () => { if (room.converted.has(room.current)) developSoon(); });
 }
+// one adjustment of the negative shown is set to a value, from its slider, typed, or put
+// back to none: kept with the negative, shown everywhere, and the positive made again
+function adjustTo(key, value) {
+  if (!room.converted.has(room.current)) return;
+  const mine = { ...room.adjust.get(room.current) };
+  const held = clamp(Math.round(Number(value)) || 0, -100, 100);
+  if (held) mine[key] = held; else delete mine[key];
+  if (Object.keys(mine).length) room.adjust.set(room.current, mine); else room.adjust.delete(room.current);
+  renderRoom();
+  developSoon();
+}
+for (const slider of ADJUSTS) {
+  const key = slider.dataset.adjust;
+  const typed = document.querySelector(`[data-adjust-value="${key}"]`);
+  slider.addEventListener("input", () => adjustTo(key, slider.value));
+  // back to no change with a double click
+  slider.addEventListener("dblclick", () => adjustTo(key, 0));
+  typed.addEventListener("input", () => { if (typed.value !== "" && typed.value !== "-") adjustTo(key, typed.value); });
+  // leaving the field shows what was kept: a value out of range held, an empty one as 0
+  typed.addEventListener("change", () => { typed.blur(); adjustTo(key, typed.value); });
+  typed.addEventListener("blur", renderRoom);
+  document.querySelector(`[data-adjust-reset="${key}"]`).addEventListener("click", () => adjustTo(key, 0));
+}
+$("crop-view").addEventListener("change", (e) => {
+  room.cropView = e.target.checked;
+  renderRoom();
+  drawPositive();
+});
+$("adj-reset").addEventListener("click", () => {
+  room.adjust.delete(room.current);
+  renderRoom();
+  developIfConverted();
+});
 $("convert-one").addEventListener("click", () => {
   if (room.current == null) return;
   if (room.converted.has(room.current)) room.converted.delete(room.current);

@@ -96,6 +96,24 @@ enum Command {
         /// levels to show as white, 0 to 1: r,g,b
         #[arg(long, value_parser = triple, conflicts_with = "white_at")]
         white: Option<[f32; 3]>,
+        /// a deeper black above 0, a lighter one below: from -1 to 1
+        #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
+        black_point: f32,
+        /// a brighter white above 0, a duller one below: from -1 to 1
+        #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
+        white_point: f32,
+        /// warmer mid-tones above 0, cooler below: from -1 to 1
+        #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
+        warmth: f32,
+        /// more magenta in the mid-tones above 0, more green below: from -1 to 1
+        #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
+        tint: f32,
+        /// more colour above 0, none at -1: from -1 to 1
+        #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
+        saturation: f32,
+        /// brighter mid-tones above 0, darker below: from -1 to 1
+        #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
+        brightness: f32,
         /// an area of the negative to show as black: x0,x1,y0,y1
         #[arg(long, value_parser = area)]
         black_at: Option<negative::Area>,
@@ -134,6 +152,13 @@ fn numbers<T: std::str::FromStr, const N: usize>(
 fn area(text: &str) -> std::result::Result<negative::Area, String> {
     let [x0, x1, y0, y1] = numbers(text, "give four whole numbers: x0,x1,y0,y1")?;
     Ok((x0, x1, y0, y1))
+}
+
+fn adjustment(text: &str) -> std::result::Result<f32, String> {
+    match text.parse::<f32>() {
+        Ok(v) if (-1.0..=1.0).contains(&v) => Ok(v),
+        _ => Err("give a number from -1 to 1".into()),
+    }
 }
 
 fn triple(text: &str) -> std::result::Result<[f32; 3], String> {
@@ -394,6 +419,12 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         white,
         black_at,
         white_at,
+        black_point,
+        white_point,
+        warmth,
+        tint,
+        saturation,
+        brightness,
     } = command
     else {
         unreachable!("only called for convert")
@@ -408,6 +439,14 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         black: *black,
         white: *white,
         shrink: negative::levels_shrink(img.w, img.h),
+        adjust: negative::Adjust {
+            black: *black_point,
+            white: *white_point,
+            warmth: *warmth,
+            tint: *tint,
+            saturation: *saturation,
+            brightness: *brightness,
+        },
         ..negative::Options::default()
     };
     if black_at.is_some() || white_at.is_some() {
@@ -587,11 +626,24 @@ mod tests {
             "0.01",
         ];
         assert_eq!(run(&rig, &dir.join("c.json"), &clipped, "").0, 1);
+        let adjusted = [
+            "convert",
+            not_raw.to_str().unwrap(),
+            "--black-point=0.1",
+            "--white-point=-0.1",
+            "--warmth=0.2",
+            "--tint=-0.2",
+            "--saturation=-1",
+            "--brightness=1",
+        ];
+        assert_eq!(run(&rig, &dir.join("c.json"), &adjusted, "").0, 1);
         for args in [
             &["convert"][..],
             &["convert", "a.raf", "--base", "1,2,3"],
             &["convert", "a.raf", "--look", "print"],
             &["convert", "a.raf", "--clip", "0.1"],
+            &["convert", "a.raf", "--brightness", "3"],
+            &["convert", "a.raf", "--warmth", "warm"],
             &[
                 "convert",
                 "a.raf",
