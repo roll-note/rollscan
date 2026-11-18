@@ -1,7 +1,30 @@
 # Turning a colour negative into a positive
 
-`rollscan convert` takes the RAW file of one frame, shot on the scanner, and saves the
-positive as a 16-bit TIFF. It needs no camera and no Arduino.
+The app turns the RAW file of a frame, shot on the scanner, into a positive saved as a
+16-bit TIFF. It needs no camera and no Arduino.
+
+## In the app
+
+Pick **Convert** at the top of the window.
+
+1. **Add RAW files**, or drop them on the window. The files stay where they are: the app
+   works on a copy, forgotten when it quits. Each one shows as a positive.
+2. Under the picture, pick **Film base** and drag a rectangle inside a gap between two
+   frames, or on the rebate: bare film and nothing else. It is measured once and serves
+   for every negative in the list, so they must be of the same film.
+3. Pick **Frame** and drag a rectangle just inside the frame, leaving out the rebate, the
+   gaps and the film holder. The black and white points are measured there, at the same
+   place in every negative.
+4. Choose the rendering and the clipping on the left; the picture follows.
+5. **Save this positive**, or **Save all**. The files go where the scans go, named after
+   the RAW file: `DSCF0012_positive.tif`. Saving again replaces the file saved before.
+
+The right-hand panel shows the base and the densities used, and what to check: a channel
+clipped in the scan, a thin negative, a frame area that holds some of the film holder.
+
+## From the command line
+
+`rollscan convert` does the same to one file:
 
 ```bash
 rollscan convert DSCF0012.RAF \

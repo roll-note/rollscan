@@ -72,6 +72,29 @@ impl Linear {
         (y0..y1).flat_map(move |y| self.px[y * self.w + x0..y * self.w + x1].iter())
     }
 
+    /// The picture `k` times smaller: each pixel the mean of `k` by `k` of this one's.
+    pub fn shrunk(&self, k: usize) -> Linear {
+        let k = k.max(1);
+        let (w, h) = ((self.w / k).max(1), (self.h / k).max(1));
+        let mut px = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                let mut sum = [0.0f32; 3];
+                let mut n = 0.0;
+                for yy in (y * k..(y * k + k).min(self.h)).take(k) {
+                    for p in &self.px[yy * self.w + x * k..yy * self.w + (x * k + k).min(self.w)] {
+                        for c in 0..3 {
+                            sum[c] += p[c];
+                        }
+                        n += 1.0;
+                    }
+                }
+                px.push(sum.map(|v| v / n));
+            }
+        }
+        Linear { w, h, px }
+    }
+
     /// The middle of the picture, a tenth of it left out on every side: where the frame
     /// is when nobody said, without the rebate and the gaps around it.
     pub fn middle(&self) -> Area {

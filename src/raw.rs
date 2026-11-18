@@ -15,9 +15,10 @@ use crate::{Error, Result};
 /// in at every pixel, and nothing else. No white balance, no colour matrix, no curve.
 pub fn load(path: &Path) -> Result<Linear> {
     let unreadable = |why: String| {
+        let name = path.file_name().unwrap_or(path.as_os_str());
         Error::Invalid(format!(
             "Can't read {} as a RAW file: {why}",
-            path.display()
+            name.display()
         ))
     };
     let mut raw = rawler::decode_file(path).map_err(|e| unreadable(e.to_string()))?;

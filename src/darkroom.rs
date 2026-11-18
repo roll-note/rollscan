@@ -1,0 +1,352 @@
+//! The negatives given to the app to convert: kept while the app runs, shown as positives
+//! while their conversion is adjusted, and saved as TIFF files when it is right.
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::negative::{self, Area, Linear, Look, Options, Positive, Report};
+use crate::operations::Rgb;
+use crate::{Error, Result};
+
+/// A negative is looked at through a copy about this wide at most: enough to judge the
+/// colours and to draw on, and converted again in the time it takes to let go of the mouse.
+const PREVIEW_SIDE: usize = 2000;
+const PREVIEW_QUALITY: u8 = 88;
+
+/// How a negative is to be converted, as the page asks. Areas are `[x0, x1, y0, y1]` in
+/// the pixels of the RAW file.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Recipe {
+    /// The film's base as the sensor reads it, when it was measured in another negative.
+    pub base: Option<[f32; 3]>,
+    /// Where the bare base is in this negative.
+    pub base_area: Option<[usize; 4]>,
+    /// The frame: where the levels are measured.
+    pub frame: Option<[usize; 4]>,
+    /// Percent of the frame left to clip at each end; 0.1 when not given.
+    pub clip: Option<f32>,
+    /// "print" (when not given) or "linear".
+    pub look: Option<String>,
+    /// Keep only the frame in the saved file.
+    #[serde(default)]
+    pub crop: bool,
+}
+
+impl Recipe {
+    /// The conversion asked for, of a picture `scale` times smaller than the RAW file.
+    fn options(&self, scale: usize, within: &Linear) -> Options {
+        let shrink = |area: [usize; 4]| -> Area {
+            let x0 = (area[0] / scale).min(within.w.saturating_sub(1));
+            let y0 = (area[2] / scale).min(within.h.saturating_sub(1));
+            let x1 = area[1].div_ceil(scale).clamp(x0 + 1, within.w.max(x0 + 1));
+            let y1 = area[3].div_ceil(scale).clamp(y0 + 1, within.h.max(y0 + 1));
+            (x0, x1, y0, y1)
+        };
+        Options {
+            base: self.base,
+            base_area: self.base_area.map(shrink),
+            frame: self.frame.map(shrink),
+            clip: self.clip.unwrap_or(0.1),
+            look: match self.look.as_deref() {
+                Some("linear") => Look::LINEAR,
+                _ => Look::PRINT,
+            },
+            ..Options::default()
+        }
+    }
+}
+
+struct Negative {
+    name: String,
+    raw: PathBuf,
+    /// The size of the picture in the RAW file.
+    w: usize,
+    h: usize,
+    /// How many times smaller the copy looked at is.
+    scale: usize,
+    small: Arc<Linear>,
+}
+
+impl Negative {
+    fn describe(&self, id: u64) -> Value {
+        json!({ "id": id, "name": self.name, "w": self.w, "h": self.h })
+    }
+}
+
+pub struct Darkroom {
+    dir: PathBuf,
+    load: fn(&Path) -> Result<Linear>,
+    negatives: Mutex<(u64, BTreeMap<u64, Negative>)>,
+}
+
+fn report_json(report: &Report) -> Value {
+    json!({
+        "base": report.base,
+        "black": report.levels.lo,
+        "white": report.levels.hi,
+        "warnings": report.warnings,
+    })
+}
+
+fn missing(id: u64) -> Error {
+    Error::Invalid(format!(
+        "Negative {id} is not in the app any more: add its file again."
+    ))
+}
+
+impl Darkroom {
+    /// A darkroom that keeps the files it is given in `dir`, and reads them with `load`.
+    pub fn new(dir: PathBuf, load: fn(&Path) -> Result<Linear>) -> Darkroom {
+        Darkroom {
+            dir,
+            load,
+            negatives: Mutex::new((0, BTreeMap::new())),
+        }
+    }
+
+    /// Takes in a RAW file: `name` as it was called where it came from, and its content.
+    pub fn add(&self, name: &str, content: &[u8]) -> Result<Value> {
+        // only the last part of the name, whatever the page sent
+        let name = Path::new(name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .ok_or_else(|| Error::Invalid("The file needs a name.".into()))?
+            .to_string();
+        let id = {
+            let mut negatives = self.negatives.lock().unwrap();
+            negatives.0 += 1;
+            negatives.0
+        };
+        let folder = self.dir.join(id.to_string());
+        std::fs::create_dir_all(&folder)?;
+        let raw = folder.join(&name);
+        std::fs::write(&raw, content)?;
+        let picture = match (self.load)(&raw) {
+            Ok(picture) => picture,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&folder);
+                return Err(e);
+            }
+        };
+        let scale = picture.w.max(picture.h).div_ceil(PREVIEW_SIDE).max(1);
+        let negative = Negative {
+            name,
+            raw,
+            w: picture.w,
+            h: picture.h,
+            scale,
+            small: Arc::new(picture.shrunk(scale)),
+        };
+        let described = negative.describe(id);
+        self.negatives.lock().unwrap().1.insert(id, negative);
+        Ok(described)
+    }
+
+    pub fn list(&self) -> Value {
+        let negatives = self.negatives.lock().unwrap();
+        json!(
+            negatives
+                .1
+                .iter()
+                .map(|(id, n)| n.describe(*id))
+                .collect::<Vec<_>>()
+        )
+    }
+
+    pub fn remove(&self, id: u64) -> Result<Value> {
+        let gone = self.negatives.lock().unwrap().1.remove(&id);
+        let negative = gone.ok_or_else(|| missing(id))?;
+        if let Some(folder) = negative.raw.parent() {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+        Ok(self.list())
+    }
+
+    /// The positive of a negative as the recipe makes it, small, as a JPEG to look at, and
+    /// what the conversion found.
+    pub fn preview(&self, id: u64, recipe: &Recipe) -> Result<(Vec<u8>, Value)> {
+        let (small, scale) = {
+            let negatives = self.negatives.lock().unwrap();
+            let negative = negatives.1.get(&id).ok_or_else(|| missing(id))?;
+            (negative.small.clone(), negative.scale)
+        };
+        let (positive, report) = negative::convert(&small, &recipe.options(scale, &small))?;
+        let picture = Rgb {
+            w: positive.w,
+            h: positive.h,
+            px: positive.px.iter().map(|v| (v >> 8) as u8).collect(),
+        };
+        Ok((picture.to_jpeg(PREVIEW_QUALITY)?, report_json(&report)))
+    }
+
+    /// Converts the whole RAW file and saves the positive in `folder`, named after the
+    /// file. A positive saved before under that name is replaced.
+    pub fn save(&self, id: u64, recipe: &Recipe, folder: &Path) -> Result<Value> {
+        let (raw, name) = {
+            let negatives = self.negatives.lock().unwrap();
+            let negative = negatives.1.get(&id).ok_or_else(|| missing(id))?;
+            (negative.raw.clone(), negative.name.clone())
+        };
+        let picture = (self.load)(&raw)?;
+        let options = recipe.options(1, &picture);
+        let (mut positive, report) = negative::convert(&picture, &options)?;
+        if let (true, Some(frame)) = (recipe.crop, options.frame) {
+            positive = positive.cropped(frame);
+        }
+        std::fs::create_dir_all(folder)?;
+        let stem = Path::new(&name)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("negative");
+        let out = folder.join(format!("{stem}_positive.tif"));
+        positive.save(&out)?;
+        Ok(json!({
+            "saved": out,
+            "w": positive.w,
+            "h": positive.h,
+            "report": report_json(&report),
+        }))
+    }
+}
+
+impl Drop for Darkroom {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+impl Positive {
+    /// The part of the picture inside `area`.
+    pub fn cropped(&self, (x0, x1, y0, y1): Area) -> Positive {
+        let (x1, y1) = (x1.min(self.w), y1.min(self.h));
+        let (x0, y0) = (x0.min(x1), y0.min(y1));
+        let mut px = Vec::with_capacity((x1 - x0) * (y1 - y0) * 3);
+        for y in y0..y1 {
+            px.extend_from_slice(&self.px[(y * self.w + x0) * 3..(y * self.w + x1) * 3]);
+        }
+        Positive {
+            w: x1 - x0,
+            h: y1 - y0,
+            px,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: [f32; 3] = [0.6, 0.3, 0.15];
+
+    /// A "RAW file" for the tests: whatever it holds, a negative of 400 x 200 with bare
+    /// base on the left and a ramp of greys beside it. A file starting with "bad" is not one.
+    fn load(path: &Path) -> Result<Linear> {
+        if std::fs::read(path)?.starts_with(b"bad") {
+            return Err(Error::Invalid("Can't read this as a RAW file".into()));
+        }
+        let (w, h) = (4000, 2000);
+        let px = (0..w * h)
+            .map(|i| {
+                let x = i % w;
+                let log_h = if x < 400 {
+                    0.0
+                } else {
+                    0.2 + 2.0 * (x - 400) as f32 / 3600.0
+                };
+                [0.55, 0.65, 0.75].map(|gamma| 10f32.powf(-gamma * log_h))
+            })
+            .map(|t| [BASE[0] * t[0], BASE[1] * t[1], BASE[2] * t[2]])
+            .collect();
+        Ok(Linear { w, h, px })
+    }
+
+    fn darkroom(name: &str) -> (Darkroom, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("rollscan-darkroom-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        (Darkroom::new(dir.join("in"), load), dir)
+    }
+
+    fn recipe() -> Recipe {
+        Recipe {
+            base_area: Some([40, 360, 100, 1900]),
+            frame: Some([400, 4000, 0, 2000]),
+            ..Recipe::default()
+        }
+    }
+
+    #[test]
+    fn a_file_is_taken_in_shown_and_forgotten() {
+        let (room, dir) = darkroom("add");
+        let added = room.add("../../DSCF0001.RAF", b"raw").unwrap();
+        assert_eq!(
+            added,
+            json!({ "id": 1, "name": "DSCF0001.RAF", "w": 4000, "h": 2000 })
+        );
+        assert!(dir.join("in/1/DSCF0001.RAF").exists());
+        assert_eq!(room.list(), json!([added]));
+
+        let (jpeg, report) = room.preview(1, &recipe()).unwrap();
+        assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
+        let base = report["base"].as_array().unwrap();
+        assert!((base[0].as_f64().unwrap() - 0.6).abs() < 1e-3, "{report}");
+        assert_eq!(report["warnings"], json!([]));
+
+        assert_eq!(room.remove(1).unwrap(), json!([]));
+        assert!(!dir.join("in/1").exists());
+        assert!(room.preview(1, &recipe()).is_err());
+        assert!(room.remove(1).is_err());
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_raw_file_is_refused_and_not_kept() {
+        let (room, dir) = darkroom("bad");
+        assert!(room.add("notes.txt", b"bad").is_err());
+        assert!(room.add("", b"raw").is_err());
+        assert_eq!(room.list(), json!([]));
+        assert!(!dir.join("in/1").exists());
+    }
+
+    #[test]
+    fn the_positive_is_saved_whole_or_cropped_to_the_frame() {
+        let (room, dir) = darkroom("save");
+        room.add("DSCF0002.RAF", b"raw").unwrap();
+        let out = dir.join("out");
+        let saved = room.save(1, &recipe(), &out).unwrap();
+        assert_eq!(saved["saved"], json!(out.join("DSCF0002_positive.tif")));
+        assert_eq!(
+            (saved["w"].as_u64(), saved["h"].as_u64()),
+            (Some(4000), Some(2000))
+        );
+        let whole = std::fs::metadata(out.join("DSCF0002_positive.tif"))
+            .unwrap()
+            .len();
+        assert!(whole > 4000 * 2000 * 6);
+
+        let cropped = Recipe {
+            crop: true,
+            ..recipe()
+        };
+        let saved = room.save(1, &cropped, &out).unwrap();
+        assert_eq!(
+            (saved["w"].as_u64(), saved["h"].as_u64()),
+            (Some(3600), Some(2000))
+        );
+        // the same levels as in the small copy looked at, to about a bin
+        let (_, seen) = room.preview(1, &recipe()).unwrap();
+        for c in 0..3 {
+            let (a, b) = (
+                saved["report"]["white"][c].as_f64().unwrap(),
+                seen["white"][c].as_f64().unwrap(),
+            );
+            assert!((a - b).abs() < 0.01, "{a} saved, {b} seen");
+        }
+        drop(room);
+        assert!(!dir.join("in").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

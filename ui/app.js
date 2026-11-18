@@ -385,6 +385,8 @@ function renderSettings(s, locked) {
   $("file-name").placeholder = s.name; // left empty, the files are named after the roll
   $("folder-path").textContent = shortPath(s.out_dir);
   $("folder-path").title = s.out_dir;
+  $("positives-path").textContent = shortPath(s.out_dir);
+  $("positives-path").title = s.out_dir;
   const first = String(s.start).padStart(2, "0");
   const stem = s.file_name.trim() || s.name;
   $("file-example").textContent = `Files: ${stem}_${first}.jpg, ${stem}_${first}.raf…`;
@@ -688,6 +690,7 @@ document.querySelectorAll("[data-frame]").forEach((b) => b.addEventListener("cli
 // (listed in the Shortcuts dialog: keep the two in step)
 document.addEventListener("keydown", (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (mode !== "scan" && e.key !== "?") return; // nothing moves the film while converting
   if (e.target.closest("input, select, textarea, dialog") || document.querySelector("dialog[open]")) return;
   const press = (button) => {
     if (!button || button.hidden || button.disabled) return;
@@ -771,10 +774,12 @@ async function browse(path) {
   }));
 }
 
-$("browse").addEventListener("click", async () => {
-  await browse(state ? state.settings.out_dir : "");
-  $("folders").showModal();
-});
+for (const id of ["browse", "positives-browse"]) {
+  $(id).addEventListener("click", async () => {
+    await browse(state ? state.settings.out_dir : "");
+    $("folders").showModal();
+  });
+}
 $("create-folder").addEventListener("click", async () => {
   const name = $("new-folder").value.trim();
   if (!name || !browsing) return;
@@ -788,5 +793,358 @@ $("use-folder").addEventListener("click", async () => {
   if (browsing) await saveSetting({ out_dir: browsing.path });
   $("folders").close();
 });
+
+// ------------------------------------------------------------------ converting negatives
+// The other half of the app: RAW files of colour negatives come in, each is shown as a
+// positive, and what is drawn on one (the film's base, the frame) serves for all of them.
+let mode = "scan";
+const DRAWN = { base: "#ffd60a", frame: "#30d158" };
+const room = {
+  negatives: [],   // what the app holds: { id, name, w, h }
+  loading: [],     // names of the files being read
+  current: null,   // the id of the negative shown
+  base: null,      // { area, from, rgb }: drawn on the negative `from`, measured as `rgb`
+  frame: null,     // [x0, x1, y0, y1] in the RAW file's pixels, the same for every negative
+  picture: null,   // the positive shown
+  report: null,    // what its conversion found
+  seq: 0,          // only the last conversion asked for is shown
+  busy: false,     // saving
+};
+let roomDrawing = null; // while a rectangle is being drawn: { kind, from: [x, y], area }
+let developTimer = null;
+
+const currentNegative = () => room.negatives.find((n) => n.id === room.current) || null;
+const drawKind = () => document.querySelector("input[name=draw]:checked").value;
+
+function setMode(next) {
+  mode = next;
+  $("scan-view").hidden = mode !== "scan";
+  $("convert-view").hidden = mode !== "convert";
+  document.querySelectorAll("input[name=mode]").forEach((i) => { i.checked = i.value === mode; });
+  try { localStorage.setItem("rollscan.mode", mode); } catch { /* not kept */ }
+  if (mode === "scan") applyZoom(); else drawPositive();
+}
+
+function convertStatus(text, kind = "info") {
+  $("convert-status").hidden = !text;
+  $("convert-status").dataset.kind = kind;
+  $("convert-status-text").textContent = text;
+  $("convert-status-icon").setAttribute("href", `#i-${STATUS_ICONS[kind]}`);
+}
+
+function convertLog(text) {
+  const li = document.createElement("li");
+  li.textContent = text;
+  $("convert-log").append(li);
+  $("convert-log").scrollTop = $("convert-log").scrollHeight;
+}
+
+// how a negative is to be converted: the base is measured where it was drawn, and given
+// as numbers to the other negatives
+function recipeFor(id) {
+  const recipe = {
+    clip: clamp(Number($("clip").value) || 0, 0, 10),
+    look: document.querySelector("input[name=look]:checked").value,
+    crop: $("crop").checked,
+    frame: room.frame,
+  };
+  if (room.base && room.base.from === id) recipe.base_area = room.base.area;
+  else if (room.base && room.base.rgb) recipe.base = room.base.rgb;
+  return recipe;
+}
+
+function drawPositive() {
+  const canvas = $("positive");
+  const negative = currentNegative();
+  const picture = room.picture;
+  canvas.hidden = !picture || !negative;
+  $("positive-empty").hidden = !canvas.hidden || room.current != null;
+  if (canvas.hidden) return;
+  if (canvas.width !== picture.width || canvas.height !== picture.height) {
+    canvas.width = picture.width;
+    canvas.height = picture.height;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(picture, 0, 0);
+  const scale = picture.width / negative.w;
+  const outline = (area, color, dashed) => {
+    const [x0, x1, y0, y1] = area.map((v) => v * scale);
+    ctx.lineWidth = Math.max(2, picture.width / 600);
+    ctx.setLineDash(dashed ? [ctx.lineWidth * 4, ctx.lineWidth * 3] : []);
+    ctx.strokeStyle = color;
+    ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
+  };
+  const drawn = roomDrawing && roomDrawing.area ? roomDrawing.kind : null;
+  if (room.frame && drawn !== "frame") outline(room.frame, DRAWN.frame, false);
+  if (room.base && room.base.from === negative.id && drawn !== "base") outline(room.base.area, DRAWN.base, false);
+  if (drawn) outline(roomDrawing.area, DRAWN[drawn], true);
+}
+
+function renderRoom() {
+  const negative = currentNegative();
+  const items = room.negatives.map((n) => {
+    const li = document.createElement("li");
+    li.classList.toggle("is-current", n.id === room.current);
+    const name = Object.assign(document.createElement("button"), { type: "button", className: "negative-name", textContent: n.name });
+    name.title = `${n.name}, ${n.w} × ${n.h}`;
+    if (n.id === room.current) name.setAttribute("aria-current", "true");
+    name.addEventListener("click", () => selectNegative(n.id));
+    const remove = Object.assign(document.createElement("button"), { type: "button", className: "negative-remove" });
+    remove.setAttribute("aria-label", `Remove ${n.name}`);
+    remove.title = "Remove from the list (the file itself is not touched)";
+    remove.disabled = room.busy;
+    remove.append(icon("close"));
+    remove.addEventListener("click", () => removeNegative(n.id));
+    li.append(name, remove);
+    return li;
+  });
+  for (const name of room.loading) {
+    const li = document.createElement("li");
+    li.className = "is-loading";
+    li.append(Object.assign(document.createElement("span"), { className: "negative-name", textContent: `${name}: reading…` }));
+    li.firstChild.style.display = "flex";
+    li.firstChild.style.alignItems = "center";
+    items.push(li);
+  }
+  $("negatives").replaceChildren(...items);
+
+  $("draw-step").hidden = !negative;
+  const from = room.base && room.negatives.find((n) => n.id === room.base.from);
+  $("draw-text").textContent = drawKind() === "base"
+    ? "Drag a rectangle inside a gap between two frames, or on the rebate: bare film and nothing else. "
+      + "It is measured once and serves for every negative here, so they must be of the same film. "
+      + (room.base ? `Measured${from ? ` in ${from.name}` : ""}.` : "Not drawn yet: the clearest film in each picture is taken for it.")
+    : "Drag a rectangle just inside the frame, leaving out the rebate, the gaps and the film holder. "
+      + "The black and white points are measured there, at the same place in every negative here. "
+      + (room.frame ? "" : "Not drawn yet: the middle of each picture is used.");
+  $("clear-base").disabled = !room.base;
+  $("clear-frame").disabled = !room.frame;
+
+  const report = room.report;
+  $("measured").hidden = !report;
+  const numbers = (values, digits) => values.map((v) => v.toFixed(digits)).join("  ");
+  if (report) {
+    $("m-base").textContent = numbers(report.base, 3);
+    $("m-black").textContent = numbers(report.black, 2);
+    $("m-white").textContent = numbers(report.white, 2);
+  }
+  const warnings = report ? report.warnings : [];
+  const checks = warnings.map((text) => [false, text]);
+  if (report && !warnings.length) checks.push([true, "Nothing to check in this conversion"]);
+  $("warnings").replaceChildren(...checks.map(([ok, text]) => {
+    const li = document.createElement("li");
+    li.className = ok ? "is-ok" : "is-todo";
+    li.append(icon(ok ? "check" : "alert"), Object.assign(document.createElement("span"), { textContent: text }));
+    return li;
+  }));
+
+  $("save-one").disabled = !negative || room.busy;
+  $("save-all").disabled = room.negatives.length < 2 || room.busy;
+  $("save-all").textContent = room.negatives.length > 1 ? `Save all ${room.negatives.length}` : "Save all";
+  $("add-negatives").disabled = room.busy;
+  drawPositive();
+}
+
+// converts the negative shown again, small, with what is set now
+async function develop() {
+  const id = room.current;
+  if (id == null) return;
+  const seq = ++room.seq;
+  convertStatus("Converting…", "busy");
+  try {
+    const res = await fetch(`/api/negatives/${id}/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(recipeFor(id)),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => null);
+      throw new Error((data && data.error) || `The app answered ${res.status}`);
+    }
+    const report = JSON.parse(res.headers.get("X-Report") || "null");
+    const picture = await decode(await res.blob());
+    if (seq !== room.seq) {
+      if (picture.close) picture.close();
+      return;
+    }
+    if (room.picture && room.picture.close) room.picture.close();
+    room.picture = picture;
+    room.report = report;
+    if (report && room.base && room.base.from === id) room.base.rgb = report.base;
+    convertStatus("");
+  } catch (e) {
+    if (seq !== room.seq) return;
+    convertStatus(e.message, "error");
+  }
+  renderRoom();
+}
+
+function developSoon() {
+  clearTimeout(developTimer);
+  developTimer = setTimeout(develop, 150);
+}
+
+function selectNegative(id) {
+  if (room.current !== id) {
+    if (room.picture && room.picture.close) room.picture.close();
+    room.picture = null;
+    room.report = null;
+  }
+  room.current = id;
+  renderRoom();
+  if (id == null) convertStatus(""); else develop();
+}
+
+async function addNegatives(files) {
+  for (const file of files) {
+    room.loading.push(file.name);
+    renderRoom();
+    try {
+      const res = await fetch(`/api/negatives?name=${encodeURIComponent(file.name)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok) throw new Error((data && data.error) || `The app answered ${res.status}`);
+      room.negatives.push(data);
+      if (room.current == null) selectNegative(data.id);
+    } catch (e) {
+      toast(`${file.name}: ${e.message}`);
+    }
+    room.loading.splice(room.loading.indexOf(file.name), 1);
+    renderRoom();
+  }
+}
+
+async function removeNegative(id) {
+  try {
+    room.negatives = await api("DELETE", `/api/negatives/${id}`);
+  } catch (e) {
+    toast(e.message);
+    return;
+  }
+  // what was measured on it still holds for the others
+  if (room.base && room.base.from === id) room.base = room.base.rgb ? { ...room.base, from: null } : null;
+  if (room.current === id) selectNegative(room.negatives.length ? room.negatives[0].id : null);
+  else renderRoom();
+}
+
+async function saveNegatives(ids) {
+  room.busy = true;
+  renderRoom();
+  let failed = 0;
+  for (const [i, id] of ids.entries()) {
+    const negative = room.negatives.find((n) => n.id === id);
+    if (!negative) continue;
+    convertStatus(ids.length > 1 ? `Saving ${negative.name} (${i + 1} of ${ids.length})…` : `Saving ${negative.name}…`, "busy");
+    try {
+      const done = await api("POST", `/api/negatives/${id}/save`, recipeFor(id));
+      const name = done.saved.split("/").pop();
+      const told = done.report.warnings.length;
+      convertLog(`${name}, ${done.w} × ${done.h}${told ? ` (${told} thing${told === 1 ? "" : "s"} to check)` : ""}`);
+    } catch (e) {
+      failed += 1;
+      convertLog(`${negative.name} was not saved: ${e.message}`);
+    }
+  }
+  room.busy = false;
+  const saved = ids.length - failed;
+  const where = state ? shortPath(state.settings.out_dir) : "the scans' folder";
+  if (failed) convertStatus(`${failed} of ${ids.length} not saved: see below.`, "error");
+  else convertStatus(`${saved} positive${saved === 1 ? "" : "s"} saved in ${where}.`);
+  renderRoom();
+}
+
+// where in the RAW file's pixels a pointer is; the picture is fitted inside its element
+function negativeXY(e) {
+  const negative = currentNegative();
+  const canvas = $("positive");
+  const box = canvas.getBoundingClientRect();
+  const ratio = canvas.width / canvas.height;
+  let w = box.width;
+  let h = box.height;
+  if (w / h > ratio) w = h * ratio; else h = w / ratio;
+  const left = box.left + (box.width - w) / 2;
+  const top = box.top + (box.height - h) / 2;
+  return [
+    clamp(Math.round((e.clientX - left) / w * negative.w), 0, negative.w),
+    clamp(Math.round((e.clientY - top) / h * negative.h), 0, negative.h),
+  ];
+}
+
+function drawTo(e) {
+  const [x, y] = negativeXY(e);
+  const [fx, fy] = roomDrawing.from;
+  roomDrawing.area = [Math.min(fx, x), Math.max(fx, x), Math.min(fy, y), Math.max(fy, y)];
+  drawPositive();
+}
+
+$("positive").addEventListener("pointerdown", (e) => {
+  if (!currentNegative() || room.busy || e.button !== 0) return;
+  $("positive").setPointerCapture(e.pointerId);
+  roomDrawing = { kind: drawKind(), from: negativeXY(e), area: null };
+});
+$("positive").addEventListener("pointermove", (e) => { if (roomDrawing) drawTo(e); });
+$("positive").addEventListener("pointerup", (e) => {
+  if (!roomDrawing) return;
+  drawTo(e);
+  const { kind, area } = roomDrawing;
+  roomDrawing = null;
+  const negative = currentNegative();
+  // a click, not a rectangle: less than a hundredth of the picture across
+  const least = Math.max(negative.w, negative.h) / 100;
+  if (area[1] - area[0] < least || area[3] - area[2] < least) {
+    drawPositive();
+    return;
+  }
+  if (kind === "base") room.base = { area, from: negative.id, rgb: null };
+  else room.frame = area;
+  renderRoom();
+  develop();
+});
+$("positive").addEventListener("pointercancel", () => { roomDrawing = null; drawPositive(); });
+
+document.querySelectorAll("input[name=mode]").forEach((r) =>
+  r.addEventListener("change", () => setMode(r.value)));
+document.querySelectorAll("input[name=draw]").forEach((r) => r.addEventListener("change", renderRoom));
+document.querySelectorAll("input[name=look]").forEach((r) => r.addEventListener("change", develop));
+$("clip").addEventListener("input", developSoon);
+$("recipe").addEventListener("submit", (e) => e.preventDefault());
+$("clear-base").addEventListener("click", () => { room.base = null; renderRoom(); develop(); });
+$("clear-frame").addEventListener("click", () => { room.frame = null; renderRoom(); develop(); });
+$("add-negatives").addEventListener("click", () => $("raw-files").click());
+$("raw-files").addEventListener("change", (e) => {
+  const files = [...e.target.files];
+  e.target.value = ""; // the same file can be added again after it was removed
+  addNegatives(files);
+});
+$("save-one").addEventListener("click", () => room.current != null && saveNegatives([room.current]));
+$("save-all").addEventListener("click", () => saveNegatives(room.negatives.map((n) => n.id)));
+
+// files dropped anywhere on the page, while converting
+const carriesFiles = (e) => mode === "convert" && !room.busy && e.dataTransfer
+  && [...e.dataTransfer.types].includes("Files");
+window.addEventListener("dragover", (e) => {
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  $("drop-here").hidden = false;
+});
+window.addEventListener("dragleave", (e) => { if (!e.relatedTarget) $("drop-here").hidden = true; });
+window.addEventListener("drop", (e) => {
+  $("drop-here").hidden = true;
+  if (!carriesFiles(e)) return;
+  e.preventDefault();
+  addNegatives([...e.dataTransfer.files]);
+});
+
+// what the app already holds, when the page is opened again
+api("GET", "/api/negatives").then((held) => {
+  room.negatives = held;
+  if (held.length) selectNegative(held[0].id); else renderRoom();
+}).catch(() => renderRoom());
+try {
+  if (localStorage.getItem("rollscan.mode") === "convert") setMode("convert");
+} catch { /* no storage: the scan */ }
 
 reload().then(listen);

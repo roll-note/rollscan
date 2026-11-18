@@ -4,6 +4,7 @@ pub mod arduino;
 pub mod camera;
 pub mod centering;
 pub mod cli;
+pub mod darkroom;
 pub mod detect;
 pub mod devices;
 pub mod folders;

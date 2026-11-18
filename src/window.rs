@@ -51,6 +51,8 @@ pub fn run(port: u16, log_path: Option<&Path>) -> i32 {
                 .title("Rollscan")
                 .inner_size(1360.0, 900.0)
                 .min_inner_size(900.0, 600.0)
+                // files dropped on the window go to the page, which takes RAW files to convert
+                .disable_drag_drop_handler()
                 .build()?;
             Ok(())
         })
