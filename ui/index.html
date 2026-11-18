@@ -256,6 +256,30 @@
       <label class="check"><input type="checkbox" id="crop" checked><span>Keep only the frame in the saved file</span></label>
     </section>
 
+    <section class="group" aria-labelledby="g-adjust">
+      <h2 id="g-adjust">Adjustments</h2>
+      <p class="hint" id="adjust-hint">For the negative shown, once it is converted. Each negative keeps its own.</p>
+      <label class="field slider">Black point
+        <input id="adj-black" type="range" min="-1" max="1" step="0.01" value="0" data-adjust="black">
+      </label>
+      <label class="field slider">White point
+        <input id="adj-white" type="range" min="-1" max="1" step="0.01" value="0" data-adjust="white">
+      </label>
+      <label class="field slider">Warmth
+        <input id="adj-warmth" type="range" min="-1" max="1" step="0.01" value="0" data-adjust="warmth">
+      </label>
+      <label class="field slider">Tint
+        <input id="adj-tint" type="range" min="-1" max="1" step="0.01" value="0" data-adjust="tint">
+      </label>
+      <label class="field slider">Saturation
+        <input id="adj-saturation" type="range" min="-1" max="1" step="0.01" value="0" data-adjust="saturation">
+      </label>
+      <label class="field slider">Brightness
+        <input id="adj-brightness" type="range" min="-1" max="1" step="0.01" value="0" data-adjust="brightness">
+      </label>
+      <button type="button" id="adj-reset" class="btn btn-block">Reset adjustments</button>
+    </section>
+
     <section class="group" aria-labelledby="g-out">
       <h2 id="g-out">Saved in</h2>
       <div class="folder">

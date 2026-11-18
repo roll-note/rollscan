@@ -33,6 +33,9 @@ pub struct Recipe {
     /// Keep only the frame in the saved file.
     #[serde(default)]
     pub crop: bool,
+    /// What is changed on this negative's positive.
+    #[serde(default)]
+    pub adjust: negative::Adjust,
 }
 
 impl Recipe {
@@ -55,6 +58,7 @@ impl Recipe {
             clip_shadows: self.clip_shadows.unwrap_or(defaults.clip_shadows),
             clip_highlights: self.clip_highlights.unwrap_or(defaults.clip_highlights),
             shrink,
+            adjust: self.adjust,
             ..defaults
         }
     }
@@ -381,6 +385,33 @@ mod tests {
                 assert!((a - b).abs() < 0.01, "{point} {c}: {a} shown, {b} saved");
             }
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_recipe_carries_its_adjustments_to_the_picture() {
+        let (room, dir) = darkroom("adjust");
+        room.add("a.RAF", b"raw").unwrap();
+        let plain: Recipe = serde_json::from_value(json!({
+            "base_area": [40, 360, 100, 1900], "frame": [400, 4000, 0, 2000],
+        }))
+        .unwrap();
+        assert_eq!(plain.adjust, negative::Adjust::default());
+        let brighter: Recipe = serde_json::from_value(json!({
+            "base_area": [40, 360, 100, 1900], "frame": [400, 4000, 0, 2000],
+            "adjust": { "brightness": 0.5 },
+        }))
+        .unwrap();
+        let weight = |recipe: &Recipe| {
+            let saved = room.save(1, recipe, &dir.join("out")).unwrap();
+            let tiff = std::fs::read(saved["saved"].as_str().unwrap()).unwrap();
+            tiff.iter().map(|&b| b as u64).sum::<u64>()
+        };
+        assert!(weight(&brighter) > weight(&plain));
+        // what was measured does not move with what is adjusted
+        let (_, a) = room.preview(1, &plain).unwrap();
+        let (_, b) = room.preview(1, &brighter).unwrap();
+        assert_eq!(a["black"], b["black"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

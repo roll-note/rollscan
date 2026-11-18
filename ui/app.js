@@ -806,6 +806,7 @@ const room = {
   base: null,      // { area, from, rgb }: drawn on the negative `from`, measured as `rgb`
   frame: null,     // [x0, x1, y0, y1] in the RAW file's pixels, the same for every negative
   converted: new Set(), // the ids of the negatives shown as positives: the others as shot
+  adjust: new Map(), // what is changed on each negative's positive: id -> { black, white, ... }
   picture: null,   // what is shown of the current negative
   report: null,    // what its conversion found, when it is shown converted
   seq: 0,          // only the last conversion asked for is shown
@@ -815,6 +816,7 @@ const MOVING = "Drag inside it to move it, its edges or corners to resize it; st
 let roomDrawing = null; // while a rectangle is being drawn: { kind, from: [x, y], area }
 let developTimer = null;
 
+const ADJUSTS = [...document.querySelectorAll("input[data-adjust]")];
 const currentNegative = () => room.negatives.find((n) => n.id === room.current) || null;
 const drawKind = () => document.querySelector("input[name=draw]:checked").value;
 
@@ -852,6 +854,7 @@ function recipeFor(id) {
   };
   if (room.base && room.base.from === id) recipe.base_area = room.base.area;
   else if (room.base && room.base.rgb) recipe.base = room.base.rgb;
+  if (room.adjust.has(id)) recipe.adjust = room.adjust.get(id);
   return recipe;
 }
 
@@ -949,6 +952,13 @@ function renderRoom() {
   $("convert-one").replaceChildren(...(converted
     ? [document.createTextNode("Show the negative again")]
     : [icon("play"), Object.assign(document.createElement("span"), { textContent: "Convert" })]));
+  // the sliders are the shown negative's own, and move nothing until it is converted
+  const adjusted = (negative && room.adjust.get(negative.id)) || {};
+  for (const slider of ADJUSTS) {
+    slider.value = adjusted[slider.dataset.adjust] || 0;
+    slider.disabled = !converted;
+  }
+  $("adj-reset").disabled = !converted || !Object.values(adjusted).some((v) => v);
   $("save-one").classList.toggle("btn-primary", converted);
   $("save-one").disabled = !negative || room.busy;
   $("save-all").disabled = room.negatives.length < 2 || room.busy;
@@ -1089,6 +1099,7 @@ async function removeNegative(id) {
   // what was measured on it still holds for the others
   if (room.base && room.base.from === id) room.base = room.base.rgb ? { ...room.base, from: null } : null;
   room.converted.delete(id);
+  room.adjust.delete(id);
   if (room.current === id) selectNegative(room.negatives.length ? room.negatives[0].id : null);
   else renderRoom();
 }
@@ -1256,6 +1267,22 @@ const developIfConverted = () => { if (room.converted.has(room.current)) develop
 for (const id of ["clip-shadows", "clip-highlights"]) {
   $(id).addEventListener("input", () => { if (room.converted.has(room.current)) developSoon(); });
 }
+for (const slider of ADJUSTS) {
+  slider.addEventListener("input", () => {
+    if (!room.converted.has(room.current)) return;
+    const mine = { ...room.adjust.get(room.current), [slider.dataset.adjust]: Number(slider.value) || 0 };
+    room.adjust.set(room.current, mine);
+    $("adj-reset").disabled = !Object.values(mine).some((v) => v);
+    developSoon();
+  });
+  // back to no change with a double click
+  slider.addEventListener("dblclick", () => { slider.value = 0; slider.dispatchEvent(new Event("input")); });
+}
+$("adj-reset").addEventListener("click", () => {
+  room.adjust.delete(room.current);
+  renderRoom();
+  developIfConverted();
+});
 $("convert-one").addEventListener("click", () => {
   if (room.current == null) return;
   if (room.converted.has(room.current)) room.converted.delete(room.current);

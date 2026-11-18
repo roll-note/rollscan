@@ -26,7 +26,10 @@ Pick **Convert** at the top of the window.
 4. Press **Convert**: the negative shows as a positive, and from then on follows the
    clipping chosen on the left, and what is drawn on it. **Show the negative again**
    goes back.
-5. **Save this positive**, or **Save all**, converted on the screen or not. The files go
+5. Under **Adjustments**, move a slider to change the positive shown: black point, white
+   point, warmth, tint, saturation, brightness. Each negative keeps its own; a double
+   click on a slider, or **Reset adjustments**, puts it back.
+6. **Save this positive**, or **Save all**, converted on the screen or not. The files go
    where the scans go, named after the RAW file: `DSCF0012_positive.tif`. Saving again
    replaces the file saved before.
 
@@ -55,6 +58,9 @@ rollscan convert DSCF0012.RAF \
   command prints them (between 0 and 1); `--black-at` and `--white-at` take an area of
   the negative instead.
 - `--base-rgb r,g,b` gives the base as the sensor reads it, when it was measured before.
+- `--black-point`, `--white-point`, `--warmth`, `--tint`, `--saturation` and
+  `--brightness` adjust the positive, each from -1 to 1, 0 changing nothing. Write a
+  value below zero with an equals sign: `--tint=-0.2`.
 
 The command prints the base, the white balance and the two points it measured, so that a
 roll can be converted with the same numbers from one frame to the next.
@@ -147,11 +153,32 @@ canopy, where nothing was neutral, that removes a colour that was in the scene.
 
 The sRGB curve is applied last, and the picture is written on 16 bits a channel.
 
-## Where an adjustment goes
+## Adjusting the positive
 
 Anything done before the inversion acts backwards: brightening the negative darkens the
-positive, warming it cools the positive. So what a person adjusts acts on the positive
-side here, after the levels.
+positive, warming it cools the positive. So the adjustments act on the positive, after
+the levels and before the decoding, in this order:
+
+| Adjustment | What it does | At 1 |
+|---|---|---|
+| Black point | Moves every channel's black point up into the picture: a deeper black | A quarter of the way to the white point |
+| White point | Moves every channel's white point down into the picture: a brighter white | A quarter of the way to the black point |
+| Warmth | Raises each channel to its own power: more red and less blue in the mid-tones | Red's exponent 0.71, blue's 1.41 |
+| Tint | The same between green and the two others: more magenta above 0, more green below | Green's exponent 1.41, the others' 0.84 |
+| Saturation | Moves each pixel away from its own grey, or towards it | Twice as far; -1 is no colour at all |
+| Brightness | Raises the three channels to one power | Exponent 0.5 |
+
+Warmth, tint and brightness are powers, so black stays black and white stays white:
+only what lies between moves. That is also why warmth and tint do not undo the levels,
+which a white balance changed on the negative would: the levels set the two ends, these
+set the middle.
+
+Saturation is there for what is not done below: with no colour profile of the camera,
+colours come out less saturated than they were, and this brings them back.
+
+In the app the adjustments are kept negative by negative, and forgotten when the app is
+quit, like the list itself. The base, the frame and the clipping stay shared by the
+whole list.
 
 ## What goes wrong, and what happens then
 
