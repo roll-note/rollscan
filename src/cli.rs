@@ -1,4 +1,4 @@
-//! rollscan calibrate | preview | scan | app
+//! rollscan calibrate | preview | scan | convert | app
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -10,7 +10,7 @@ use crate::centering::{Calibration, PitchTracker, ScanEvents, ScanJob, scan_stri
 use crate::detect::Polarity;
 use crate::operations::{self, CAL_STEPS};
 use crate::settings::config_dir;
-use crate::{Result, formats, server, window};
+use crate::{Result, formats, negative, raw, server, window};
 
 #[derive(Parser)]
 #[command(
@@ -39,6 +39,7 @@ struct Args {
 }
 
 #[derive(Subcommand)]
+#[allow(clippy::large_enum_variant)] // parsed once
 enum Command {
     /// measure how far the picture moves per motor step
     Calibrate {
@@ -66,6 +67,42 @@ enum Command {
         #[arg(long, default_value_t = 1)]
         start: u32,
     },
+    /// turn the RAW file of a colour negative into a positive, saved as a 16-bit TIFF
+    Convert {
+        /// the RAW file of one frame, shot on the scanner
+        raw: PathBuf,
+        /// where to save the positive [default: next to the RAW file, as .tif]
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// an area of bare film base (a gap between frames), in pixels: x0,x1,y0,y1
+        #[arg(long, value_parser = area, conflicts_with = "base_rgb")]
+        base: Option<negative::Area>,
+        /// the base as the sensor reads it, 0..1, when it was measured before: r,g,b
+        #[arg(long, value_parser = triple)]
+        base_rgb: Option<[f32; 3]>,
+        /// the frame without rebate, gaps or holes, where the levels are measured:
+        /// x0,x1,y0,y1 [default: the middle of the picture]
+        #[arg(long, value_parser = area)]
+        frame: Option<negative::Area>,
+        /// percent of the frame left to clip at each end of every channel
+        #[arg(long, default_value_t = 0.1)]
+        clip: f32,
+        /// as a print, with a toe and a shoulder, or as the scene's light
+        #[arg(long, default_value = "print", value_parser = ["print", "linear"])]
+        look: String,
+        /// densities above the base to show as black, instead of the measured ones: r,g,b
+        #[arg(long, value_parser = triple, conflicts_with = "black_at")]
+        black: Option<[f32; 3]>,
+        /// densities above the base to show as white: r,g,b
+        #[arg(long, value_parser = triple, conflicts_with = "white_at")]
+        white: Option<[f32; 3]>,
+        /// an area of the negative to show as black: x0,x1,y0,y1
+        #[arg(long, value_parser = area)]
+        black_at: Option<negative::Area>,
+        /// an area of the negative to show as white: x0,x1,y0,y1
+        #[arg(long, value_parser = area)]
+        white_at: Option<negative::Area>,
+    },
     /// open the scanner app (what the program does when run without a command)
     App {
         /// the old name of --no-window
@@ -81,6 +118,26 @@ fn format_name(name: &str) -> std::result::Result<String, String> {
     } else {
         Err(format!("choose from {}", known.join(", ")))
     }
+}
+
+fn numbers<T: std::str::FromStr, const N: usize>(
+    text: &str,
+    what: &str,
+) -> std::result::Result<[T; N], String> {
+    let parts: Vec<T> = text
+        .split(',')
+        .map(|part| part.trim().parse().map_err(|_| what.to_string()))
+        .collect::<std::result::Result<_, _>>()?;
+    parts.try_into().map_err(|_| what.to_string())
+}
+
+fn area(text: &str) -> std::result::Result<negative::Area, String> {
+    let [x0, x1, y0, y1] = numbers(text, "give four whole numbers: x0,x1,y0,y1")?;
+    Ok((x0, x1, y0, y1))
+}
+
+fn triple(text: &str) -> std::result::Result<[f32; 3], String> {
+    numbers(text, "give three numbers: r,g,b")
 }
 
 /// What the commands reach the outside world through, so tests can stand in for it.
@@ -157,6 +214,16 @@ pub fn main(argv: impl IntoIterator<Item = String>, cli: &mut Cli) -> i32 {
         None => return (cli.run_app)(args.listen_port, window),
         Some(Command::App { no_browser }) => {
             return (cli.run_app)(args.listen_port, window && !no_browser);
+        }
+        Some(convert @ Command::Convert { .. }) => {
+            // no camera, no Arduino: only a file
+            return match convert_file(convert, cli) {
+                Ok(()) => 0,
+                Err(e) => {
+                    let _ = writeln!(cli.out, "Stopped: {e}");
+                    1
+                }
+            };
         }
         Some(command) => command,
     };
@@ -307,9 +374,88 @@ fn run_command(
                 out.display()
             )?;
         }
-        Command::App { .. } => unreachable!("handled before the hardware was touched"),
+        Command::App { .. } | Command::Convert { .. } => {
+            unreachable!("handled before the hardware was touched")
+        }
     }
     Ok(0)
+}
+
+fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
+    let Command::Convert {
+        raw: path,
+        out,
+        base,
+        base_rgb,
+        frame,
+        clip,
+        look,
+        black,
+        white,
+        black_at,
+        white_at,
+    } = command
+    else {
+        unreachable!("only called for convert")
+    };
+    let img = raw::load(path)?;
+    let mut options = negative::Options {
+        base: *base_rgb,
+        base_area: *base,
+        frame: *frame,
+        clip: *clip,
+        black: *black,
+        white: *white,
+        look: if look == "linear" {
+            negative::Look::LINEAR
+        } else {
+            negative::Look::PRINT
+        },
+    };
+    if black_at.is_some() || white_at.is_some() {
+        // A point picked on the negative goes through the same sums as the picture:
+        // sensor value, over the base, to a density.
+        let film_base = match (options.base, options.base_area) {
+            (Some(rgb), _) => rgb,
+            (None, Some(area)) => negative::measure_base(&img, area)?,
+            (None, None) => negative::guess_base(&img)?,
+        };
+        options.base = Some(film_base);
+        let densities = |area: negative::Area| -> Result<[f32; 3]> {
+            let picked = negative::measure_base(&img, area)?;
+            Ok(std::array::from_fn(|c| {
+                negative::density(picked[c], film_base[c])
+            }))
+        };
+        if let Some(area) = black_at {
+            options.black = Some(densities(*area)?);
+        }
+        if let Some(area) = white_at {
+            options.white = Some(densities(*area)?);
+        }
+    }
+    let (positive, report) = negative::convert(&img, &options)?;
+    let out = out.clone().unwrap_or_else(|| path.with_extension("tif"));
+    positive.save(&out)?;
+    let [r, g, b] = report.base;
+    writeln!(cli.out, "Film base: {r:.4} {g:.4} {b:.4}")?;
+    let (lo, hi) = (report.levels.lo, report.levels.hi);
+    writeln!(
+        cli.out,
+        "Black at densities {:.3} {:.3} {:.3}, white at {:.3} {:.3} {:.3}",
+        lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]
+    )?;
+    for warning in &report.warnings {
+        writeln!(cli.out, "Warning: {warning}")?;
+    }
+    writeln!(
+        cli.out,
+        "Saved {} ({} x {})",
+        out.display(),
+        positive.w,
+        positive.h
+    )?;
+    Ok(())
 }
 
 /// A JPEG if the name says so, a PNG otherwise.
@@ -410,6 +556,42 @@ mod tests {
         assert_eq!(code, 1);
         assert!(out.contains("rollscan calibrate"), "{out}");
         assert!(rig.state().events.is_empty());
+    }
+
+    #[test]
+    fn convert_needs_no_scanner_and_says_what_it_cannot_read() {
+        let rig = Rig::new(RigSpec::default());
+        let dir = tmp_dir();
+        let not_raw = dir.join("frame.RAF");
+        std::fs::write(&not_raw, b"not a picture").unwrap();
+        let (code, out) = run(
+            &rig,
+            &dir.join("c.json"),
+            &["convert", not_raw.to_str().unwrap()],
+            "",
+        );
+        assert_eq!(code, 1);
+        assert!(
+            out.contains("Can't read") && out.contains("frame.RAF"),
+            "{out}"
+        );
+        assert!(!dir.join("frame.tif").exists());
+        assert!(rig.state().events.is_empty());
+        for args in [
+            &["convert"][..],
+            &["convert", "a.raf", "--base", "1,2,3"],
+            &["convert", "a.raf", "--look", "sepia"],
+            &[
+                "convert",
+                "a.raf",
+                "--base",
+                "1,2,3,4",
+                "--base-rgb",
+                "0.2,0.3,0.1",
+            ],
+        ] {
+            assert_eq!(run(&rig, &dir.join("c.json"), args, "").0, 2, "{args:?}");
+        }
     }
 
     #[test]
