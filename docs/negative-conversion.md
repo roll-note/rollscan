@@ -10,8 +10,9 @@ Pick **Convert** at the top of the window.
 1. **Add RAW files**, or drag them from the file manager onto the window, whichever
    view is showing. The files themselves are never changed. Each one shows as it was
    shot: nothing is converted yet.
-2. Under the picture, pick **Film base** and drag a rectangle inside a gap between two
-   frames, or on the rebate: bare film and nothing else. It is measured once and serves
+2. Under the picture, pick **Film base** and click on bare film, in a gap between two
+   frames or on the rebate; or drag a rectangle there, bare film and nothing else. A
+   click measures a small square around it. It is measured once and serves
    for every negative in the list, so they must be of the same film. It is kept until
    the app is quit.
 3. Pick **Frame** and drag a rectangle just inside the frame, leaving out the rebate, the

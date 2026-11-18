@@ -912,7 +912,7 @@ function renderRoom() {
   $("draw-step").hidden = !negative;
   const from = room.base && room.negatives.find((n) => n.id === room.base.from);
   $("draw-text").textContent = drawKind() === "base"
-    ? "Drag a rectangle inside a gap between two frames, or on the rebate: bare film and nothing else. "
+    ? "Click on bare film, in a gap between two frames or on the rebate, or drag a rectangle there: bare film and nothing else. "
       + "It is measured once and serves for every negative here, so they must be of the same film. "
       + (room.base
         ? (room.base.rgb ? `Measured${from ? ` in ${from.name}` : ""}.` : "Measuring…")
@@ -1155,12 +1155,21 @@ $("positive").addEventListener("pointerup", (e) => {
   const negative = currentNegative();
   // a click, not a rectangle: less than a hundredth of the picture across
   const least = Math.max(negative.w, negative.h) / 100;
+  let picked = area;
   if (area[1] - area[0] < least || area[3] - area[2] < least) {
-    drawPositive();
-    return;
+    if (kind !== "base") {
+      drawPositive();
+      return;
+    }
+    // for the base, a click is enough: a small square around it, a few thousand pixels
+    // whose median no grain, dust or single pixel moves
+    const side = Math.round(least);
+    const x0 = clamp(Math.round((area[0] + area[1]) / 2 - side / 2), 0, negative.w - side);
+    const y0 = clamp(Math.round((area[2] + area[3]) / 2 - side / 2), 0, negative.h - side);
+    picked = [x0, x0 + side, y0, y0 + side];
   }
-  if (kind === "base") room.base = { area, from: negative.id, rgb: null };
-  else room.frame = area;
+  if (kind === "base") room.base = { area: picked, from: negative.id, rgb: null };
+  else room.frame = picked;
   renderRoom();
   if (room.converted.has(negative.id)) develop();
   else if (kind === "base") measureBase(negative.id);
