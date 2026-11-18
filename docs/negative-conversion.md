@@ -8,16 +8,21 @@ The app turns the RAW file of a frame, shot on the scanner, into a positive save
 Pick **Convert** at the top of the window.
 
 1. **Add RAW files**, or drag them from the file manager onto the window, whichever
-   view is showing. The files themselves are never changed. Each one shows as a positive.
+   view is showing. The files themselves are never changed. Each one shows as it was
+   shot: nothing is converted yet.
 2. Under the picture, pick **Film base** and drag a rectangle inside a gap between two
    frames, or on the rebate: bare film and nothing else. It is measured once and serves
-   for every negative in the list, so they must be of the same film.
+   for every negative in the list, so they must be of the same film. It is kept until
+   the app is quit.
 3. Pick **Frame** and drag a rectangle just inside the frame, leaving out the rebate, the
    gaps and the film holder. The black and white points are measured there, at the same
    place in every negative.
-4. Choose the rendering and the clipping on the left; the picture follows.
-5. **Save this positive**, or **Save all**. The files go where the scans go, named after
-   the RAW file: `DSCF0012_positive.tif`. Saving again replaces the file saved before.
+4. Press **Convert**: the negative shows as a positive, and from then on follows the
+   rendering and the clipping chosen on the left, and what is drawn on it. **Show the
+   negative again** goes back.
+5. **Save this positive**, or **Save all**, converted on the screen or not. The files go
+   where the scans go, named after the RAW file: `DSCF0012_positive.tif`. Saving again
+   replaces the file saved before.
 
 The right-hand panel shows the base and the densities used, and what to check: a channel
 clipped in the scan, a thin negative, a frame area that holds some of the film holder.

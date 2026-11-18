@@ -492,6 +492,26 @@ async fn remove_negative(State(app): State<App>, InPath(id): InPath<u64>) -> Res
     app.answer(move |app| Ok(app.darkroom.remove(id)?)).await
 }
 
+/// The negative as it was shot, small: a JPEG.
+async fn show_negative(State(app): State<App>, InPath(id): InPath<u64>) -> Response {
+    let work = app.clone();
+    match tokio::task::spawn_blocking(move || work.darkroom.negative_jpeg(id)).await {
+        Ok(Ok(jpeg)) => (
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            jpeg,
+        )
+            .into_response(),
+        Ok(Err(e)) => app.refusal(e.into()),
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something went wrong in the app",
+        ),
+    }
+}
+
 /// The positive as the recipe makes it, small: a JPEG, with what the conversion found in
 /// the `X-Report` header.
 async fn preview_negative(
@@ -630,6 +650,7 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
         )
         .route("/api/negatives/path", post(add_negative_at))
         .route("/api/negatives/{id}", delete(remove_negative))
+        .route("/api/negatives/{id}/negative.jpg", get(show_negative))
         .route("/api/negatives/{id}/preview", post(preview_negative))
         .route("/api/negatives/{id}/save", post(save_negative))
         .route("/api/quit", post(quit))
@@ -1079,6 +1100,7 @@ mod tests {
                     .contains("add its file again")
             );
         }
+        assert_eq!(client.get("/api/negatives/7/negative.jpg").status, 400);
         assert_eq!(
             client
                 .send(Method::DELETE, "/api/negatives/7", None, &[])

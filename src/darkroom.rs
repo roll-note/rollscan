@@ -191,6 +191,35 @@ impl Darkroom {
         Ok(self.list())
     }
 
+    /// The negative as it was shot, small, as a JPEG to look at and to draw on: the
+    /// sensor's values, brightened so that the clearest film is nearly white.
+    pub fn negative_jpeg(&self, id: u64) -> Result<Vec<u8>> {
+        let small = {
+            let negatives = self.negatives.lock().unwrap();
+            negatives
+                .1
+                .get(&id)
+                .ok_or_else(|| missing(id))?
+                .small
+                .clone()
+        };
+        let clearest = negative::guess_base(&small)?
+            .into_iter()
+            .fold(f32::MIN_POSITIVE, f32::max);
+        let px = small
+            .px
+            .iter()
+            .flatten()
+            .map(|v| (negative::srgb((v / clearest).clamp(0.0, 1.0)) * 255.0).round() as u8)
+            .collect();
+        Rgb {
+            w: small.w,
+            h: small.h,
+            px,
+        }
+        .to_jpeg(PREVIEW_QUALITY)
+    }
+
     /// The positive of a negative as the recipe makes it, small, as a JPEG to look at, and
     /// what the conversion found.
     pub fn preview(&self, id: u64, recipe: &Recipe) -> Result<(Vec<u8>, Value)> {
@@ -315,6 +344,9 @@ mod tests {
         assert!(dir.join("in/1/DSCF0001.RAF").exists());
         assert_eq!(room.list(), json!([added]));
 
+        let untouched = room.negative_jpeg(1).unwrap();
+        assert_eq!(&untouched[..2], &[0xFF, 0xD8]);
+        assert!(room.negative_jpeg(2).is_err());
         let (jpeg, report) = room.preview(1, &recipe()).unwrap();
         assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
         let base = report["base"].as_array().unwrap();

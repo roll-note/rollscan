@@ -295,7 +295,8 @@ pub fn auto_levels(img: &Linear, base: [f32; 3], frame: Area, clip: f32) -> Resu
     Ok(levels)
 }
 
-fn srgb(light: f32) -> f32 {
+/// The sRGB curve: linear light, 0..1, to the value written in a file.
+pub fn srgb(light: f32) -> f32 {
     if light <= 0.0031308 {
         12.92 * light
     } else {

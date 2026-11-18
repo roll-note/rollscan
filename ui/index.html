@@ -273,12 +273,12 @@
   <main class="stage" id="positive-viewer" tabindex="-1">
     <div class="canvas" id="positive-canvas">
       <div class="zoom">
-        <canvas id="positive" class="is-drawable" role="img" aria-label="The negative, converted to a positive, with the film base and the frame you drew outlined" hidden></canvas>
+        <canvas id="positive" class="is-drawable" role="img" aria-label="The negative, as shot or converted to a positive, with the film base and the frame you drew outlined" hidden></canvas>
       </div>
       <div class="empty" id="positive-empty">
         <svg aria-hidden="true" class="icon icon-lg"><use href="#i-film"/></svg>
         <p class="empty-title">No negative yet</p>
-        <p>Add the RAW files of a colour negative, shot on the scanner. Each one shows here as a positive.</p>
+        <p>Add the RAW files of a colour negative, shot on the scanner. Each one shows here as it was shot; Convert turns it into a positive.</p>
       </div>
     </div>
     <section class="base-step" id="draw-step" aria-labelledby="draw-title" hidden>
@@ -303,7 +303,10 @@
       <div><dt>White at</dt><dd id="m-white"></dd></div>
     </dl>
     <ul class="ready" id="warnings" aria-label="What to check"></ul>
-    <button type="button" id="save-one" class="btn btn-primary btn-big" disabled>
+    <button type="button" id="convert-one" class="btn btn-primary btn-big" disabled>
+      <svg aria-hidden="true" class="icon"><use href="#i-play"/></svg><span>Convert</span>
+    </button>
+    <button type="button" id="save-one" class="btn btn-big" disabled>
       <svg aria-hidden="true" class="icon"><use href="#i-save"/></svg><span>Save this positive</span>
     </button>
     <button type="button" id="save-all" class="btn btn-block" disabled>Save all</button>

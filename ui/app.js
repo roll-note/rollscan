@@ -805,8 +805,9 @@ const room = {
   current: null,   // the id of the negative shown
   base: null,      // { area, from, rgb }: drawn on the negative `from`, measured as `rgb`
   frame: null,     // [x0, x1, y0, y1] in the RAW file's pixels, the same for every negative
-  picture: null,   // the positive shown
-  report: null,    // what its conversion found
+  converted: new Set(), // the ids of the negatives shown as positives: the others as shot
+  picture: null,   // what is shown of the current negative
+  report: null,    // what its conversion found, when it is shown converted
   seq: 0,          // only the last conversion asked for is shown
   busy: false,     // saving
 };
@@ -913,7 +914,9 @@ function renderRoom() {
   $("draw-text").textContent = drawKind() === "base"
     ? "Drag a rectangle inside a gap between two frames, or on the rebate: bare film and nothing else. "
       + "It is measured once and serves for every negative here, so they must be of the same film. "
-      + (room.base ? `Measured${from ? ` in ${from.name}` : ""}.` : "Not drawn yet: the clearest film in each picture is taken for it.")
+      + (room.base
+        ? (room.base.rgb ? `Measured${from ? ` in ${from.name}` : ""}.` : "Measuring…")
+        : "Not drawn yet: the clearest film in each picture is taken for it.")
     : "Drag a rectangle just inside the frame, leaving out the rebate, the gaps and the film holder. "
       + "The black and white points are measured there, at the same place in every negative here. "
       + (room.frame ? "" : "Not drawn yet: the middle of each picture is used.");
@@ -938,6 +941,13 @@ function renderRoom() {
     return li;
   }));
 
+  const converted = !!negative && room.converted.has(negative.id);
+  $("convert-one").disabled = !negative || room.busy;
+  $("convert-one").className = converted ? "btn btn-block" : "btn btn-primary btn-big";
+  $("convert-one").replaceChildren(...(converted
+    ? [document.createTextNode("Show the negative again")]
+    : [icon("play"), Object.assign(document.createElement("span"), { textContent: "Convert" })]));
+  $("save-one").classList.toggle("btn-primary", converted);
   $("save-one").disabled = !negative || room.busy;
   $("save-all").disabled = room.negatives.length < 2 || room.busy;
   $("save-all").textContent = room.negatives.length > 1 ? `Save all ${room.negatives.length}` : "Save all";
@@ -945,24 +955,53 @@ function renderRoom() {
   drawPositive();
 }
 
-// converts the negative shown again, small, with what is set now
+// the small positive of a negative with what is set now, and what the conversion found
+async function previewOf(id) {
+  const res = await fetch(`/api/negatives/${id}/preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(recipeFor(id)),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new Error((data && data.error) || `The app answered ${res.status}`);
+  }
+  return { report: JSON.parse(res.headers.get("X-Report") || "null"), blob: await res.blob() };
+}
+
+// The base drawn on a negative still shown as shot: measured now, without converting what
+// is shown, so that it serves for the other negatives.
+async function measureBase(id) {
+  try {
+    const { report } = await previewOf(id);
+    if (report && room.base && room.base.from === id) room.base.rgb = report.base;
+  } catch (e) {
+    toast(e.message);
+  }
+  renderRoom();
+}
+
+// shows the current negative again: as shot, or converted with what is set now once
+// Convert was pressed for it
 async function develop() {
   const id = room.current;
   if (id == null) return;
   const seq = ++room.seq;
-  convertStatus("Converting…", "busy");
+  const converted = room.converted.has(id);
+  convertStatus(converted ? "Converting…" : "", "busy");
   try {
-    const res = await fetch(`/api/negatives/${id}/preview`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(recipeFor(id)),
-    });
-    if (!res.ok) {
-      const data = await res.json().catch(() => null);
-      throw new Error((data && data.error) || `The app answered ${res.status}`);
+    let report = null;
+    let blob;
+    if (converted) ({ report, blob } = await previewOf(id));
+    else {
+      const res = await fetch(`/api/negatives/${id}/negative.jpg`);
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error((data && data.error) || `The app answered ${res.status}`);
+      }
+      blob = await res.blob();
     }
-    const report = JSON.parse(res.headers.get("X-Report") || "null");
-    const picture = await decode(await res.blob());
+    const picture = await decode(blob);
     if (seq !== room.seq) {
       if (picture.close) picture.close();
       return;
@@ -1047,6 +1086,7 @@ async function removeNegative(id) {
   }
   // what was measured on it still holds for the others
   if (room.base && room.base.from === id) room.base = room.base.rgb ? { ...room.base, from: null } : null;
+  room.converted.delete(id);
   if (room.current === id) selectNegative(room.negatives.length ? room.negatives[0].id : null);
   else renderRoom();
 }
@@ -1122,18 +1162,28 @@ $("positive").addEventListener("pointerup", (e) => {
   if (kind === "base") room.base = { area, from: negative.id, rgb: null };
   else room.frame = area;
   renderRoom();
-  develop();
+  if (room.converted.has(negative.id)) develop();
+  else if (kind === "base") measureBase(negative.id);
 });
 $("positive").addEventListener("pointercancel", () => { roomDrawing = null; drawPositive(); });
 
 document.querySelectorAll("input[name=mode]").forEach((r) =>
   r.addEventListener("change", () => setMode(r.value)));
 document.querySelectorAll("input[name=draw]").forEach((r) => r.addEventListener("change", renderRoom));
-document.querySelectorAll("input[name=look]").forEach((r) => r.addEventListener("change", develop));
-$("clip").addEventListener("input", developSoon);
+// the settings change what a converted negative looks like: one shown as shot stays as it is
+const developIfConverted = () => { if (room.converted.has(room.current)) develop(); };
+document.querySelectorAll("input[name=look]").forEach((r) => r.addEventListener("change", developIfConverted));
+$("clip").addEventListener("input", () => { if (room.converted.has(room.current)) developSoon(); });
+$("convert-one").addEventListener("click", () => {
+  if (room.current == null) return;
+  if (room.converted.has(room.current)) room.converted.delete(room.current);
+  else room.converted.add(room.current);
+  renderRoom();
+  develop();
+});
 $("recipe").addEventListener("submit", (e) => e.preventDefault());
-$("clear-base").addEventListener("click", () => { room.base = null; renderRoom(); develop(); });
-$("clear-frame").addEventListener("click", () => { room.frame = null; renderRoom(); develop(); });
+$("clear-base").addEventListener("click", () => { room.base = null; renderRoom(); developIfConverted(); });
+$("clear-frame").addEventListener("click", () => { room.frame = null; renderRoom(); developIfConverted(); });
 $("add-negatives").addEventListener("click", () => $("raw-files").click());
 $("raw-files").addEventListener("change", (e) => {
   const files = [...e.target.files];
