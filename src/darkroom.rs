@@ -13,7 +13,7 @@ use crate::{Error, Result};
 
 /// A negative is looked at through a copy about this wide at most: enough to judge the
 /// colours and to draw on, and converted again in the time it takes to let go of the mouse.
-const PREVIEW_SIDE: usize = 2000;
+const PREVIEW_SIDE: usize = negative::LEVELS_SIDE;
 const PREVIEW_QUALITY: u8 = 88;
 
 /// How a negative is to be converted, as the page asks. Areas are `[x0, x1, y0, y1]` in
@@ -36,25 +36,25 @@ pub struct Recipe {
 }
 
 impl Recipe {
-    /// The conversion asked for, of a picture `scale` times smaller than the RAW file.
-    fn options(&self, scale: usize, within: &Linear) -> Options {
-        let shrink = |area: [usize; 4]| -> Area {
-            let x0 = (area[0] / scale).min(within.w.saturating_sub(1));
-            let y0 = (area[2] / scale).min(within.h.saturating_sub(1));
-            let x1 = area[1].div_ceil(scale).clamp(x0 + 1, within.w.max(x0 + 1));
-            let y1 = area[3].div_ceil(scale).clamp(y0 + 1, within.h.max(y0 + 1));
+    /// The conversion asked for, of a picture `scale` times smaller than the RAW file,
+    /// its levels measured on it shrunk `shrink` times more. Areas are rounded inward:
+    /// a pixel of the small picture that is half film holder stays out of the frame.
+    fn options(&self, scale: usize, shrink: usize, within: &Linear) -> Options {
+        let shrink_area = |area: [usize; 4]| -> Area {
+            let x0 = area[0].div_ceil(scale).min(within.w.saturating_sub(1));
+            let y0 = area[2].div_ceil(scale).min(within.h.saturating_sub(1));
+            let x1 = (area[1] / scale).clamp(x0 + 1, within.w.max(x0 + 1));
+            let y1 = (area[3] / scale).clamp(y0 + 1, within.h.max(y0 + 1));
             (x0, x1, y0, y1)
         };
         let defaults = Options::default();
         Options {
             base: self.base,
-            base_area: self.base_area.map(shrink),
-            frame: self.frame.map(shrink),
+            base_area: self.base_area.map(shrink_area),
+            frame: self.frame.map(shrink_area),
             clip_shadows: self.clip_shadows.unwrap_or(defaults.clip_shadows),
             clip_highlights: self.clip_highlights.unwrap_or(defaults.clip_highlights),
-            // the levels are measured on a picture as small as the one a whole RAW file
-            // is shrunk to, so that what is looked at and what is saved get the same
-            shrink: (defaults.shrink / scale).max(1),
+            shrink,
             ..defaults
         }
     }
@@ -156,7 +156,7 @@ impl Darkroom {
 
     fn take_in(&self, id: u64, name: String, raw: PathBuf, copied: bool) -> Result<Value> {
         let picture = (self.load)(&raw)?;
-        let scale = picture.w.max(picture.h).div_ceil(PREVIEW_SIDE).max(1);
+        let scale = negative::levels_shrink(picture.w, picture.h);
         let negative = Negative {
             name,
             raw,
@@ -230,7 +230,7 @@ impl Darkroom {
             let negative = negatives.1.get(&id).ok_or_else(|| missing(id))?;
             (negative.small.clone(), negative.scale)
         };
-        let (positive, report) = negative::convert(&small, &recipe.options(scale, &small))?;
+        let (positive, report) = negative::convert(&small, &recipe.options(scale, 1, &small))?;
         let picture = Rgb {
             w: positive.w,
             h: positive.h,
@@ -242,13 +242,15 @@ impl Darkroom {
     /// Converts the whole RAW file and saves the positive in `folder`, named after the
     /// file. A positive saved before under that name is replaced.
     pub fn save(&self, id: u64, recipe: &Recipe, folder: &Path) -> Result<Value> {
-        let (raw, name) = {
+        let (raw, name, scale) = {
             let negatives = self.negatives.lock().unwrap();
             let negative = negatives.1.get(&id).ok_or_else(|| missing(id))?;
-            (negative.raw.clone(), negative.name.clone())
+            (negative.raw.clone(), negative.name.clone(), negative.scale)
         };
         let picture = (self.load)(&raw)?;
-        let options = recipe.options(1, &picture);
+        // the levels are measured on the picture as small as the one looked at, so that
+        // what is saved is what was shown
+        let options = recipe.options(1, scale, &picture);
         let (mut positive, report) = negative::convert(&picture, &options)?;
         if let (true, Some(frame)) = (recipe.crop, options.frame) {
             positive = positive.cropped(frame);

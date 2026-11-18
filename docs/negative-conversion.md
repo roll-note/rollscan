@@ -52,7 +52,7 @@ rollscan convert DSCF0012.RAF \
   the negative instead.
 - `--base-rgb r,g,b` gives the base as the sensor reads it, when it was measured before.
 
-The command prints the base, the white balance and the two points it used, so that a
+The command prints the base, the white balance and the two points it measured, so that a
 roll can be converted with the same numbers from one frame to the next.
 
 ## What goes in
@@ -117,10 +117,12 @@ Three things about how they are measured:
   nothing through: either would set the black or the white point by itself. What is
   recognised as holder is left out, and the app says so when it finds some: draw the
   frame then.
-- **On the picture shrunk four times.** Grain is much stronger than the tones it sits
+- **On a small copy of the picture.** Grain is much stronger than the tones it sits
   on, most of all in the highlights of the positive, where little light came through.
-  Averaging 4 by 4 pixels first measures the tones, not the grain. What is shown in the
-  app and what is saved are measured at the same size, so they agree.
+  The picture is first shrunk until its long side is 2000 pixels at most (4 times for a
+  40-megapixel camera), each pixel the mean of those it replaces: that measures the
+  tones, not the grain. What is shown in the app is that same small copy, so what is
+  saved is what was shown.
 - **Almost no clipping of the highlights.** Dust is opaque, so it is white in the
   positive, and it is small. A share as small as 0.001 % reaches past it only when the
   frame is clean. On a dusty frame the white point lands on the dust and the picture
@@ -156,7 +158,7 @@ side here, after the levels.
 | A channel clipped in the scan | Converted anyway, with a warning: shoot with less exposure |
 | Tones brighter than the positive can hold | Held at white, with a warning past 0.1 % of the frame: shoot with more exposure |
 | The film holder in the frame area | Left out of the levels, with a warning: draw the frame |
-| A thin or flat negative | A channel is never stretched over less than 0.05, and the app says so |
+| A thin or flat negative | The measured points of a channel are never closer than 0.05, and the app says so |
 | One colour fills the frame | The levels over-correct: give `--black` and `--white` taken from a neutral frame of the same roll |
 | Dust and scratches | Left out by the clipping, as long as they cover less than it |
 

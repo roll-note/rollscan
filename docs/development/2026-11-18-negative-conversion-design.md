@@ -84,8 +84,10 @@ demosaiced, nothing else). Everything is done per channel `c`.
    `lin = clamp(GAIN * 0.01 * (1/n - 1/n_sat), 0, 1)` with `GAIN = 1.04`.
 3. **Encoding.** `e = 1.075 * sqrt(lin) - 0.075` when `lin > 0.01947`, else
    `3.8521 * lin`.
-4. **Levels.** Measured inside the frame area, on the picture shrunk 4 times (mean of
-   4 x 4), channel by channel:
+4. **Levels.** Measured inside the frame area, on the picture shrunk until its long
+   side is 2000 pixels at most (4 times for the camera measured; each pixel the mean of
+   those it replaces), channel by channel. The app's preview is that same small copy,
+   so the screen and the saved file get the same levels on any camera:
    - `lo` is the value that `clip_shadows` percent of the frame lies below (0.5 by
      default: the value that lands nearest the reference black points once the
      conversion was built and run on the six frames);

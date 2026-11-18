@@ -407,6 +407,7 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         clip_highlights: *clip_highlights,
         black: *black,
         white: *white,
+        shrink: negative::levels_shrink(img.w, img.h),
         ..negative::Options::default()
     };
     if black_at.is_some() || white_at.is_some() {

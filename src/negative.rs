@@ -35,6 +35,8 @@ const DECODE: f32 = 1.8;
 /// A frame whose encoded values span less than this in a channel is not stretched
 /// further: what would be stretched is grain and noise.
 pub const MIN_SPAN: f32 = 0.05;
+/// The levels are measured on the picture shrunk until its long side is this at most.
+pub const LEVELS_SIDE: usize = 2000;
 /// No film is this bright once inverted: what lets so little light through in a channel
 /// is the film holder, and is left out of the levels.
 const HOLDER: f32 = 10.0;
@@ -142,8 +144,9 @@ pub struct Options {
     pub clip_shadows: f32,
     /// The share of the frame, in percent, left to clip to white in every channel.
     pub clip_highlights: f32,
-    /// How many times the picture is shrunk before the levels are measured: 4 for a RAW
-    /// file as it is, 1 for a copy already 4 times smaller, so that both get the same.
+    /// How many times the picture is shrunk before the levels are measured: what
+    /// `levels_shrink` gives for a RAW file as it is, 1 for a copy already that much
+    /// smaller, so that both get the same.
     pub shrink: usize,
     /// Encoded values, 0 to 1, to use as black and white instead of the measured ones.
     pub black: Option<[f32; 3]>,
@@ -197,6 +200,12 @@ pub fn decode(w: f32) -> f32 {
 /// Where an encoded value `e` lands when its channel is stretched between `lo` and `hi`.
 pub fn stretch(e: f32, lo: f32, hi: f32) -> f32 {
     (TARGET.0 + (e - lo) / (hi - lo) * (TARGET.1 - TARGET.0)).clamp(0.0, 1.0)
+}
+
+/// How many times a picture of `w` by `h` is shrunk before its levels are measured:
+/// grain is averaged out, and a small copy made this way gets the levels of the whole.
+pub fn levels_shrink(w: usize, h: usize) -> usize {
+    w.max(h).div_ceil(LEVELS_SIDE).max(1)
 }
 
 /// The encoded value of a colour picked on the negative, the film's base being `base`:
@@ -281,6 +290,15 @@ fn measure(
     let (x0, x1, y0, y1) = frame;
     // a frame too small to shrink that much is shrunk as much as it can be
     let k = shrink.clamp(1, (x1 - x0).min(y1 - y0));
+    // The blocks averaged are those of the whole picture shrunk, not ones that start at
+    // the frame's corner: a copy shrunk beforehand then gets the same levels. A frame
+    // with no whole block inside is measured from its own corner.
+    let (ax, ay) = (x0.div_ceil(k) * k, y0.div_ceil(k) * k);
+    let (x0, y0) = if ax + k <= x1 && ay + k <= y1 {
+        (ax, ay)
+    } else {
+        (x0, y0)
+    };
     let (w, h) = ((x1 - x0) / k, (y1 - y0) / k);
     let wb = white_balance(base);
     let n_sat = wb.into_iter().fold(f32::MIN_POSITIVE, f32::max);
@@ -508,10 +526,17 @@ pub fn convert(img: &Linear, options: &Options) -> Result<(Positive, Report)> {
             )));
         }
         if !by_hand && levels.hi[c] - levels.lo[c] < MIN_SPAN {
-            // widened around its middle: a flat frame stays flat instead of turning to grain
-            let middle = (levels.hi[c] + levels.lo[c]) / 2.0;
-            levels.lo[c] = (middle - MIN_SPAN / 2.0).max(0.0);
-            levels.hi[c] = levels.lo[c] + MIN_SPAN;
+            // A flat frame stays flat instead of turning to grain. A point given by hand
+            // stays where it was put; measured ones are widened around their middle.
+            if options.black.is_some() {
+                levels.hi[c] = levels.lo[c] + MIN_SPAN;
+            } else if options.white.is_some() {
+                levels.lo[c] = levels.hi[c] - MIN_SPAN;
+            } else {
+                let middle = (levels.hi[c] + levels.lo[c]) / 2.0;
+                levels.lo[c] = (middle - MIN_SPAN / 2.0).max(0.0);
+                levels.hi[c] = levels.lo[c] + MIN_SPAN;
+            }
         }
     }
 
@@ -720,6 +745,47 @@ mod tests {
         let fine = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 1).unwrap();
         let shrunk = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 2).unwrap();
         assert!(shrunk.hi[1] < fine.hi[1] && shrunk.lo[1] > fine.lo[1]);
+    }
+
+    #[test]
+    fn a_shrunk_copy_gets_the_levels_of_the_whole_picture() {
+        let mut img = wedge();
+        for (i, p) in img.px.iter_mut().enumerate() {
+            let grain = 0.7 + 0.6 * ((i * 7919) % 13) as f32 / 12.0;
+            *p = p.map(|v| v * grain);
+        }
+        // a frame that does not start on a multiple of 3, measured on the whole picture
+        // shrunk 3 times, and on a copy 3 times smaller with the frame rounded inward
+        let whole = auto_levels(&img, BASE, (13, 207, 4, 38), 0.5, 0.5, 3).unwrap();
+        let copy = auto_levels(&img.shrunk(3), BASE, (5, 69, 2, 12), 0.5, 0.5, 1).unwrap();
+        assert_eq!(whole, copy);
+        assert_eq!(levels_shrink(7752, 5184), 4);
+        assert_eq!(levels_shrink(6000, 4000), 3);
+        assert_eq!(levels_shrink(1200, 800), 1);
+    }
+
+    #[test]
+    fn a_point_given_by_hand_is_never_moved() {
+        let flat = Options {
+            black: Some([0.5; 3]),
+            white: None,
+            base: Some(BASE),
+            frame: Some((0, 8, 0, 8)),
+            ..Options::default()
+        };
+        let img = Linear {
+            w: 8,
+            h: 8,
+            px: vec![[0.069, 0.0345, 0.01725]; 64], // encodes to 0.51
+        };
+        let (_, report) = convert(&img, &flat).unwrap();
+        assert_eq!(report.levels.lo, [0.5; 3]);
+        for c in 0..3 {
+            assert!(
+                (report.levels.hi[c] - 0.5 - MIN_SPAN).abs() < 1e-6,
+                "{report:?}"
+            );
+        }
     }
 
     #[test]
