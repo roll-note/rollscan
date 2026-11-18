@@ -995,27 +995,48 @@ function selectNegative(id) {
   if (id == null) convertStatus(""); else develop();
 }
 
-async function addNegatives(files) {
+// Files picked or dropped in a browser come with their content; files dropped on the
+// app's window come as the place they are in (a string), and the app reads them there.
+let adding = Promise.resolve(); // one file at a time, in the order they came
+function addNegatives(files) {
   for (const file of files) {
-    room.loading.push(file.name);
-    renderRoom();
-    try {
-      const res = await fetch(`/api/negatives?name=${encodeURIComponent(file.name)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/octet-stream" },
-        body: file,
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok) throw new Error((data && data.error) || `The app answered ${res.status}`);
-      room.negatives.push(data);
-      if (room.current == null) selectNegative(data.id);
-    } catch (e) {
-      toast(`${file.name}: ${e.message}`);
-    }
-    room.loading.splice(room.loading.indexOf(file.name), 1);
-    renderRoom();
+    const name = typeof file === "string" ? file.split(/[\\/]/).pop() : file.name;
+    room.loading.push(name);
+    adding = adding.then(async () => {
+      try {
+        const res = typeof file === "string"
+          ? await fetch("/api/negatives/path", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ path: file }),
+          })
+          : await fetch(`/api/negatives?name=${encodeURIComponent(name)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/octet-stream" },
+            body: file,
+          });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) throw new Error((data && data.error) || `The app answered ${res.status}`);
+        room.negatives.push(data);
+        if (room.current == null) selectNegative(data.id);
+      } catch (e) {
+        toast(e.message.includes(name) ? e.message : `${name}: ${e.message}`);
+      }
+      room.loading.splice(room.loading.indexOf(name), 1);
+      renderRoom();
+    });
   }
+  renderRoom();
 }
+
+// what the app's window calls: files are over it, or were dropped on it
+window.rollscanDragging = (over) => { $("drop-here").hidden = !over || room.busy; };
+window.rollscanDropped = (paths) => {
+  $("drop-here").hidden = true;
+  if (room.busy) return;
+  if (mode !== "convert") setMode("convert"); // dropping files says what they are for
+  addNegatives(paths);
+};
 
 async function removeNegative(id) {
   try {
@@ -1122,8 +1143,8 @@ $("raw-files").addEventListener("change", (e) => {
 $("save-one").addEventListener("click", () => room.current != null && saveNegatives([room.current]));
 $("save-all").addEventListener("click", () => saveNegatives(room.negatives.map((n) => n.id)));
 
-// files dropped anywhere on the page, while converting
-const carriesFiles = (e) => mode === "convert" && !room.busy && e.dataTransfer
+// files dropped anywhere on the page, in a browser (the app's window tells the page itself)
+const carriesFiles = (e) => !room.busy && e.dataTransfer
   && [...e.dataTransfer.types].includes("Files");
 window.addEventListener("dragover", (e) => {
   if (!carriesFiles(e)) return;
@@ -1135,6 +1156,7 @@ window.addEventListener("drop", (e) => {
   $("drop-here").hidden = true;
   if (!carriesFiles(e)) return;
   e.preventDefault();
+  if (mode !== "convert") setMode("convert");
   addNegatives([...e.dataTransfer.files]);
 });
 

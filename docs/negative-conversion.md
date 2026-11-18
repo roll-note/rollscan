@@ -7,8 +7,8 @@ The app turns the RAW file of a frame, shot on the scanner, into a positive save
 
 Pick **Convert** at the top of the window.
 
-1. **Add RAW files**, or drop them on the window. The files stay where they are: the app
-   works on a copy, forgotten when it quits. Each one shows as a positive.
+1. **Add RAW files**, or drag them from the file manager onto the window, whichever
+   view is showing. The files themselves are never changed. Each one shows as a positive.
 2. Under the picture, pick **Film base** and drag a rectangle inside a gap between two
    frames, or on the rebate: bare film and nothing else. It is measured once and serves
    for every negative in the list, so they must be of the same film.

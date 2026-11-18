@@ -477,6 +477,17 @@ async fn add_negative(
     .await
 }
 
+/// `{"path": "..."}`: a RAW file dropped on the app's window, read where it lies.
+async fn add_negative_at(State(app): State<App>, Json(body): Json<Value>) -> Response {
+    app.answer(move |app| {
+        let path = body["path"]
+            .as_str()
+            .ok_or_else(|| Error::Invalid("path: where the file is".into()))?;
+        Ok(app.darkroom.add_path(&app.local_path(path)?)?)
+    })
+    .await
+}
+
 async fn remove_negative(State(app): State<App>, InPath(id): InPath<u64>) -> Response {
     app.answer(move |app| Ok(app.darkroom.remove(id)?)).await
 }
@@ -617,6 +628,7 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
                 .post(add_negative)
                 .layer(DefaultBodyLimit::max(MAX_RAW)),
         )
+        .route("/api/negatives/path", post(add_negative_at))
         .route("/api/negatives/{id}", delete(remove_negative))
         .route("/api/negatives/{id}/preview", post(preview_negative))
         .route("/api/negatives/{id}/save", post(save_negative))
@@ -1040,6 +1052,18 @@ mod tests {
         assert!(
             why.starts_with("Can't read notes.raf as a RAW file"),
             "{why}"
+        );
+        let nowhere = client.post_json("/api/negatives/path", json!({ "path": "/no/such.RAF" }));
+        assert_eq!(nowhere.status, 400);
+        assert!(
+            nowhere.json()["error"]
+                .as_str()
+                .unwrap()
+                .contains("such.RAF")
+        );
+        assert_eq!(
+            client.post_json("/api/negatives/path", json!({})).status,
+            400
         );
         assert_eq!(client.get("/api/negatives").json(), json!([]));
         for (method, path) in [

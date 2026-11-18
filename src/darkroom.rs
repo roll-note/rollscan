@@ -62,6 +62,9 @@ impl Recipe {
 struct Negative {
     name: String,
     raw: PathBuf,
+    /// The app's own copy of the file, to delete when the negative is forgotten: a file
+    /// read where it lies is never touched.
+    copied: bool,
     /// The size of the picture in the RAW file.
     w: usize,
     h: usize,
@@ -116,26 +119,46 @@ impl Darkroom {
             .filter(|n| !n.is_empty())
             .ok_or_else(|| Error::Invalid("The file needs a name.".into()))?
             .to_string();
-        let id = {
-            let mut negatives = self.negatives.lock().unwrap();
-            negatives.0 += 1;
-            negatives.0
-        };
+        let id = self.next_id();
         let folder = self.dir.join(id.to_string());
         std::fs::create_dir_all(&folder)?;
         let raw = folder.join(&name);
         std::fs::write(&raw, content)?;
-        let picture = match (self.load)(&raw) {
-            Ok(picture) => picture,
-            Err(e) => {
-                let _ = std::fs::remove_dir_all(&folder);
-                return Err(e);
-            }
-        };
+        let taken = self.take_in(id, name, raw, true);
+        if taken.is_err() {
+            let _ = std::fs::remove_dir_all(&folder);
+        }
+        taken
+    }
+
+    /// Takes in a RAW file where it lies on this computer: read there, never changed.
+    pub fn add_path(&self, path: &Path) -> Result<Value> {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| Error::Invalid(format!("{} is not a file.", path.display())))?
+            .to_string();
+        if !path.is_file() {
+            return Err(Error::Invalid(format!(
+                "{name} is not a file: drop RAW files, not folders."
+            )));
+        }
+        self.take_in(self.next_id(), name, path.to_path_buf(), false)
+    }
+
+    fn next_id(&self) -> u64 {
+        let mut negatives = self.negatives.lock().unwrap();
+        negatives.0 += 1;
+        negatives.0
+    }
+
+    fn take_in(&self, id: u64, name: String, raw: PathBuf, copied: bool) -> Result<Value> {
+        let picture = (self.load)(&raw)?;
         let scale = picture.w.max(picture.h).div_ceil(PREVIEW_SIDE).max(1);
         let negative = Negative {
             name,
             raw,
+            copied,
             w: picture.w,
             h: picture.h,
             scale,
@@ -160,7 +183,9 @@ impl Darkroom {
     pub fn remove(&self, id: u64) -> Result<Value> {
         let gone = self.negatives.lock().unwrap().1.remove(&id);
         let negative = gone.ok_or_else(|| missing(id))?;
-        if let Some(folder) = negative.raw.parent() {
+        if negative.copied
+            && let Some(folder) = negative.raw.parent()
+        {
             let _ = std::fs::remove_dir_all(folder);
         }
         Ok(self.list())
@@ -300,6 +325,32 @@ mod tests {
         assert!(!dir.join("in/1").exists());
         assert!(room.preview(1, &recipe()).is_err());
         assert!(room.remove(1).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_dropped_on_the_app_is_read_where_it_lies_and_never_deleted() {
+        let (room, dir) = darkroom("path");
+        let pictures = dir.join("pictures");
+        std::fs::create_dir_all(&pictures).unwrap();
+        let raw = pictures.join("DSCF0003.RAF");
+        std::fs::write(&raw, b"raw").unwrap();
+        std::fs::write(pictures.join("another.RAF"), b"raw").unwrap();
+
+        let added = room.add_path(&raw).unwrap();
+        assert_eq!(added["name"], "DSCF0003.RAF");
+        assert!(!dir.join("in").exists(), "no copy is made");
+        assert!(room.preview(1, &recipe()).is_ok());
+        let saved = room.save(1, &recipe(), &dir.join("out")).unwrap();
+        assert_eq!(saved["saved"], json!(dir.join("out/DSCF0003_positive.tif")));
+
+        assert!(room.add_path(&pictures).is_err(), "a folder is no RAW file");
+        assert!(room.add_path(&pictures.join("missing.RAF")).is_err());
+        room.remove(1).unwrap();
+        assert!(raw.exists() && pictures.join("another.RAF").exists());
+        drop(room);
+        assert!(raw.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -309,6 +360,7 @@ mod tests {
         assert!(room.add("", b"raw").is_err());
         assert_eq!(room.list(), json!([]));
         assert!(!dir.join("in/1").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
