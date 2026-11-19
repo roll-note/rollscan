@@ -114,6 +114,10 @@ enum Command {
         /// brighter mid-tones above 0, darker below: from -1 to 1
         #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
         brightness: f32,
+        /// no colour left at all, saved as a grey TIFF; warmth and tint then work as a
+        /// filter on the lens would
+        #[arg(long)]
+        black_and_white: bool,
         /// an area of the negative to show as black: x0,x1,y0,y1
         #[arg(long, value_parser = area)]
         black_at: Option<negative::Area>,
@@ -425,6 +429,7 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         tint,
         saturation,
         brightness,
+        black_and_white,
     } = command
     else {
         unreachable!("only called for convert")
@@ -446,6 +451,7 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
             tint: *tint,
             saturation: *saturation,
             brightness: *brightness,
+            black_and_white: *black_and_white,
         },
         ..negative::Options::default()
     };
@@ -635,6 +641,7 @@ mod tests {
             "--tint=-0.2",
             "--saturation=-1",
             "--brightness=1",
+            "--black-and-white",
         ];
         assert_eq!(run(&rig, &dir.join("c.json"), &adjusted, "").0, 1);
         for args in [
