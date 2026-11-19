@@ -24,7 +24,12 @@ MAX_GAP_FRACTION = 0.15  # a gap is at most this share of the frame width (35mm:
 LONE_GAP_RANGE = 0.15    # one gap alone is trusted only if it puts the frame this close to center
 LONE_GAP_AGREEMENT = 0.02  # ...and other lone gaps agree with it to this share of the frame width
 WIDE_RUN = 1.5           # a bright run wider than this many gap widths is a gap merged with clear picture
+NEARLY_EVEN_STD = 0.04   # a break in a gap is bridged when its columns are as bright as the base and
+MAX_BREAK = 6            # at most this uneven, and the break at most this many columns wide (grain, dust)
+GAP_TOLERANCE = 0.25     # a run this close to the gap's width, with a frame's dense edge on one side, is the gap
 EDGE_PROBE = 4           # columns looked at just outside a run, to see what borders it
+EDGE_REACH = 8           # ...or up to this many columns further out, past a soft fringe
+FRINGE = 9               # lines thinner than this are not the bare base: a camera's sharpening
 DENSE_SHARE = 0.5        # a run borders a picture's edge if the picture is dense there in this share of
                          # the rows (measured on real thin negatives: a frame's edge 0.6-1.0, the fading
                          # edge of a clear area inside a picture 0.35 or less)
@@ -63,6 +68,28 @@ def _runs(mask: np.ndarray, min_width: int, merge: int = 3) -> list[tuple[int, i
     return [(s, e) for s, e in merged if e - s >= min_width]
 
 
+def _base_level(mean: np.ndarray) -> np.floating:
+    """The bare base's level: that of the brightest columns, once the picture's thinnest
+    bright lines are taken out (a camera's sharpening leaves a column or two brighter than
+    anything on the film beside every sharp dark edge)."""
+    half = FRINGE // 2
+    smooth = np.array([np.percentile(mean[max(0, x - half): x + half + 1], 50)
+                       for x in range(len(mean))], dtype=np.float32)
+    return np.percentile(smooth, 99)
+
+
+def _bridge(runs: list[tuple[int, int]], nearly: np.ndarray) -> list[tuple[int, int]]:
+    """Runs a few columns apart are one run when every column between them is as bright as
+    the base and only a little too uneven: grain and noise, not picture."""
+    bridged: list[tuple[int, int]] = []
+    for s, e in runs:
+        if bridged and s - bridged[-1][1] <= MAX_BREAK and nearly[bridged[-1][1]:s].all():
+            bridged[-1] = (bridged[-1][0], e)
+        else:
+            bridged.append((s, e))
+    return bridged
+
+
 def _lit_columns(a: np.ndarray, b: np.ndarray) -> slice:
     """The columns the light reaches in both previews, a little inside the edges. Outside
     them is the pressure frame's window (the mask), which doesn't move with the film."""
@@ -85,12 +112,14 @@ def detect_frame(img: np.ndarray, polarity: Literal["negative", "positive"] = "n
     the picture, and how wide the gap between two frames."""
     h, w = img.shape
     mean, std = _profiles(img, polarity)
-    base = np.percentile(mean, 99)
-    gap_cols = (mean > base - BASE_MARGIN) & (std < GAP_MAX_STD)
+    base = _base_level(mean)
+    bright = mean > base - BASE_MARGIN
+    gap_cols = bright & (std < GAP_MAX_STD)
     if gap_cols.mean() >= EMPTY_FRACTION:
         return Detection("empty")
 
-    gaps = _runs(gap_cols, min_width=max(4, int(0.01 * w)))
+    gaps = _bridge(_runs(gap_cols, min_width=1), bright & (std < NEARLY_EVEN_STD))
+    gaps = [(s, e) for s, e in gaps if e - s >= max(4, int(0.01 * w))]
     center = w / 2
 
     if not expected_width_px:
@@ -115,20 +144,45 @@ def detect_frame(img: np.ndarray, polarity: Literal["negative", "positive"] = "n
             return False                  # the window's edge or the picture's: no frame there
         return float((band[:, x0:x1].mean(axis=1) < base - BASE_MARGIN).mean()) >= DENSE_SHARE
 
+    def is_gap(a: int, b: int) -> bool:
+        return bool(gap_px) and abs((b - a) - gap_px) <= GAP_TOLERANCE * gap_px
+
     lefts, rights = [], []                # where this frame may start, and end
+    unseen_lefts, unseen_rights = [], []  # the same, worked out from the other side of a gap
+    sure_lefts, sure_rights = [], []      # the two edges of a gap seen from both sides
     for s, e in gaps:
         # Where dense picture borders a run, a frame ends or starts: this one. Or, if the
         # run is wider than any real gap (a gap merged with picture as clear as the base, or
         # with blank film), maybe its neighbour, and this one is a gap's width further.
         wide = e - s > (WIDE_RUN * gap_px if gap_px else MAX_GAP_FRACTION * expected_width_px)
-        if dense(s - EDGE_PROBE, s):      # a picture ends where the run starts
-            rights.append(float(s))
+        # The picture's edge is where it gets dense: at the run's end, or a fringe further.
+        # (A probe is dense as soon as part of it is: its first dense column is the edge.)
+        before = next((s - d for d in range(EDGE_REACH + 1) if dense(s - d - EDGE_PROBE, s - d)), None)
+        if before is not None:
+            before = next((before - i for i in range(EDGE_PROBE) if dense(before - i - 1, before - i)), before)
+        after = next((e + d for d in range(EDGE_REACH + 1) if dense(e + d, e + d + EDGE_PROBE)), None)
+        if after is not None:
+            after = next((after + i for i in range(EDGE_PROBE) if dense(after + i, after + i + 1)), after)
+        if before is not None:            # a picture ends where the run starts
+            rights.append(float(before))
             if wide and gap_px:
-                lefts.append(s + gap_px)
-        if dense(e, e + EDGE_PROBE):      # a picture starts where the run ends
-            lefts.append(float(e))
+                lefts.append(before + gap_px)
+        if after is not None:             # a picture starts where the run ends
+            lefts.append(float(after))
             if wide and gap_px:
-                rights.append(e - gap_px)
+                rights.append(after - gap_px)
+        # A frame's edge on both sides, a gap's width apart: a gap seen from both sides.
+        # On one side only, and from it to the run's other end is a gap's width: the run is
+        # the gap, and the other frame's edge is at its other end, in picture too clear to
+        # show it.
+        if before is not None and after is not None:
+            if is_gap(before, after):
+                sure_rights.append(float(before))
+                sure_lefts.append(float(after))
+        elif before is not None and is_gap(before, e):
+            unseen_lefts.append(float(e))
+        elif after is not None and is_gap(s, after):
+            unseen_rights.append(float(s))
 
     # Both edges, the right distance apart: a false edge inside the picture is skipped over.
     frames = [(x0, x1) for x0 in lefts for x1 in rights
@@ -141,8 +195,14 @@ def detect_frame(img: np.ndarray, polarity: Literal["negative", "positive"] = "n
     # (the film was just moved by a frame, or lined up by hand). Several that disagree: no
     # telling.
     half, near = expected_width_px / 2, LONE_GAP_RANGE * expected_width_px
-    readings = [x0 + half - center for x0 in lefts] + [x1 - half - center for x1 in rights]
-    readings = [r for r in readings if abs(r) <= near]
+    def near_center(lefts: list[float], rights: list[float]) -> list[float]:
+        readings = [x0 + half - center for x0 in lefts] + [x1 - half - center for x1 in rights]
+        return [r for r in readings if abs(r) <= near]
+
+    # a gap seen from both sides outweighs the other lone readings
+    readings = near_center(sure_lefts, sure_rights)
+    if not readings:
+        readings = near_center(lefts + unseen_lefts, rights + unseen_rights)
     if readings and max(readings) - min(readings) <= LONE_GAP_AGREEMENT * expected_width_px:
         return Detection("partial", float(np.mean(readings)), float(expected_width_px), gaps)
 

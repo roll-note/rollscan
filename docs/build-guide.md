@@ -198,7 +198,7 @@ On the camera:
 | Setting | Value | Why |
 |---|---|---|
 | Focus | Manual, focused once on the film grain | Autofocus can hunt on a uniform negative |
-| Exposure | Manual | Every frame exposed the same way |
+| Exposure | Manual | Every frame exposed the same way, and the film's base stays where the calibration measured it |
 | Image quality | RAW+JPEG (or JPEG) | The scanner reads the JPEG; keep the RAW for editing |
 | Shutter | Electronic | A frame that needs a nudge is shot again; this spares the mechanical shutter |
 
@@ -212,30 +212,71 @@ Connect the camera over USB and check that gphoto2 sees it:
 gphoto2 --auto-detect
 ```
 
+Then press **Refresh** in the app. Its window now shows what the camera sees, live: use it
+to frame and focus. The red outlines are the gaps it found between frames, the green
+lines the frame's edges and center, the white line the middle of the picture, and the
+line of text underneath says how far the frame is from the center. (If the app says
+"Live view not available", it works without: see
+[troubleshooting](troubleshooting.md#the-app-shows-no-live-view).)
+
 ---
 
 ## 9. Calibrate
 
-Calibration measures how far the picture moves for each motor step. Do it once, and
-again whenever you change the lens, the camera height or the magnification.
+Calibration measures three things: how far the picture moves for each motor step, how
+wide a frame is in the picture, and how clear this film's bare base is. **Do it for each
+film**: the base changes with the film stock, and cameras differ a little in the width of
+their frames. A scan asks for a calibration made for the roll it is given (the roll's
+name). Do it again, too, whenever you change the lens, the camera height, the exposure or
+the lamp.
 
-Load a strip with a frame roughly centered, choose your film and frame size in the
-app, and press **Calibrate**, then **Test shot** to see what the scanner sees. A
-calibration belongs to one format: the app tells you when the format you picked needs a
-new one.
+Choose your film and frame size in the app, and press **Calibrate**. It goes in two steps.
 
-From the command line, the same thing is:
+**1. The film's base.** The scanner finds the gaps between frames by how clear the bare
+film is. Show it, in one of three ways:
+
+- **A blank frame**: put unexposed film in front of the camera (the end of a roll usually
+  has two or three such frames; the leader is no good, it has seen light) and press
+  **Measure this blank frame**. This is the best measure: it also shows how even the light
+  is across the picture.
+- **A gap**: with film that came back already cut and has no blank frame, draw a rectangle
+  on the live view inside a gap between two frames, and press **Measure what I drew**.
+  Stay inside the gap, clear of the two pictures.
+- **Skip**: with neither, the scanner learns the base from the frames it finds as it scans.
+
+**2. A frame.** Put a frame with a picture in front of the camera, roughly centered, and
+press **Calibrate**. Have the whole height of the window in the picture, with black above
+and below it: the calibration reads the size of a frame off the height of the film it
+sees, which works because the window of the printed pressure frame is exactly as tall as
+a frame. With a pressure frame of your own, make its window that tall too.
+
+Keep the camera on **manual exposure** from the calibration to the end of the scan: the
+base is measured at one exposure. If a scan meets film clearer than the base it was given
+(another film, another exposure), it stops and asks before going on with a guess.
+
+The live view shows what the scanner finds at any time. With a camera that has no live
+view, **Check framing** takes a picture and shows where it found the frame (the button is
+only there for those cameras). A calibration
+belongs to one format and one film: the app tells you when what you picked needs a new
+one.
+
+From the command line, the calibration's second step alone is:
 
 ```bash
 rollscan calibrate
 rollscan preview
 ```
 
-`calibrate` takes four shots: it moves the film 200 steps, then 600 more, then 200 back.
+The command line doesn't measure the film's base or record which roll the calibration is
+for: the app asks for a calibration of its own before it scans. `rollscan scan` uses the
+one made here, and guesses the base from each picture.
+
+`calibrate` looks at the film four times (through the live view, without taking a
+picture, when the camera has one): it moves the film 200 steps, then 600 more, then 200 back.
 The two moves forwards give the scale, and what the rig loses at the start of every move
 (the difference between them doesn't depend on that loss); the move back gives the play on
 turning round. It saves the result to `~/.config/rollscan/calibration.json` and brings
-the film back to about where it was. `preview` shoots once and saves
+the film back to about where it was. `preview` looks once and saves
 `preview.png`: the gaps the frame was placed by are outlined in red (other bright bands it
 looked at, faintly), and the frame's edges and center are green lines. The white line is
 the image center.
@@ -247,10 +288,16 @@ If `preview` doesn't find the frame, look at
 
 ## 10. Scan a roll
 
-Line up the first frame with the FWD and BACK buttons (or the app's arrows), set the
-roll name, folder and number of frames in the app, and press **Start scan**. The app
-shows each frame as it's kept; if one can't be found, it pauses and asks you to line it
-up, then **Shoot it**.
+Line up the first frame with the FWD and BACK buttons, or with the app's arrows: pick how
+far a press moves the film (0.25 to 10 mm) between the two arrows, and use the outer
+buttons to move a whole frame. The mouse wheel zooms in the picture to check the edges of
+the frame, and dragging moves it. Set the roll name, folder and number of frames in the
+app, and press **Start scan**. Files are named after the roll (`roll42_01.raf`); fill
+**File name** to call them something else without changing the roll, which would ask for
+a new calibration. The live
+view stays on throughout, and freezes for about five seconds each time a photo is taken.
+If a frame can't be found, the scan pauses and asks you to line it up: move the film with
+the arrows while you watch it, then press **Shoot it**.
 
 From the command line:
 
@@ -258,9 +305,14 @@ From the command line:
 rollscan scan 35mm 36 --name roll42 --out ~/scans/roll42
 ```
 
-For every frame, the scanner shoots, checks the frame position and either keeps the shot
-or nudges the film and shoots again. You get `roll42_01.raf` + `roll42_01.jpg`,
-`roll42_02…`, and so on. Expect around 12 seconds per frame on an X-T5.
+For every frame, the scanner centers the frame by looking through the live view, takes
+the picture, and checks it. You get `roll42_01.raf` + `roll42_01.jpg`, `roll42_02…`, and
+so on. (A camera without a live view is centered from real shots instead: around 12
+seconds per frame on an X-T5.)
+
+Most of this can be done from the keyboard: the arrow keys move the film (with Shift, a
+whole frame; up and down change how far), `S` starts the scan, `Esc` stops it, and `?`
+lists the rest.
 
 While it runs:
 

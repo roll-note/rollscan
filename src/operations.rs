@@ -3,13 +3,19 @@ use std::path::{Path, PathBuf};
 
 use crate::arduino::{Arduino, TAKE_UP_STEPS};
 use crate::camera::{Camera, files_of};
-use crate::centering::Calibration;
-use crate::detect::{Detection, Polarity, Status, detect_frame, measure_shift};
+use crate::centering::{Calibration, source_of};
+use crate::detect::{
+    Detection, FilmBase, Polarity, Status, detect_frame, detect_frame_with, film_height_px,
+    measure_base, measure_shift,
+};
 use crate::formats;
 use crate::{Error, Gray, Result};
 
 pub const MIN_CAL_SHIFT_PX: f64 = 10.0;
 pub const CAL_STEPS: i64 = 200; // how far calibration moves the film between its two shots
+// The film's height in the picture is believed for the scale when it is within this of what
+// the motor says (the real scanner: 1 to 2.5% apart).
+pub const HEIGHT_AGREEMENT: f64 = 0.10;
 pub const NUDGE_STEPS: i64 = 20; // same as the firmware's + / - (about 0.5 mm of film)
 
 /// Measure how far the picture moves per motor step, for the format being scanned, and
@@ -65,11 +71,20 @@ pub fn calibrate(
     let play_steps = lost(steps, measure_shift(&c, &d));
 
     let (frame_width_px, gap_px) = match format.and_then(formats::by_name) {
-        // The format says how wide a frame and a gap are; the scale just measured turns that
-        // into pixels. A width measured in the picture isn't trusted over it: on a thin
-        // negative the two "gaps" it was measured between can be anything bright.
+        // The format says how wide a frame and a gap are, in millimetres. How many pixels
+        // that is comes from the film's height in the picture: the pressure frame's window
+        // is made as tall as the frame, so the format gives its height too. The scale just
+        // measured says about the same, less exactly (the steps in a millimetre are the
+        // drive's on paper); when the two disagree, the window isn't one made to the frame's
+        // height, or isn't all in the picture, and the motor's scale is what is left.
+        // A width measured between two gaps isn't trusted over either: on a thin negative
+        // the two "gaps" can be anything bright.
         Some(f) => {
-            let px_per_mm = px_per_step.abs() * f.steps_per_mm;
+            let by_motor = px_per_step.abs() * f.steps_per_mm;
+            let px_per_mm = film_height_px(&a)
+                .map(|height| height / f.height_mm)
+                .filter(|by_height| (by_height / by_motor - 1.0).abs() <= HEIGHT_AGREEMENT)
+                .unwrap_or(by_motor);
             (
                 Some(px_per_mm * f.frame_mm),
                 Some(px_per_mm * (f.pitch_mm - f.frame_mm)),
@@ -90,11 +105,39 @@ pub fn calibrate(
         gap_px,
         play_steps: Some(play_steps),
         dead_steps: Some(dead_steps),
+        source: Some(source_of(camera).into()),
+        film_base: None,
+        film: None,
     };
     // Back to about where it all started, with the play taken up as after every move of a
     // scan: the film has come back `steps - play_steps` of the way already.
     arduino.move_settled(-(TAKE_UP_STEPS + far_steps + play_steps), cal.play())?;
     Ok(cal)
+}
+
+/// Measures the film's bare base in a look at the film: a whole unexposed frame, or (`area`,
+/// columns `x0..x1` of rows `y0..y1`) a part of the picture picked by hand, such as a gap.
+pub fn film_base(
+    camera: &mut dyn Camera,
+    polarity: Polarity,
+    area: Option<(usize, usize, usize, usize)>,
+) -> Result<FilmBase> {
+    let img = camera.preview()?;
+    measure_base(&img, polarity, area).ok_or_else(|| {
+        Error::Calibration(
+            match area {
+                None => {
+                    "That is not a blank frame: something is in the picture. Put unexposed \
+                     film in front of the camera, or pick a gap instead. Film base not measured."
+                }
+                Some(_) => {
+                    "What you picked is not all bare film, or is too small: pick inside a gap \
+                     between two frames. Film base not measured."
+                }
+            }
+            .into(),
+        )
+    })
 }
 
 pub fn test_shot(
@@ -103,11 +146,12 @@ pub fn test_shot(
     cal: Option<&Calibration>,
 ) -> Result<(Gray, Detection)> {
     let img = camera.preview()?;
-    let detection = detect_frame(
+    let detection = detect_frame_with(
         &img,
         polarity,
         cal.and_then(|c| c.frame_width_px),
         cal.and_then(|c| c.gap_px),
+        cal.and_then(|c| c.film_base.as_ref()),
     );
     Ok((img, detection))
 }
@@ -289,6 +333,77 @@ mod tests {
         )
     }
 
+    /// A rig loaded with `format` film, seen through a window `height` rows tall (the
+    /// frame's height), with the motor's scale 3% under what the height says.
+    fn windowed_rig(format: &str, height: usize) -> Rig {
+        let f = formats::by_name(format).unwrap();
+        let px_per_mm = height as f64 / f.height_mm;
+        let top = (768 - height) / 2;
+        Rig::new(RigSpec {
+            px_per_step: 0.97 * px_per_mm / f.steps_per_mm,
+            pitch_steps: f.pitch_steps(),
+            frame_px: f.frame_mm * px_per_mm,
+            window_rows: Some((top, top + height)),
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn frame_width_comes_from_the_film_s_height_and_the_format_s_shape() {
+        // The window is as tall as the picture: 24 mm on 35mm film. 528 px for 24 mm is
+        // 22 px a mm, where the motor's scale says 3% less: the height is what is seen.
+        let width = |format: &str, height: usize| {
+            let cal = calibrate_rig(&mut windowed_rig(format, height), format).unwrap();
+            (cal.frame_width_px.unwrap(), cal.gap_px.unwrap())
+        };
+        let (frame, gap) = width("35mm", 528);
+        assert!((frame - 36.0 * 22.0).abs() <= 2.0, "{frame}");
+        assert!((gap - 2.0 * 22.0).abs() <= 0.2, "{gap}");
+        // a panoramic frame on the same film: as tall, 65 mm long
+        let (frame, _) = width("pano", 264);
+        assert!((frame - 65.0 * 11.0).abs() <= 2.0, "{frame}");
+        // 120 film is 56 mm tall: 504 px for 56 mm is 9 px a mm, whatever the frame's length
+        for (format, mm) in [("6x45", 41.5), ("6x6", 56.0), ("6x7", 69.5), ("6x9", 84.0)] {
+            let (frame, _) = width(format, 504);
+            assert!((frame - mm * 9.0).abs() <= 2.0, "{format}: {frame}");
+        }
+    }
+
+    #[test]
+    fn height_that_disagrees_with_the_motor_s_scale_is_not_believed() {
+        // A window 300 px tall would make 35mm film 12.5 px a mm, when the film moves 21.4:
+        // not a window made to the frame's height (or not this format). The motor's scale
+        // stands, as without a window in the picture.
+        let mut rig = Rig::new(RigSpec {
+            window_rows: Some((234, 534)),
+            ..Default::default()
+        });
+        let cal = calibrate_rig(&mut rig, "35mm").unwrap();
+        let px_per_mm = cal.px_per_step.abs() * formats::SPROCKET;
+        assert!((cal.frame_width_px.unwrap() - 36.0 * px_per_mm).abs() < 1e-9);
+    }
+
+    #[test]
+    fn film_base_is_measured_in_a_blank_frame_or_a_gap_picked_by_hand() {
+        // frame 0 is unexposed: bare base from one side of the picture to the other
+        let mut rig = Rig::new(RigSpec {
+            blank: &[0],
+            n_frames: 1,
+            ..Default::default()
+        });
+        let base = film_base(&mut rig.camera, Negative, None).unwrap();
+        assert!((base.level - 0.9).abs() < 0.01 && base.profile.is_some());
+        // a frame with a picture in it: only the gap beside it will do
+        let mut rig = Rig::new(RigSpec::default());
+        let err = film_base(&mut rig.camera, Negative, None).unwrap_err();
+        assert!(err.to_string().contains("not a blank frame"), "{err}");
+        let gap = (900, 920, 200, 560); // right of the frame, which ends at 898
+        let base = film_base(&mut rig.camera, Negative, Some(gap)).unwrap();
+        assert!((base.level - 0.9).abs() < 0.01 && base.profile.is_none());
+        let err = film_base(&mut rig.camera, Negative, Some((400, 440, 200, 560))).unwrap_err();
+        assert!(err.to_string().contains("not all bare film"), "{err}");
+    }
+
     #[test]
     fn calibrate_records_format() {
         let cal = calibrate_rig(&mut Rig::new(RigSpec::default()), "6x7").unwrap();
@@ -433,6 +548,9 @@ mod tests {
             gap_px: None,
             play_steps: None,
             dead_steps: None,
+            source: None,
+            film_base: None,
+            film: None,
         };
         let (img, d) = test_shot(&mut rig.camera, Negative, Some(&cal)).unwrap();
         assert_eq!((img.w, img.h, d.status), (1024, 768, Status::Ok));

@@ -110,6 +110,8 @@ pub struct Settings {
     pub frame: String,
     pub polarity: Polarity,
     pub name: String,
+    /// What the files are called, when not after the roll: empty means the roll's name.
+    pub file_name: String,
     pub out_dir: String,
     pub frames: u32,
     pub start: u32,
@@ -123,6 +125,7 @@ impl Default for Settings {
             frame: "standard".into(),
             polarity: Polarity::Negative,
             name: "roll".into(),
+            file_name: String::new(),
             out_dir: DEFAULT_OUT_DIR
                 .get_or_init(|| {
                     default_out_dir(is_wsl(), &process::run)
@@ -140,6 +143,14 @@ impl Default for Settings {
 impl Settings {
     pub fn format(&self) -> String {
         format_key(&self.film, &self.frame).expect("settings are validated when loaded and saved")
+    }
+
+    /// What the scan's files are called, before their number: `<stem>_01.jpg`.
+    pub fn file_stem(&self) -> &str {
+        match self.file_name.trim() {
+            "" => &self.name,
+            custom => custom,
+        }
     }
 
     fn to_map(&self) -> Map<String, Value> {
@@ -184,6 +195,12 @@ impl Settings {
         {
             return Err(invalid("the roll name can't be empty or contain '/'"));
         }
+        if !map["file_name"]
+            .as_str()
+            .is_some_and(|name| !name.contains(['/', '\\']))
+        {
+            return Err(invalid("the file name can't contain '/' or '\\'"));
+        }
         if !map["out_dir"]
             .as_str()
             .is_some_and(|dir| !dir.trim().is_empty())
@@ -217,10 +234,11 @@ impl SettingsStore {
             return settings;
         };
         // film and frame only make sense together, so they are taken (or dropped) as a pair
-        let groups: [&[&str]; 7] = [
+        let groups: [&[&str]; 8] = [
             &["film", "frame"],
             &["polarity"],
             &["name"],
+            &["file_name"],
             &["out_dir"],
             &["frames"],
             &["start"],
@@ -344,6 +362,26 @@ mod tests {
     }
 
     #[test]
+    fn files_are_named_after_the_roll_unless_given_a_name() {
+        let store = store();
+        assert_eq!(store.load().file_stem(), "roll");
+        let s = update(&store, json!({"name": "roll42", "file_name": " paris "})).unwrap();
+        assert_eq!((s.name.as_str(), s.file_stem()), ("roll42", "paris"));
+        assert_eq!(
+            update(&store, json!({"file_name": "  "}))
+                .unwrap()
+                .file_stem(),
+            "roll42"
+        );
+        assert_eq!(
+            update(&store, json!({"file_name": "a/b"}))
+                .unwrap_err()
+                .to_string(),
+            "the file name can't contain '/' or '\\'"
+        );
+    }
+
+    #[test]
     fn update_saves_and_reloads() {
         let store = store();
         update(
@@ -359,14 +397,14 @@ mod tests {
     }
 
     #[test]
-    fn saved_file_is_the_one_the_python_app_wrote() {
+    fn saved_file_is_the_one_the_python_app_wrote_plus_the_file_name() {
         let store = store();
         let saved = update(&store, json!({"out_dir": "/scans"})).unwrap();
         let text = std::fs::read_to_string(&store.path).unwrap();
         assert_eq!(
             text,
             "{\n  \"film\": \"35mm\",\n  \"frame\": \"standard\",\n  \"polarity\": \"negative\",\n  \
-             \"name\": \"roll\",\n  \"out_dir\": \"/scans\",\n  \"frames\": 36,\n  \"start\": 1,\n  \"port\": null\n}"
+             \"name\": \"roll\",\n  \"file_name\": \"\",\n  \"out_dir\": \"/scans\",\n  \"frames\": 36,\n  \"start\": 1,\n  \"port\": null\n}"
         );
         assert_eq!(store.load(), saved);
     }

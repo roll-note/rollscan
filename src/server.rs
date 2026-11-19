@@ -13,19 +13,21 @@ use std::task::{Context, Poll};
 use std::time::{Duration, SystemTime};
 
 use axum::body::Body;
-use axum::extract::{Query, Request, State};
-use axum::http::{StatusCode, Uri, header};
+use axum::body::Bytes;
+use axum::extract::{DefaultBodyLimit, Path as InPath, Query, Request, State};
+use axum::http::{HeaderValue, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio::sync::{mpsc, watch};
 
+use crate::darkroom::{Darkroom, Recipe};
 use crate::session::{Devices, Refused, Session, iso_utc};
 use crate::settings::{SettingsStore, config_dir, expand_user, home, is_wsl};
-use crate::{Error, folders, process};
+use crate::{Error, folders, process, raw};
 
 pub const HOST: Ipv4Addr = Ipv4Addr::LOCALHOST;
 pub const ALLOWED_HOSTS: [&str; 2] = ["127.0.0.1", "localhost"];
@@ -35,6 +37,8 @@ pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
 const QUIT_DELAY: Duration = Duration::from_millis(300); // let the answer reach the page first
 const KEEP_ALIVE: Duration = Duration::from_secs(15);
 const MAX_POLL: f64 = 30.0;
+/// The biggest RAW file the page may hand over to convert.
+const MAX_RAW: usize = 512 * 1024 * 1024;
 
 /// The page, built into the program.
 const PAGE: [(&str, &str, &[u8]); 7] = [
@@ -129,6 +133,7 @@ struct App {
     shell: Shell,
     log: Arc<Log>,
     wsl: bool,
+    darkroom: Arc<Darkroom>,
 }
 
 /// What surrounds the page: the app's window, or nothing when the page is in a browser.
@@ -268,12 +273,27 @@ async fn set_port(State(app): State<App>, Json(body): Json<Value>) -> Response {
 
 async fn move_film(State(app): State<App>, Json(body): Json<Value>) -> Response {
     app.act(move |session| {
-        session.move_film(
-            body["size"].as_str().unwrap_or(""),
-            body["direction"].as_i64().unwrap_or(0),
-        )
+        let direction = body["direction"].as_i64().unwrap_or(0);
+        match body["mm"].as_f64() {
+            Some(mm) => session.move_film_mm(mm, direction),
+            None => session.move_film(body["size"].as_str().unwrap_or(""), direction),
+        }
     })
     .await
+}
+
+/// `{"area": [x0, x1, y0, y1]}` to measure the film's base in that part of the picture (a
+/// gap picked by hand), `{"area": null}` in the whole of it (a blank frame).
+async fn measure_film_base(State(app): State<App>, Json(body): Json<Value>) -> Response {
+    let area = body["area"].as_array().and_then(|area| {
+        let at = |i: usize| area.get(i)?.as_u64().map(|v| v as usize);
+        Some((at(0)?, at(1)?, at(2)?, at(3)?))
+    });
+    if area.is_none() && !body["area"].is_null() {
+        return error(StatusCode::BAD_REQUEST, "area: four whole numbers, or null");
+    }
+    app.act(move |session| session.measure_film_base(area))
+        .await
 }
 
 async fn image(State(app): State<App>) -> Response {
@@ -304,6 +324,54 @@ async fn poll(State(app): State<App>, Query(query): Query<After>) -> Response {
         ))
     })
     .await
+}
+
+/// The live view's next frame: the camera's JPEG, with its number (`X-Seq`) and what was
+/// found in it (`X-Overlay`, JSON). 204 when none came in time; 404 when the camera has no
+/// live view. `X-Live-State` says whether more are coming.
+async fn live_frame(State(app): State<App>, Query(query): Query<After>) -> Response {
+    let timeout = Duration::from_secs_f64(query.timeout.unwrap_or(2.0).clamp(0.0, MAX_POLL));
+    let after = query.after.unwrap_or(0);
+    let done = tokio::task::spawn_blocking(move || {
+        let shot = match app.session.live_frame(after, timeout) {
+            Ok(shot) => shot,
+            Err(Refused::NotAvailable(message)) => return error(StatusCode::NOT_FOUND, &message),
+            Err(refused) => return app.refusal(refused),
+        };
+        let mut response = match shot.frame {
+            Some((seq, jpeg, overlay)) => {
+                let mut response =
+                    ([(header::CONTENT_TYPE, "image/jpeg")], jpeg.to_vec()).into_response();
+                let headers = response.headers_mut();
+                headers.insert("x-seq", seq.into());
+                // serde_json writes anything outside ASCII as it is: there is none in here
+                if let Ok(overlay) = HeaderValue::from_str(&overlay.to_string()) {
+                    headers.insert("x-overlay", overlay);
+                }
+                response
+            }
+            None => StatusCode::NO_CONTENT.into_response(),
+        };
+        let headers = response.headers_mut();
+        headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        headers.insert("x-live-state", HeaderValue::from_static(shot.state));
+        let reason: String = shot
+            .reason
+            .unwrap_or_default()
+            .chars()
+            .filter(|c| c.is_ascii_graphic() || *c == ' ')
+            .collect();
+        if let (false, Ok(reason)) = (reason.is_empty(), HeaderValue::from_str(&reason)) {
+            headers.insert("x-live-reason", reason);
+        }
+        response
+    });
+    done.await.unwrap_or_else(|_| {
+        error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something went wrong in the app",
+        )
+    })
 }
 
 /// The lines of a live-update stream, as they come.
@@ -390,6 +458,105 @@ async fn open_folder(State(app): State<App>) -> Response {
     .await
 }
 
+#[derive(Deserialize)]
+struct Named {
+    name: Option<String>,
+}
+
+/// A RAW file to convert: its content is the request's, its name is in the address.
+async fn add_negative(
+    State(app): State<App>,
+    Query(query): Query<Named>,
+    content: Bytes,
+) -> Response {
+    app.answer(move |app| {
+        Ok(app
+            .darkroom
+            .add(query.name.as_deref().unwrap_or(""), &content)?)
+    })
+    .await
+}
+
+/// `{"path": "..."}`: a RAW file dropped on the app's window, read where it lies.
+async fn add_negative_at(State(app): State<App>, Json(body): Json<Value>) -> Response {
+    app.answer(move |app| {
+        let path = body["path"]
+            .as_str()
+            .ok_or_else(|| Error::Invalid("path: where the file is".into()))?;
+        Ok(app.darkroom.add_path(&app.local_path(path)?)?)
+    })
+    .await
+}
+
+async fn remove_negative(State(app): State<App>, InPath(id): InPath<u64>) -> Response {
+    app.answer(move |app| Ok(app.darkroom.remove(id)?)).await
+}
+
+/// The negative as it was shot, small: a JPEG.
+async fn show_negative(State(app): State<App>, InPath(id): InPath<u64>) -> Response {
+    let work = app.clone();
+    match tokio::task::spawn_blocking(move || work.darkroom.negative_jpeg(id)).await {
+        Ok(Ok(jpeg)) => (
+            [
+                (header::CONTENT_TYPE, "image/jpeg"),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            jpeg,
+        )
+            .into_response(),
+        Ok(Err(e)) => app.refusal(e.into()),
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something went wrong in the app",
+        ),
+    }
+}
+
+/// The positive as the recipe makes it, small: a JPEG, with what the conversion found in
+/// the `X-Report` header.
+async fn preview_negative(
+    State(app): State<App>,
+    InPath(id): InPath<u64>,
+    Json(recipe): Json<Recipe>,
+) -> Response {
+    let work = app.clone();
+    let done = tokio::task::spawn_blocking(move || work.darkroom.preview(id, &recipe)).await;
+    match done {
+        Ok(Ok((jpeg, report))) => {
+            let report = HeaderValue::from_str(&report.to_string())
+                .unwrap_or_else(|_| HeaderValue::from_static("{}"));
+            let mut response = (
+                [
+                    (header::CONTENT_TYPE, "image/jpeg"),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                jpeg,
+            )
+                .into_response();
+            response.headers_mut().insert("X-Report", report);
+            response
+        }
+        Ok(Err(e)) => app.refusal(e.into()),
+        Err(_) => error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something went wrong in the app",
+        ),
+    }
+}
+
+/// Converts the whole file and saves the positive where the scans go.
+async fn save_negative(
+    State(app): State<App>,
+    InPath(id): InPath<u64>,
+    Json(recipe): Json<Recipe>,
+) -> Response {
+    app.answer(move |app| {
+        let folder = expand_user(&app.session.store.load().out_dir);
+        Ok(app.darkroom.save(id, &recipe, Path::new(&folder))?)
+    })
+    .await
+}
+
 async fn quit(State(app): State<App>) -> Response {
     if !app.session.quit_allowed() {
         return error(StatusCode::CONFLICT, "Stop the scan first");
@@ -428,6 +595,10 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
         shell,
         log,
         wsl: is_wsl(),
+        darkroom: Arc::new(Darkroom::new(
+            std::env::temp_dir().join(format!("rollscan-negatives-{}", std::process::id())),
+            raw::load,
+        )),
     };
     let start = |operation: &'static str| {
         post(move |State(app): State<App>| app.act(move |session| session.start(operation)))
@@ -447,6 +618,11 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
             post(|State(app): State<App>| app.act(|session| session.refresh())),
         )
         .route("/api/port", post(set_port))
+        .route(
+            "/api/film-base",
+            post(measure_film_base)
+                .delete(|State(app): State<App>| app.act(|session| session.forget_film_base())),
+        )
         .route("/api/calibrate", start("calibrate"))
         .route("/api/test-shot", start("test_shot"))
         .route("/api/transport-test", start("transport_test"))
@@ -461,10 +637,22 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
         )
         .route("/api/move", post(move_film))
         .route("/api/image.jpg", get(image))
+        .route("/api/live/frame", get(live_frame))
         .route("/api/events/poll", get(poll))
         .route("/api/events", get(events))
         .route("/api/folders", get(list_folders).post(create_folder))
         .route("/api/open-folder", post(open_folder))
+        .route(
+            "/api/negatives",
+            get(|State(app): State<App>| async move { Json(app.darkroom.list()) })
+                .post(add_negative)
+                .layer(DefaultBodyLimit::max(MAX_RAW)),
+        )
+        .route("/api/negatives/path", post(add_negative_at))
+        .route("/api/negatives/{id}", delete(remove_negative))
+        .route("/api/negatives/{id}/negative.jpg", get(show_negative))
+        .route("/api/negatives/{id}/preview", post(preview_negative))
+        .route("/api/negatives/{id}/save", post(save_negative))
         .route("/api/quit", post(quit))
         .route("/api/show", post(show))
         .fallback(get(page))
@@ -644,6 +832,7 @@ mod tests {
 
     struct Answer {
         status: u16,
+        headers: axum::http::HeaderMap,
         content_type: String,
         body: Vec<u8>,
     }
@@ -716,6 +905,7 @@ mod tests {
                     .map(|v| v.to_str().unwrap().to_string());
                 Answer {
                     status: response.status().as_u16(),
+                    headers: response.headers().clone(),
                     content_type: content_type.unwrap_or_default(),
                     body: axum::body::to_bytes(response.into_body(), usize::MAX)
                         .await
@@ -758,6 +948,50 @@ mod tests {
             ),
             rig,
         )
+    }
+
+    impl Answer {
+        fn header(&self, name: &str) -> &str {
+            self.headers.get(name).map_or("", |v| v.to_str().unwrap())
+        }
+    }
+
+    #[test]
+    fn live_view_frames_come_with_what_was_found_in_them() {
+        let rig = Rig::new(RigSpec {
+            live: true,
+            ..Default::default()
+        });
+        let client = Client::new(session_with(&rig, Setup::default()).0);
+        assert_eq!(client.get("/api/state").json()["live"], true);
+
+        let frame = client.get("/api/live/frame");
+        assert_eq!(
+            (frame.status, frame.content_type.as_str()),
+            (200, "image/jpeg")
+        );
+        assert!(frame.body.starts_with(&[0xFF, 0xD8]));
+        assert_eq!(frame.header("cache-control"), "no-store");
+        assert_eq!(frame.header("x-live-state"), "running");
+        let overlay: Value = serde_json::from_str(frame.header("x-overlay")).unwrap();
+        assert_eq!((&overlay["w"], &overlay["h"]), (&json!(1024), &json!(768)));
+        assert_eq!(overlay["status"], "ok");
+        assert_eq!(overlay["gaps"].as_array().unwrap().len(), 2);
+
+        // nothing newer than the one just given
+        let seq = frame.header("x-seq");
+        let none = client.get(&format!("/api/live/frame?after={seq}&timeout=0.05"));
+        assert_eq!((none.status, none.header("x-live-state")), (204, "running"));
+        assert!(none.body.is_empty());
+    }
+
+    #[test]
+    fn a_camera_without_live_view_has_no_frames_to_give() {
+        let (client, _rig) = client();
+        assert_eq!(client.get("/api/state").json()["live"], false);
+        let answer = client.get("/api/live/frame");
+        assert_eq!(answer.status, 404);
+        assert_eq!(answer.json()["error"], "The camera has no live view");
     }
 
     #[test]
@@ -829,6 +1063,53 @@ mod tests {
     }
 
     #[test]
+    fn negatives_are_taken_in_through_the_page_and_refused_when_they_are_not_raw_files() {
+        let (client, _) = client();
+        assert_eq!(client.get("/api/negatives").json(), json!([]));
+        // whatever is sent is the file: this one is no RAW file
+        let refused = client.post_json("/api/negatives?name=notes.raf", json!({ "not": "raw" }));
+        assert_eq!(refused.status, 400);
+        let why = refused.json()["error"].as_str().unwrap().to_string();
+        assert!(
+            why.starts_with("Can't read notes.raf as a RAW file"),
+            "{why}"
+        );
+        let nowhere = client.post_json("/api/negatives/path", json!({ "path": "/no/such.RAF" }));
+        assert_eq!(nowhere.status, 400);
+        assert!(
+            nowhere.json()["error"]
+                .as_str()
+                .unwrap()
+                .contains("such.RAF")
+        );
+        assert_eq!(
+            client.post_json("/api/negatives/path", json!({})).status,
+            400
+        );
+        assert_eq!(client.get("/api/negatives").json(), json!([]));
+        for (method, path) in [
+            (Method::POST, "/api/negatives/7/preview"),
+            (Method::POST, "/api/negatives/7/save"),
+        ] {
+            let gone = client.send(method, path, Some(json!({ "clip": 0.1 })), &[]);
+            assert_eq!(gone.status, 400, "{path}");
+            assert!(
+                gone.json()["error"]
+                    .as_str()
+                    .unwrap()
+                    .contains("add its file again")
+            );
+        }
+        assert_eq!(client.get("/api/negatives/7/negative.jpg").status, 400);
+        assert_eq!(
+            client
+                .send(Method::DELETE, "/api/negatives/7", None, &[])
+                .status,
+            400
+        );
+    }
+
+    #[test]
     fn transport_test_without_camera() {
         let (client, rig) = client_without_camera();
         assert_eq!(client.post("/api/transport-test").status, 200);
@@ -843,6 +1124,36 @@ mod tests {
         assert_eq!(
             answer.json(),
             json!({ "error": "Connect the camera, then press Refresh" })
+        );
+    }
+
+    #[test]
+    fn film_base_is_measured_where_the_page_says_and_forgotten_when_told() {
+        let (client, _rig) = client();
+        let gap = json!({ "area": [900, 920, 200, 560] }); // right of the frame
+        assert_eq!(client.post_json("/api/film-base", gap).status, 200);
+        wait_for(&client.session, Scanner::Idle);
+        let measured = client.get("/api/state").json()["measured_base"].clone();
+        assert!((measured["level"].as_f64().unwrap() - 0.9).abs() < 0.01);
+        let nonsense = client.post_json("/api/film-base", json!({ "area": "the gap" }));
+        assert_eq!(nonsense.status, 400);
+        let forgotten = client.send(Method::DELETE, "/api/film-base", None, &[]);
+        assert_eq!(forgotten.json()["measured_base"], Value::Null);
+        // the whole picture, when it is no blank frame: said, and nothing kept
+        assert_eq!(
+            client
+                .post_json("/api/film-base", json!({ "area": null }))
+                .status,
+            200
+        );
+        wait_for(&client.session, Scanner::Idle);
+        let state = client.get("/api/state").json();
+        assert_eq!(state["measured_base"], Value::Null);
+        assert!(
+            state["message"]
+                .as_str()
+                .unwrap()
+                .contains("not a blank frame")
         );
     }
 
@@ -926,6 +1237,19 @@ mod tests {
         assert_eq!(rig.state().moves, [-50, 30]); // 20 back: further back, then forwards again
         assert_eq!(
             client
+                .post_json("/api/move", json!({ "mm": 2, "direction": 1 }))
+                .status,
+            200
+        );
+        assert_eq!(rig.state().moves, [-50, 30, 86]);
+        assert_eq!(
+            client
+                .post_json("/api/move", json!({ "mm": -2, "direction": 1 }))
+                .status,
+            409
+        );
+        assert_eq!(
+            client
                 .post_json("/api/move", json!({ "size": "huge", "direction": 1 }))
                 .status,
             409
@@ -986,11 +1310,7 @@ mod tests {
             (page.status, page.content_type.as_str()),
             (200, "text/html; charset=utf-8")
         );
-        assert!(
-            String::from_utf8(page.body)
-                .unwrap()
-                .contains("Rollscan")
-        );
+        assert!(String::from_utf8(page.body).unwrap().contains("Rollscan"));
         for (path, kind) in [
             ("/index.html", "text/html; charset=utf-8"),
             ("/app.js", "text/javascript; charset=utf-8"),

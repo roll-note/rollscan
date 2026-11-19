@@ -65,6 +65,13 @@ pub fn run(port: u16, log_path: Option<&Path>) -> i32 {
                     let _ = webview.eval("alert('Stop the scan first')");
                 }
             }
+            // Files dragged from the file manager reach the window, not the page: the page is
+            // told where they are, and asks the app to read them there.
+            if let WindowEvent::DragDrop(drag) = event
+                && let Some(webview) = window.get_webview_window(WINDOW)
+            {
+                let _ = webview.eval(dropped_script(drag));
+            }
         })
         .build(tauri::generate_context!());
     let app = match built {
@@ -81,4 +88,47 @@ pub fn run(port: u16, log_path: Option<&Path>) -> i32 {
         }
     });
     0
+}
+
+/// What the page is told of files dragged over the window, or dropped on it.
+fn dropped_script(drag: &tauri::DragDropEvent) -> String {
+    let call = match drag {
+        tauri::DragDropEvent::Enter { .. } | tauri::DragDropEvent::Over { .. } => {
+            "rollscanDragging(true)".to_string()
+        }
+        tauri::DragDropEvent::Drop { paths, .. } => {
+            let paths: Vec<String> = paths
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect();
+            // a list of strings in JSON is one in JavaScript too
+            format!("rollscanDropped({})", serde_json::json!(paths))
+        }
+        _ => "rollscanDragging(false)".to_string(),
+    };
+    format!("window.rollscanDragging && {call}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::{DragDropEvent, PhysicalPosition};
+
+    #[test]
+    fn the_page_is_told_of_files_dragged_and_dropped_whatever_their_names() {
+        let position = PhysicalPosition::new(0.0, 0.0);
+        let paths = vec!["/pictures/it's \"mine\"/DSCF0001.RAF".into()];
+        assert_eq!(
+            dropped_script(&DragDropEvent::Drop { paths, position }),
+            r#"window.rollscanDragging && rollscanDropped(["/pictures/it's \"mine\"/DSCF0001.RAF"])"#
+        );
+        assert_eq!(
+            dropped_script(&DragDropEvent::Over { position }),
+            "window.rollscanDragging && rollscanDragging(true)"
+        );
+        assert_eq!(
+            dropped_script(&DragDropEvent::Leave),
+            "window.rollscanDragging && rollscanDragging(false)"
+        );
+    }
 }

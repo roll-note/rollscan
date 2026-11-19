@@ -39,9 +39,11 @@ gap columns; runs of them are gaps. Two gaps the right distance apart frame a pi
 Its center, minus the image center, is the offset in pixels.
 
 When only one gap is visible, for example at the start of a strip, the calibrated frame
-width tells it where the other edge should be. Calibration works that width out, and the width of a gap, from the format (36 mm and
-2 mm for 35mm) and the scale it just measured. It doesn't measure them in the picture: on
-a thin negative, two bright bands can pass for the gaps on either side of a frame.
+width tells it where the other edge should be. Calibration works that width out, and the
+width of a gap, from the format (36 mm and 2 mm for 35mm) and the size of a millimetre in
+the picture, which it reads off the height of the film: the pressure frame's window is
+exactly as tall as a frame (24 mm for 35mm film). It doesn't measure them between two
+gaps: on a thin negative, two bright bands can pass for the gaps on either side of a frame.
 
 Thin (underexposed) negatives are the hard case: large parts of the picture are nearly as
 clear and even as the bare base, and a frame edge can be invisible. So the detector is
@@ -54,12 +56,20 @@ careful about what it believes:
   height: that is a frame's edge. A clear band that fades into the picture is not.
 - When the edge of the frame itself is clear but the neighbouring frame's is dense, the
   frame is placed a gap's width from the neighbour (2 mm on 35mm film).
+- A gap with dense picture on both sides is believed over any other single edge.
 - Either way it must put the frame near the center (within 15% of the frame width), which
   is where the frame is after the film was advanced by a frame or lined up by hand. If the
   edges in view point to different places, it says so.
 
 When it can't tell, the scan asks you to line the frame up rather than move the film on a
 guess.
+
+How bright "the brightest level" is depends on the film: a colour negative's orange base
+is not as clear as a black-and-white one's. So a calibration is made for each film, and
+starts by measuring its bare base: in an unexposed frame, or in a gap you draw a rectangle
+over on the live view. With neither, the scanner learns it from the first frames it finds.
+A scan that meets film clearer than the base it was given stops and asks before it goes
+back to guessing.
 
 ## Centering
 
@@ -88,21 +98,58 @@ are centered on the first shot.
 
 ## Shooting: why not live view?
 
-The first design centered each frame using the camera's live view: grab a low-resolution
-preview, adjust, then take the real picture. On the Fujifilm X-T5 that doesn't work. Its
-USB live view stops responding after the first capture and only recovers when the camera
-is unplugged. Its webcam mode streams 4K video perfectly well, but can't take stills.
+The first version of the scanner couldn't use the live view, and centered every frame
+from real shots. Now it does both: the app **shows** the camera's live view, with what the
+detector finds in it drawn on top, and frames are **centered** by looking through it.
+Only the picture that is kept is a real shot.
 
-So the scanner centers from **real shots**: it takes the picture, analyses the JPEG
-(scaled down to 1024 px wide), and if the frame is centered, that shot *is* the scan.
-If not, it nudges the film, shoots again and deletes the off-center attempt. Since the
-spacing is learned, retakes become rare after the first frames. With an electronic
-shutter they cost nothing but a few seconds.
+For a long time the live view couldn't be used at all. On the Fujifilm X-T5 it stopped
+responding after the first capture and only came back when the camera was unplugged. The
+cause turned out to be the shot itself: in USB tether mode the camera keeps every shot in
+its own temporary memory until the computer deletes it, gphoto2's delete of the RAW file
+fails, and the camera refuses the live view while anything is left in there. The app now
+empties that memory after each shot (only the camera's temporary memory: a memory card is
+never touched), and the live view comes back at once.
 
-The camera code sits behind a small interface (`preview()` and `capture()`), so a
-faster source can be added without touching the rest. An HDMI capture dongle fed by the
-camera's video output, used for centering while gphoto2 only takes the pictures, is the
-obvious next step.
+Two more things the X-T5 does, which `LiveCamera` in [`camera.rs`](../src/camera.rs) works
+around:
+
+- About one request for a live frame in three fails, because the camera has no new frame
+  yet. `gphoto2 --capture-movie` gives up on the first failure; the app keeps one
+  `gphoto2 --shell` running instead and simply asks again. That gives about 20 frames a
+  second.
+- A picture can't be taken while that session is open. It is closed for each shot and
+  opened again after, so the live view freezes for about five seconds per shot.
+
+### Centering through the live view
+
+To look at the film, the scanner waits until it has stopped moving (three live frames in
+a row in which nothing changes), then averages the next five. The mean has less noise than
+any one frame. The frame is found in that picture, the film is nudged, and so on until
+the frame is centered: no shot is taken for any of this.
+
+Then the real shot is taken, and **checked**: the frame is looked for in its JPEG too. If
+the shot shows the frame more than 8 px off-center, the film is corrected by what the shot
+shows and the shot is taken once more. The scanner also remembers how far the shots come
+out from where the live view showed the frame (the median of the last five), and aims
+the next frames accordingly, so that one retake at most is needed for a whole roll. A
+frame you lined up by hand is never corrected: it is shot where you put it.
+
+A calibration is measured the same way the film will be looked at: through the live view,
+or in shots. The app says "Calibrate again" when the two don't match, which happens once,
+the first time the live view is used.
+
+What isn't built yet: following the film *while* it moves, to notice a slip at once and
+to know frame edges from many viewpoints
+([design](development/2026-11-16-live-view-design.md)).
+
+### Without a live view
+
+A camera that gives no live view centers from **real shots**, as before: it takes the
+picture, analyses the JPEG (scaled down to 1024 px wide), and if the frame is centered,
+that shot *is* the scan. If not, it nudges the film, shoots again and deletes the
+off-center attempt. Since the spacing is learned, retakes become rare after the first
+frames. With an electronic shutter they cost nothing but a few seconds.
 
 ## Safety nets
 
