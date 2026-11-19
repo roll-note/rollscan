@@ -35,8 +35,8 @@ Pick **Convert** at the top of the window.
    then work as a coloured filter on the lens would: they change how light each colour
    of the scene comes out in grey. Saturation has nothing left to do and is greyed out.
 6. Under **Crop to the frame**, **On the screen** shows only the frame, as it will be
-   kept; switch it off to draw or move the frame again. **In the saved file** keeps only
-   the frame in the TIFF, and is on to begin with.
+   kept; untick it to draw or move the frame again. **In the saved file** keeps only
+   the frame in the TIFF, and is ticked to begin with.
 7. **Save this positive**, or **Save all**, converted on the screen or not. The files go
    where the scans go, named after the RAW file: `DSCF0012_positive.tif`. Saving again
    replaces the file saved before.
