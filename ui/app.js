@@ -932,7 +932,7 @@ function renderRoom() {
   $("crop-view").disabled = !room.frame;
   $("crop-view").checked = showsCrop();
   $("draw-text").textContent = showsCrop()
-    ? "Only the frame is shown. Switch off Crop to the frame, On the screen, to draw on the picture or to move what is drawn."
+    ? "Only the frame is shown. Untick Crop to the frame, On the screen, to draw on the picture or to move what is drawn."
     : drawKind() === "base"
     ? "Click on bare film, in a gap between two frames or on the rebate, or drag a rectangle there: bare film and nothing else. "
       + "It is measured once and serves for every negative here, so they must be of the same film. "

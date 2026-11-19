@@ -31,8 +31,8 @@ Pick **Convert** at the top of the window.
    changes nothing. Each negative keeps its own. The arrow beside a slider, or a double
    click on it, puts that one back; **Reset all adjustments** puts them all back.
 6. Under **Crop to the frame**, **On the screen** shows only the frame, as it will be
-   kept; switch it off to draw or move the frame again. **In the saved file** keeps only
-   the frame in the TIFF, and is on to begin with.
+   kept; untick it to draw or move the frame again. **In the saved file** keeps only
+   the frame in the TIFF, and is ticked to begin with.
 7. **Save this positive**, or **Save all**, converted on the screen or not. The files go
    where the scans go, named after the RAW file: `DSCF0012_positive.tif`. Saving again
    replaces the file saved before.
