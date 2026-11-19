@@ -294,6 +294,7 @@ impl Positive {
             w: x1 - x0,
             h: y1 - y0,
             px,
+            grey: self.grey,
         }
     }
 }
@@ -412,6 +413,32 @@ mod tests {
         let (_, a) = room.preview(1, &plain).unwrap();
         let (_, b) = room.preview(1, &brighter).unwrap();
         assert_eq!(a["black"], b["black"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_black_and_white_recipe_saves_a_grey_tiff_a_third_the_size() {
+        let (room, dir) = darkroom("grey");
+        room.add("a.RAF", b"raw").unwrap();
+        let recipe = |adjust: Value| -> Recipe {
+            serde_json::from_value(json!({
+                "base_area": [40, 360, 100, 1900], "frame": [400, 4000, 0, 2000],
+                "crop": true, "adjust": adjust,
+            }))
+            .unwrap()
+        };
+        let size = |recipe: &Recipe| {
+            let saved = room.save(1, recipe, &dir.join("out")).unwrap();
+            std::fs::metadata(saved["saved"].as_str().unwrap())
+                .unwrap()
+                .len()
+        };
+        let colour = size(&recipe(json!({})));
+        let grey = size(&recipe(json!({ "black_and_white": true, "warmth": 0.3 })));
+        assert!(
+            grey * 3 < colour + 1000,
+            "{grey} bytes in grey, {colour} in colour"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
