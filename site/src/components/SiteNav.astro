@@ -1,0 +1,210 @@
+---
+import Brand from './Brand.astro';
+import { NAV, REPO_URL } from '../lib/nav';
+
+const path = Astro.url.pathname;
+const current = (href: string) => (path.startsWith(href) ? 'page' : undefined);
+---
+
+<header class="nav">
+	<div class="nav__inner wrap">
+		<a href="/" class="nav__brand" aria-label="Rollscan, home">
+			<Brand />
+		</a>
+
+		<button
+			class="pill"
+			type="button"
+			data-open-search
+			aria-label="Search the documentation (Ctrl K)"
+		>
+			<svg viewBox="0 0 24 24" aria-hidden="true">
+				<circle cx="11" cy="11" r="7"></circle>
+				<path d="m20 20-3.5-3.5"></path>
+			</svg>
+			<span class="pill__text">Search the docs</span>
+			<kbd class="pill__kbd">Ctrl K</kbd>
+		</button>
+
+		<nav class="nav__links" aria-label="Site">
+			{NAV.map((l) => (
+				<a href={l.href} aria-current={current(l.href)}>
+					{l.label}
+				</a>
+			))}
+			<a href={REPO_URL}>Source</a>
+		</nav>
+
+		<details class="nav__menu">
+			<summary aria-label="Menu">
+				<svg viewBox="0 0 24 24" aria-hidden="true">
+					<path d="M4 7h16M4 12h16M4 17h16"></path>
+				</svg>
+			</summary>
+			<nav aria-label="Site, small screens">
+				{NAV.map((l) => (
+					<a href={l.href} aria-current={current(l.href)}>
+						{l.label}
+					</a>
+				))}
+				<a href={REPO_URL}>Source on Forgejo</a>
+			</nav>
+		</details>
+	</div>
+</header>
+
+<style>
+	.nav {
+		position: sticky;
+		top: 0;
+		z-index: 10;
+		background: color-mix(in srgb, var(--color-paper) 88%, transparent);
+		backdrop-filter: blur(10px);
+		border-bottom: 1px solid var(--color-rule-2);
+	}
+	.nav__inner {
+		display: flex;
+		align-items: center;
+		gap: var(--space-md);
+		height: var(--nav-h);
+	}
+	.nav__brand {
+		text-decoration: none;
+		flex: none;
+	}
+	.pill {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2xs);
+		flex: 0 1 18rem;
+		min-width: 0;
+		height: 2.5rem;
+		margin-inline: auto;
+		padding: 0 var(--space-2xs) 0 var(--space-xs);
+		border: 1px solid var(--color-rule-2);
+		border-radius: var(--radius-pill);
+		background: var(--color-paper-2);
+		color: var(--color-muted);
+		font: 400 var(--text-sm) / 1 var(--font-body);
+		cursor: pointer;
+		transition:
+			border-color var(--dur-short) var(--ease-out),
+			color var(--dur-short) var(--ease-out);
+	}
+	.pill:hover {
+		border-color: var(--color-rule);
+		color: var(--color-ink-2);
+	}
+	.pill svg,
+	.nav__menu svg {
+		width: 1.125rem;
+		height: 1.125rem;
+		flex: none;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+	}
+	.pill__text {
+		flex: 1;
+		text-align: start;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.pill__kbd {
+		padding: 0.2rem 0.45rem;
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-pill);
+		font-size: var(--text-xs);
+		white-space: nowrap;
+	}
+	.nav__links {
+		display: flex;
+		gap: var(--space-md);
+	}
+	.nav a:not(.nav__brand) {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--control-h);
+		color: var(--color-muted);
+		font-size: var(--text-sm);
+		font-weight: 500;
+		text-decoration: none;
+		white-space: nowrap;
+		transition: color var(--dur-short) var(--ease-out);
+	}
+	.nav a:hover,
+	.nav a[aria-current='page'] {
+		color: var(--color-ink);
+	}
+
+	.nav__menu {
+		display: none;
+		position: relative;
+	}
+	.nav__menu summary {
+		display: grid;
+		place-items: center;
+		width: var(--control-h);
+		height: var(--control-h);
+		border-radius: var(--radius-md);
+		color: var(--color-ink);
+		list-style: none;
+		cursor: pointer;
+	}
+	.nav__menu summary::-webkit-details-marker {
+		display: none;
+	}
+	.nav__menu[open] summary {
+		background: var(--color-paper-3);
+	}
+	.nav__menu nav {
+		position: absolute;
+		right: 0;
+		top: calc(100% + var(--space-2xs));
+		display: grid;
+		min-width: 13rem;
+		padding: var(--space-2xs);
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-lg);
+		background: var(--color-paper-2);
+		box-shadow: var(--shadow-raise);
+	}
+	.nav__menu nav a {
+		padding: 0 var(--space-sm);
+		border-radius: var(--radius-md);
+		font-size: var(--text-md);
+	}
+	.nav__menu nav a:hover {
+		background: var(--color-paper-3);
+	}
+
+	@media (max-width: 54rem) {
+		.nav__links {
+			display: none;
+		}
+		.nav__menu {
+			display: block;
+		}
+		.pill {
+			margin-inline: auto 0;
+		}
+	}
+	@media (max-width: 30rem) {
+		.nav__inner {
+			gap: var(--space-2xs);
+		}
+		.pill {
+			flex: none;
+			width: var(--control-h);
+			height: var(--control-h);
+			justify-content: center;
+			padding: 0;
+		}
+		.pill__text,
+		.pill__kbd {
+			display: none;
+		}
+	}
+</style>

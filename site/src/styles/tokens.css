@@ -1,0 +1,21 @@
+/* Hallmark · tokens · the app's own (ui/tokens.css), plus what a website needs on top.
+ * The site and the app are one identity: neutral darkroom greys, one blue accent, Geist.
+ * Change a colour or a font in ui/tokens.css and both follow.
+ */
+@import '../../../ui/tokens.css';
+
+:root {
+	--text-3xl: 2.75rem;
+	--text-display: clamp(2.5rem, 4.5vw + 1rem, 4.5rem);
+
+	--space-2xl: 4.5rem;
+	--space-3xl: 7rem;
+
+	--measure: 40rem;
+	--page-w: 72rem;
+	--nav-h: 4rem;
+
+	/* the 3D views: the parts on a dark stage, coloured like the renders in hardware/images */
+	--color-stage: #0d0d0d;
+	--color-stage-grid: #1f1f1f;
+}

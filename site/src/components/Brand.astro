@@ -1,0 +1,31 @@
+---
+// The app's icon (icons/icon.svg) and the name: one mark for the app and the site.
+import icon from '../../../icons/icon.svg?raw';
+---
+
+<span class="brand">
+	<span class="brand__mark" aria-hidden="true" set:html={icon} />
+	<span class="brand__name">Rollscan</span>
+</span>
+
+<style>
+	.brand {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2xs);
+		color: var(--color-ink);
+		font-weight: 600;
+		font-size: var(--text-lg);
+		letter-spacing: -0.01em;
+		white-space: nowrap;
+	}
+	.brand__mark {
+		display: inline-flex;
+		width: 1.75rem;
+		height: 1.75rem;
+	}
+	.brand__mark :global(svg) {
+		width: 100%;
+		height: 100%;
+	}
+</style>

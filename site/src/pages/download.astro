@@ -1,0 +1,217 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+
+import { fileSize, releases } from '../lib/forgejo';
+import { REPO_URL } from '../lib/nav';
+import { platforms } from '../lib/repo';
+
+const all = await releases();
+const latest = all.find((r) => r.assets.length);
+if (!latest) throw new Error('No Forgejo release has any file to download.');
+const asset = (test: RegExp) => latest.assets.find((a) => test.test(a.name));
+const deb = asset(/\.deb$/);
+const appImage = asset(/\.AppImage$/);
+const dmg = asset(/\.dmg$/);
+const windows = latest.assets.filter((a) => /windows\.(bat|ps1)$/.test(a.name));
+const status = (name: string) => platforms().find((p) => p.platform.startsWith(name))?.status ?? '';
+const date = latest.date.toLocaleDateString('en-GB', {
+	day: 'numeric',
+	month: 'long',
+	year: 'numeric',
+});
+
+const systems = [
+	{
+		id: 'debian',
+		name: 'Debian and Ubuntu',
+		files: deb ? [deb] : [],
+		status: status('Debian'),
+		command: deb && `sudo apt install ./${deb.name}`,
+		note: 'Installs the app, gphoto2, and the rule that gives you the Arduino’s serial port.',
+		docs: '/docs/installation/#debian-and-ubuntu',
+	},
+	{
+		id: 'linux',
+		name: 'Other Linux',
+		files: appImage ? [appImage] : [],
+		status: status('Other Linux'),
+		command: appImage && `chmod +x ${appImage.name}\n./${appImage.name}`,
+		note: 'Install gphoto2 and the serial port rule first: the installation page says how.',
+		docs: '/docs/installation/#other-linux-appimage',
+	},
+	{
+		id: 'windows',
+		name: 'Windows, through WSL2',
+		files: [...windows, ...(deb ? [deb] : [])],
+		status: status('Windows'),
+		note: 'Put the four files in one folder and double-click install-windows.bat. It sets up WSL2 and Ubuntu, then the app inside it.',
+		docs: '/docs/installation/#windows-through-wsl2',
+	},
+	{
+		id: 'macos',
+		name: 'macOS',
+		files: dmg ? [dmg] : [],
+		status: status('macOS'),
+		note: dmg
+			? 'Install gphoto2 with Homebrew first.'
+			: `No macOS build is published with ${latest.tag}: build the app from source on a Mac.`,
+		docs: dmg ? '/docs/installation/#macos' : '/docs/installation/#building-it-yourself',
+	},
+];
+---
+
+<StarlightPage
+	frontmatter={{
+		title: 'Download',
+		description: `Rollscan ${latest.tag} for Debian, Ubuntu, other Linux and Windows through WSL2, and how to build it yourself.`,
+		tableOfContents: false,
+	}}
+>
+	<p>
+		<strong>{latest.tag}</strong>, released {date}. <a href="/changelog/">What changed</a> ·{' '}
+		<a href={latest.url}>Release page on Forgejo</a>
+	</p>
+	<p>
+		Rollscan needs <a href="http://www.gphoto.org/">gphoto2</a> to talk to the camera. To flash the
+		Arduino you also need <a href="https://arduino.github.io/arduino-cli/">arduino-cli</a> or the
+		Arduino IDE: see <a href="/docs/build-guide/#5-flash-the-arduino">flashing the Arduino</a>.
+	</p>
+
+	<div class="systems not-content">
+		{systems.map((s) => (
+			<section class="system" aria-labelledby={s.id}>
+				<h2 id={s.id}>{s.name}</h2>
+				{s.status && (
+					<p class="system__status">
+						<span>Status</span> {s.status}
+					</p>
+				)}
+				{s.files.length > 0 && (
+					<ul class="system__files">
+						{s.files.map((f) => (
+							<li>
+								<a href={f.url} download>
+									<span>{f.name}</span>
+									<span class="size">{fileSize(f.size)}</span>
+								</a>
+							</li>
+						))}
+					</ul>
+				)}
+				{s.command && <pre><code>{s.command}</code></pre>}
+				<p class="system__note">{s.note}</p>
+				<a class="system__docs" href={s.docs}>
+					Step by step
+				</a>
+			</section>
+		))}
+	</div>
+
+	<h2 id="source">From source</h2>
+	<p>
+		The app is written in Rust with Tauri. Building it needs Rust and, on Linux, the system’s web
+		view libraries: <a href="/docs/installation/#building-it-yourself">building it yourself</a>.
+	</p>
+	<pre><code>git clone {REPO_URL}.git
+cd rollscan
+cargo tauri build</code></pre>
+
+	<h2 id="older">Older versions</h2>
+	<ul>
+		{all
+			.filter((r) => r !== latest)
+			.map((r) => (
+				<li>
+					<a href={r.url}>{r.tag}</a>
+				</li>
+			))}
+	</ul>
+</StarlightPage>
+
+<style>
+	.systems {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+		gap: var(--space-sm);
+		margin-block: var(--space-lg);
+	}
+	.system {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-xs);
+		padding: var(--space-md);
+		border: 1px solid var(--color-paper-4);
+		border-radius: var(--radius-lg);
+		background: var(--color-paper-2);
+		font-size: var(--text-sm);
+	}
+	.system h2 {
+		margin: 0;
+		color: var(--color-ink);
+		font-size: var(--text-lg);
+	}
+	.system p {
+		margin: 0;
+	}
+	.system__status {
+		color: var(--color-ink-2);
+	}
+	.system__status span {
+		margin-right: var(--space-3xs);
+		color: var(--color-muted);
+		font: 500 var(--text-xs) / 1 var(--font-mono);
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+	}
+	.system__note {
+		color: var(--color-muted);
+	}
+	.system__files {
+		display: grid;
+		gap: var(--space-2xs);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.system__files a {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: var(--space-sm);
+		min-height: var(--control-h);
+		padding: 0 var(--space-sm);
+		border-radius: var(--radius-md);
+		background: var(--color-accent);
+		color: var(--color-accent-ink);
+		font-weight: 600;
+		text-decoration: none;
+	}
+	.system__files a span:first-child {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.system__files a:hover {
+		background: var(--color-accent-hi);
+	}
+	.size {
+		flex: none;
+		font: 500 var(--text-xs) / 1 var(--font-mono);
+		opacity: 0.75;
+	}
+	pre {
+		margin: 0;
+		padding: var(--space-xs) var(--space-sm);
+		border-radius: var(--radius-md);
+		background: var(--color-paper);
+		overflow-x: auto;
+		font-size: var(--text-xs);
+	}
+	.system__docs {
+		margin-top: auto;
+		font-weight: 500;
+	}
+	.system__docs::after {
+		content: ' →' / '';
+	}
+</style>

@@ -1,0 +1,126 @@
+/* Hallmark · docs chrome (Starlight) dressed in the app's tokens · dark only */
+@import './tokens.css';
+
+:root,
+:root[data-theme='dark'] {
+	--sl-font: var(--font-body);
+	--sl-font-mono: var(--font-mono);
+
+	--sl-color-white: var(--color-ink);
+	--sl-color-gray-1: var(--color-ink);
+	--sl-color-gray-2: var(--color-ink-2);
+	--sl-color-gray-3: var(--color-muted);
+	--sl-color-gray-4: var(--color-rule);
+	--sl-color-gray-5: var(--color-paper-4);
+	--sl-color-gray-6: var(--color-paper-2);
+	--sl-color-black: var(--color-paper);
+
+	--sl-color-accent-low: var(--color-accent-bg);
+	--sl-color-accent: var(--color-accent);
+	--sl-color-accent-high: var(--color-accent-hi);
+	--sl-color-text-accent: var(--color-accent-hi);
+	--sl-color-text-invert: var(--color-accent-ink);
+	--sl-color-bg-accent: var(--color-accent);
+
+	--sl-color-bg-nav: var(--color-paper);
+	--sl-color-bg-sidebar: var(--color-paper);
+	--sl-color-bg-inline-code: var(--color-paper-3);
+	--sl-color-hairline-light: var(--color-paper-4);
+	--sl-color-hairline: var(--color-rule-2);
+	--sl-color-backdrop-overlay: var(--color-scrim);
+
+	--sl-color-green: var(--color-ok);
+	--sl-color-orange: var(--color-warn);
+	--sl-color-orange-low: var(--color-warn-bg);
+	--sl-color-red: var(--color-danger);
+	--sl-color-red-low: var(--color-danger-bg);
+	--sl-color-blue: var(--color-accent);
+	--sl-color-blue-low: var(--color-accent-bg);
+
+	--sl-nav-height: var(--nav-h);
+	--sl-content-width: 48rem;
+}
+
+html,
+body {
+	overflow-x: clip;
+}
+
+/* Text: the app's measure and weights */
+.sl-markdown-content {
+	font-feature-settings: 'ss01';
+}
+.sl-markdown-content :is(h2, h3, h4) {
+	letter-spacing: -0.01em;
+	font-weight: 600;
+}
+.sl-markdown-content a:not(:where(.not-content *)) {
+	text-underline-offset: 0.2em;
+	text-decoration-thickness: 1px;
+}
+
+/* Pictures from the repository: renders on light paper, screenshots of the dark app */
+.sl-markdown-content img {
+	border: 1px solid var(--color-paper-4);
+	border-radius: var(--radius-md);
+	background: var(--color-paper-2);
+}
+.sl-markdown-content p:has(> img) + p > em:only-child,
+.sl-markdown-content p:has(> img) + p:has(> em:only-child) {
+	display: block;
+	color: var(--color-muted);
+	font-size: var(--text-sm);
+}
+
+/* Tables: the docs lean on them for parts and settings */
+.sl-markdown-content table {
+	font-size: var(--text-sm);
+}
+.sl-markdown-content :is(th, td) {
+	border-color: var(--color-rule-2);
+}
+.sl-markdown-content th {
+	color: var(--color-ink);
+	background: var(--color-paper-2);
+}
+
+/* "Untested" notes are blockquotes in the source: show them as notes */
+.sl-markdown-content blockquote {
+	border-inline-start: 3px solid var(--color-warn);
+	background: var(--color-warn-bg);
+	border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+	padding: var(--space-xs) var(--space-sm);
+	font-style: normal;
+	color: var(--color-ink-2);
+}
+
+.sl-markdown-content details {
+	border: 1px solid var(--color-paper-4);
+	border-radius: var(--radius-md);
+	padding: var(--space-xs) var(--space-sm);
+}
+.sl-markdown-content summary {
+	cursor: pointer;
+	font-weight: 600;
+	color: var(--color-ink);
+}
+
+/* Focus: one ring everywhere, shown at once */
+:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: 2px;
+}
+
+/* The header's links, next to the source code link */
+.header .right-group {
+	gap: var(--space-md);
+}
+
+/* The page you are on: the app's "selected" look, not a solid block */
+.sidebar-content a[aria-current='page'],
+.sidebar-content a[aria-current='page']:hover,
+.sidebar-content a[aria-current='page']:focus {
+	background: var(--color-accent-bg);
+	color: var(--color-accent-hi);
+	font-weight: 600;
+}

@@ -1,0 +1,46 @@
+# The website, behind the reverse proxy on the external `websites` network (like the
+# Rollnote sites). Run from site/: docker compose up -d --build
+# Rebuild after each release: the download page and the changelog are read from
+# Forgejo when the image is built.
+services:
+  rollscan-site:
+    build:
+      context: ..
+      dockerfile: site/Dockerfile
+    restart: unless-stopped
+    # nginx-unprivileged listens on 8080: point the reverse proxy upstream at
+    # rollscan-site:8080.
+    expose:
+      - '8080'
+    healthcheck:
+      # 127.0.0.1, not localhost: busybox wget may resolve localhost to ::1 first.
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/health']
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    # Hardening: nginx runs as uid 101 on an unprivileged port and only reads its
+    # config and the static files.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: '3'
+    networks:
+      - websites
+    cpus: 0.5
+    mem_limit: 128m
+    mem_reservation: 32m
+    pids_limit: 100
+
+networks:
+  websites:
+    name: websites
+    external: true

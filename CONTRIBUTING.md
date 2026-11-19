@@ -31,8 +31,15 @@ After changing how frames are found or how pictures are read (`src/detect.rs`,
 
 Edit [`hardware/cad/film_scanner_parts.py`](hardware/cad/film_scanner_parts.py), not the
 STL or STEP files: they are generated from it. Regenerate them (see
-[hardware/README.md](hardware/README.md#changing-the-design)) and commit the script and
-the regenerated files together.
+[hardware/README.md](hardware/README.md#changing-the-design)), and the 3D models of the
+website ([site/README.md](site/README.md#the-3d-model-of-the-assembled-scanner)), and
+commit the script and the regenerated files together.
+
+## The website
+
+The website ([`site/`](site/)) is built from the docs and the hardware files: there is
+nothing to copy over when you change them. [site/README.md](site/README.md) says how to
+run it.
 
 ## Pull requests
 

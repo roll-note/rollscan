@@ -1,0 +1,7 @@
+dist/
+.astro/
+node_modules/
+pnpm-lock.yaml
+public/
+src/content/docs/docs/*.md
+src/assets/repo/

@@ -1,0 +1,60 @@
+name: website
+
+# Builds the website (site/) on every pull request that changes something it shows:
+# its own code, the docs, the hardware files, the app's tokens, or the files it reads
+# facts from. The build fails on a doc page left out of site/scripts/docs-map.mjs, a link
+# or a picture that points to nothing, or a README table it can no longer read.
+on:
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'docs/**'
+      - 'hardware/**'
+      - 'icons/icon.svg'
+      - 'ui/tokens.css'
+      - 'ui/fonts/**'
+      - 'src/formats.rs'
+      - 'Cargo.toml'
+      - 'README.md'
+      - 'CONTRIBUTING.md'
+      - '.forgejo/workflows/site.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: docker
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: site
+
+    steps:
+      # Third-party actions are pinned to commit SHAs (tag in the comment), the same
+      # pins as the Rollnote repositories.
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # No `version` here: package.json `packageManager` is authoritative.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: site/package.json
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: site/.nvmrc
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Format
+        run: pnpm lint
+
+      - name: Type check
+        run: pnpm check
+
+      - name: Build
+        run: pnpm build
