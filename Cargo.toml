@@ -4,7 +4,8 @@ version = "0.4.0"
 edition = "2024"
 description = "Open-source, 3D-printed film scanner: an Arduino advances the film, the camera centers and shoots every frame by itself"
 license = "MIT"
-repository = "https://forgejo.eliottbidault.fr/eliott/rollscan"
+repository = "https://forgejo.eliottbidault.fr/RollNote/rollscan"
+homepage = "https://scan.roll-note.com"
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }

@@ -1,6 +1,7 @@
 # Rollscan
 
 **An open-source, 3D-printed film scanner that centers every frame by itself.**
+Website and documentation: **[scan.roll-note.com](https://scan.roll-note.com)**.
 
 Load a strip of negatives, run one command, and walk away. An Arduino advances the
 film, your digital camera shoots each frame, and the software checks every shot: if a
@@ -64,8 +65,9 @@ calibration. More detail in [docs/how-it-works.md](docs/how-it-works.md).
 
 ![The scanner app](docs/images/app.png)
 
-*The app running against the simulated scanner used by the tests: red boxes are the gaps
-it found between frames, the green line is the frame's center.*
+*The app running against the simulated scanner used by the tests, calibrated and ready to
+scan: the live view shows the red boxes around the gaps it found between frames, the
+green line at the frame's center and the white line at the middle of the picture.*
 
 Choose your film and frame size, press **Test motor & servo** to check the hardware
 (no camera needed), **Calibrate** for the film you loaded, then **Start scan**. If a frame can't be found,
@@ -88,7 +90,7 @@ In short:
 2. Wire the stepper, servo and buttons to an Arduino Uno and flash
    [`firmware/film_scanner`](firmware/film_scanner/film_scanner.ino).
 3. Install the app for your system, from the
-   [releases page](https://forgejo.eliottbidault.fr/eliott/rollscan/releases):
+   [releases page](https://forgejo.eliottbidault.fr/RollNote/rollscan/releases):
 
    | System | What to install | Status |
    |---|---|---|
@@ -133,6 +135,7 @@ Something not working? See [troubleshooting](docs/troubleshooting.md).
 | [`packaging/`](packaging/), [`icons/`](icons/) | What goes into the installable packages |
 | [`reference/`](reference/), [`tools/`](tools/) | The Python the app was ported from, and the check that both find the same frames |
 | [`docs/`](docs/) | Build guide, installation, using the app, how it works, negative conversion, troubleshooting |
+| [`site/`](site/) | The website, built from the docs and the hardware files |
 
 ## License
 
