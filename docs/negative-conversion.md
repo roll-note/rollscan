@@ -23,6 +23,13 @@ Pick **Convert** at the top of the window.
    A rectangle drawn roughly is put right afterwards: drag inside it to move it, or one
    of its edges or corners to resize it. The film's base moves the same way. Starting
    outside it draws another.
+
+   ![A negative as shot, with the film's base and the frame drawn on it](images/app-convert-draw.png)
+
+   *A black-and-white negative of a radio telescope, as the X-T5 shot it, before
+   converting: the film's base drawn in yellow on the gap at the left, the frame in
+   green.*
+
 4. Press **Convert**: the negative shows as a positive, and from then on follows the
    clipping chosen on the left, and what is drawn on it. **Show the negative again**
    goes back.
@@ -34,6 +41,13 @@ Pick **Convert** at the top of the window.
    white film that comes out sepia, for one), and saves a grey TIFF. Warmth and tint
    then work as a coloured filter on the lens would: they change how light each colour
    of the scene comes out in grey. Saturation has nothing left to do and is greyed out.
+
+   ![A positive with its adjustments in use, shown cropped to the frame](images/app-convert-adjust.png)
+
+   *Another negative of the same roll, converted with the base and the frame drawn on the
+   first one, then warmed and given a deeper black and brighter mid-tones. **On the
+   screen** is ticked, so only the frame shows.*
+
 6. Under **Crop to the frame**, **On the screen** shows only the frame, as it will be
    kept; untick it to draw or move the frame again. **In the saved file** keeps only
    the frame in the TIFF, and is ticked to begin with.

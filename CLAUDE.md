@@ -7,6 +7,21 @@ Rust + Tauri app that centers and shoots every frame. See `README.md` and
 The repository lives on Forgejo at `forgejo.eliottbidault.fr/RollNote/rollscan`. Use the
 `fj` command for issues, pull requests and releases.
 
+## The website
+
+`site/` is the website, [scan.roll-note.com](https://scan.roll-note.com) (Astro +
+Starlight, see `site/README.md`). It shows the repository's own files: the docs, the
+hardware files, `README.md`'s status table, `src/formats.rs`, `ui/tokens.css`. So:
+
+- Docs are written in `docs/` as plain Markdown that reads well on Forgejo; never copy
+  them into `site/`. A new `docs/*.md` goes into `site/scripts/docs-map.mjs`, or the
+  site's build fails.
+- After changing the docs, the tables the site reads, or anything in `site/`, run
+  `pnpm install && pnpm build` in `site/`: it fails on a broken link or picture.
+- After changing `hardware/cad/film_scanner_parts.py`, regenerate the 3D models
+  (`site/README.md` says how).
+- Scope for its commits: `site`.
+
 ## Branches
 
 - Everything goes through a pull request into `main`. There is no `develop` branch.
@@ -22,7 +37,7 @@ Conventional Commits: `<type>(<scope>): <summary>`.
 
 - Types: `feat`, `fix`, `docs`, `refactor`, `test`, `chore`, `revert`.
 - Scope is the part touched, optional when the change is repo-wide: `app`, `detect`,
-  `calibrate`, `camera`, `hardware`, `firmware`, `install`.
+  `calibrate`, `camera`, `hardware`, `firmware`, `install`, `site`.
 - The summary says what is now true, in plain words, lowercase first letter, no full
   stop: `fix(camera): delete each shot from the camera after downloading it`.
 - A breaking change gets a `!` after the type or scope (`feat(app)!: ...`) and a
@@ -122,6 +137,10 @@ when the maintainer asks for it. Never release because a pull request was merged
 never release a version that already has a tag, and never bump the version outside a
 pull request. Write the notes first (`notes.md` above, not committed) and show them
 to the maintainer before creating the release.
+
+The website's download page and changelog are read from Forgejo when it is built: once
+the release exists, say that the website needs rebuilding (`docker compose up -d
+--build` in `site/` on the server). The website itself has no version of its own.
 
 Release notes are for people who built a scanner, not for people who read the code:
 

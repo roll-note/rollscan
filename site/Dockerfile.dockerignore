@@ -1,0 +1,19 @@
+# The build context is the repository root (see Dockerfile): the website reads the
+# docs, the hardware files and the app's tokens, and checks that every file the docs
+# link to exists. Keep out what is large or local only.
+.git/
+target/
+gen/
+.venv/
+.superpowers/
+.hallmark/
+**/__pycache__/
+**/*.pyc
+
+site/node_modules/
+site/dist/
+site/.astro/
+site/src/content/docs/docs/*.md
+site/src/assets/repo/
+site/public/repo/
+site/public/favicon.svg

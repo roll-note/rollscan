@@ -1,0 +1,692 @@
+---
+import { Image } from 'astro:assets';
+
+import Site from '../layouts/Site.astro';
+import ModelStage from '../components/ModelStage.astro';
+import { repoImage } from '../lib/images';
+import { formats, parts, status, version, whatYouNeed } from '../lib/repo';
+
+const v = version();
+const printed = parts().filter((p) => p.kit !== '120');
+const electronics = whatYouNeed('Electronics');
+const cameraSide = whatYouNeed('Camera side');
+const proof = status();
+const shown = {
+	proven: proof.filter((r) => r.proof === 'proven'),
+	partial: proof.filter((r) => r.proof === 'partial'),
+	unproven: proof.filter((r) => r.proof === 'unproven'),
+};
+
+const stages = [
+	{
+		title: 'Print the parts',
+		text: 'One universal base, a deck and two legs, plus a kit for each film width: the insert the film rides on, a roller, and a pressure frame per frame size. Swapping formats takes a minute. Every part comes from one parametric CadQuery script: change a measurement, get new STLs.',
+		links: [
+			{ label: 'The parts in 3D', href: '/hardware/' },
+			{ label: 'Printing notes', href: '/docs/printed-parts/' },
+		],
+		parts: true,
+	},
+	{
+		title: 'Wire it and flash the Arduino',
+		text: 'An Arduino Uno, a 28BYJ-48 stepper on its ULN2003 board, an SG90 servo and three push buttons, joined with jumper wires: no soldering, no resistors. The buttons jog the film and advance it a frame at a time, with or without a computer.',
+		links: [{ label: 'Wiring and flashing', href: '/docs/build-guide/#4-wire-the-electronics' }],
+		image: {
+			src: 'hardware/images/wiring.png',
+			alt: 'Wiring diagram: the stepper board on D4 to D7, the servo on D9, the three buttons on D10 to D12 of an Arduino Uno.',
+			light: true,
+		},
+	},
+	{
+		title: 'Install the app',
+		text: 'One window to set up, test, calibrate, scan and convert. It drives your camera over USB through gphoto2 and shows what the camera sees, live, with the gaps it found and the frame’s center drawn on it.',
+		links: [
+			{ label: `Download ${v}`, href: '/download/' },
+			{ label: 'Installation', href: '/docs/installation/' },
+		],
+		image: {
+			src: 'docs/images/app.png',
+			alt: 'The Rollscan window: film settings on the left, the live view in the middle, the scan on the right.',
+		},
+	},
+	{
+		title: 'Calibrate for your film',
+		text: 'Show it a blank frame, or draw a rectangle over a gap, and it measures how clear this film’s bare base is. Then one frame with a picture: it measures how far the image moves for each motor step and how wide a frame is. Once per film.',
+		links: [{ label: 'Calibrating', href: '/docs/build-guide/#9-calibrate' }],
+		image: {
+			src: 'docs/images/app-calibrate-base.png',
+			alt: 'The first step of the calibration: measure a blank frame, or a gap drawn on the live view.',
+		},
+	},
+	{
+		title: 'Scan the roll',
+		text: 'Name the roll, set the number of frames, press Start scan. Each frame is centered through the live view, shot, and checked again in the picture that was kept. If a frame can’t be found, the scan pauses and asks you to line it up.',
+		links: [{ label: 'Using the app', href: '/docs/using-the-app/' }],
+		image: {
+			src: 'docs/images/app-scan.png',
+			alt: 'A scan in progress: the frame counter on the right, each saved frame in the activity log.',
+		},
+	},
+	{
+		title: 'Turn negatives into positives',
+		text: 'The Convert tab reads each frame’s RAW file and saves a 16-bit TIFF positive, colour or black and white: click the film’s base, draw the frame, convert. Then black and white points, warmth, tint, saturation and brightness, for each negative on its own. New in 0.4.0, as a beta.',
+		links: [{ label: 'Negative conversion', href: '/docs/negative-conversion/' }],
+		image: {
+			src: 'docs/images/app-convert-adjust.png',
+			alt: 'A black and white negative of stone vaults, converted to a positive and adjusted in the Convert tab.',
+		},
+	},
+];
+
+const fmt = formats();
+---
+
+<Site
+	title="Rollscan: an open-source film scanner that centers every frame"
+	description="A 3D-printed film scanner you build yourself. An Arduino advances the film, your camera shoots every frame, and the software centers each one by itself. MIT licensed."
+>
+	<section class="hero wrap" aria-labelledby="hero-title">
+		<div class="hero__text">
+			<h1 id="hero-title">Every frame, centered by itself.</h1>
+			<p class="lede">
+				Rollscan is an open-source film scanner you print and build yourself. An Arduino advances
+				the strip, your own camera shoots each frame, and the software checks every shot: a frame
+				off center is nudged and shot again.
+			</p>
+			<div class="hero__actions">
+				<a class="btn btn--accent" href="/docs/build-guide/">
+					Read the build guide
+				</a>
+				<a class="btn btn--ghost" href="/download/">
+					Download {v}
+				</a>
+			</div>
+			<p class="hero__meta">
+				<span>35mm, run on the real scanner</span>
+				<span>120, designed</span>
+				<span>Linux; macOS and Windows untested</span>
+				<span>MIT licensed</span>
+			</p>
+		</div>
+		<ModelStage class="hero__model" />
+	</section>
+
+	<section class="loop wrap" aria-labelledby="loop-title">
+		<div class="loop__text">
+			<h2 id="loop-title">One loop, every frame</h2>
+			<p>
+				Between two frames, a negative is bare film base: the clearest part of the strip, and evenly
+				clear from top to bottom. Rollscan finds those gaps in the picture, measures how far the
+				frame sits from the center, and turns that into motor steps.
+			</p>
+			<p>
+				It looks through the camera’s live view, so the only real shot is the one it keeps, and it
+				checks that one too. It learns how far apart your camera spaced its frames: after the first
+				few, almost every frame is centered on the first try.
+			</p>
+			<p class="links">
+				<a href="/docs/how-it-works/">How it works</a>
+				<a href="/docs/frame-detection/">Frame detection, in depth</a>
+			</p>
+		</div>
+		<ol class="loop__diagram" aria-label="The scanning loop">
+			<li class="step">Look at the film through the live view</li>
+			<li class="step">Find the gaps between frames</li>
+			<li class="step step--ask">Is the frame centered?</li>
+			<li class="branch branch--no">
+				<span class="branch__label">No</span>
+				<span class="step">Nudge the film, look again</span>
+			</li>
+			<li class="branch branch--yes">
+				<span class="branch__label">Yes</span>
+				<span class="step step--done">Shoot, check the shot, advance one frame</span>
+			</li>
+		</ol>
+	</section>
+
+	<section class="stages" aria-labelledby="stages-title">
+		<div class="wrap">
+			<h2 id="stages-title" class="stages__title">
+				From a pile of parts to a scanned roll
+			</h2>
+			<ol class="stages__list">
+				{stages.map((s, i) => (
+					<li class="stage" id={`stage-${i + 1}`}>
+						<div class="stage__text">
+							<span class="stage__num" aria-hidden="true">
+								{String(i + 1).padStart(2, '0')}
+							</span>
+							<h3>{s.title}</h3>
+							<p>{s.text}</p>
+							<p class="links">
+								{s.links.map((l) => (
+									<a href={l.href}>{l.label}</a>
+								))}
+							</p>
+						</div>
+						{s.parts && (
+							<ul class="stage__parts" aria-label="Parts to print for 35mm">
+								{printed.map((p) => (
+									<li>
+										<code>{p.file}.stl</code>
+										<span>{/^\d+$/.test(p.qty) ? `× ${p.qty}` : p.qty}</span>
+									</li>
+								))}
+							</ul>
+						)}
+						{s.image && (
+							<figure class:list={['shot', { 'shot--light': s.image.light }]}>
+								<Image
+									src={repoImage(s.image.src)}
+									alt={s.image.alt}
+									widths={[640, 960, 1280]}
+									sizes="(max-width: 60rem) 100vw, 40rem"
+								/>
+							</figure>
+						)}
+					</li>
+				))}
+			</ol>
+		</div>
+	</section>
+
+	<section class="formats wrap" aria-labelledby="formats-title">
+		<h2 id="formats-title">The film it takes</h2>
+		<p class="section-lede">
+			Two film widths, six frame sizes. Each has its own pressure frame, whose window is also the
+			mask.
+		</p>
+		<div class="table-scroll">
+			<table>
+				<thead>
+					<tr>
+						<th scope="col">Format</th>
+						<th scope="col">Picture</th>
+						<th scope="col">Advance per frame</th>
+						<th scope="col">Film moved by</th>
+						<th scope="col">Status</th>
+					</tr>
+				</thead>
+				<tbody>
+					{fmt.map((f) => (
+						<tr>
+							<th scope="row">{f.label}</th>
+							<td>
+								{f.frameMm} × {f.heightMm} mm
+							</td>
+							<td>{f.pitchMm} mm, then learned from your roll</td>
+							<td>
+								{f.film === '35mm'
+									? 'A 10-tooth sprocket in the perforations'
+									: 'A roller with two O-rings on the margins'}
+							</td>
+							<td>
+								{f.film === '35mm' ? (
+									<span class="tag tag--ok">Printed and tested</span>
+								) : (
+									<span class="tag tag--warn">Designed, not printed yet</span>
+								)}
+							</td>
+						</tr>
+					))}
+				</tbody>
+			</table>
+		</div>
+	</section>
+
+	<section class="need wrap" aria-labelledby="need-title">
+		<h2 id="need-title">What you need besides the prints</h2>
+		<div class="need__cols">
+			<div>
+				<h3>Electronics</h3>
+				<ul class="spec">
+					{electronics.map(([part, qty]) => (
+						<li>
+							<span>{part}</span>
+							<span class="spec__qty">{qty}</span>
+						</li>
+					))}
+				</ul>
+			</div>
+			<div>
+				<h3>Camera side</h3>
+				<ul class="spec">
+					{cameraSide.map(([part, notes]) => (
+						<li>
+							<span>{part}</span>
+							<span class="spec__note">{notes}</span>
+						</li>
+					))}
+				</ul>
+			</div>
+		</div>
+		<p class="links">
+			<a href="/docs/build-guide/#1-what-you-need">The full list, with screws and filament</a>
+		</p>
+	</section>
+
+	<section class="status wrap" aria-labelledby="status-title">
+		<h2 id="status-title">Where it stands</h2>
+		<p class="section-lede">
+			A working prototype, shared early. Here is what has been run on the real scanner and what has
+			not, so you know what you are building.
+		</p>
+		<div class="status__cols">
+			<div>
+				<h3 class="status__head status__head--ok">Run on real hardware</h3>
+				<ul>
+					{shown.proven.map((r) => (
+						<li>{r.part}</li>
+					))}
+				</ul>
+			</div>
+			<div>
+				<h3 class="status__head status__head--part">Partly proven</h3>
+				<ul>
+					{shown.partial.map((r) => (
+						<li>{r.part}</li>
+					))}
+				</ul>
+			</div>
+			<div>
+				<h3 class="status__head status__head--no">Not proven yet</h3>
+				<ul>
+					{shown.unproven.map((r) => (
+						<li>{r.part}</li>
+					))}
+				</ul>
+			</div>
+		</div>
+		<p class="links">
+			<a href="/status/">The details, and what is planned</a>
+		</p>
+	</section>
+
+	<section class="end wrap" aria-labelledby="end-title">
+		<h2 id="end-title">Built one? Tell us how it went.</h2>
+		<p>
+			The most useful help right now is a report from a real build: the 120 parts, a camera other
+			than the X-T5, negatives the detection got wrong.
+		</p>
+		<p class="end__actions">
+			<a class="btn btn--accent" href="/docs/build-guide/">
+				Start with the build guide
+			</a>
+			<a class="btn btn--ghost" href="/docs/contributing/">
+				How to contribute
+			</a>
+		</p>
+	</section>
+</Site>
+
+<style>
+	section {
+		margin-top: var(--space-3xl);
+	}
+	h2 {
+		font-size: var(--text-3xl);
+		letter-spacing: -0.03em;
+	}
+	h3 {
+		font-size: var(--text-xl);
+	}
+	.section-lede {
+		max-width: var(--measure);
+		margin-top: var(--space-xs);
+		color: var(--color-muted);
+		font-size: var(--text-lg);
+	}
+	.links {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2xs) var(--space-md);
+		margin-top: var(--space-sm);
+	}
+	.links a {
+		font-weight: 500;
+		white-space: nowrap;
+	}
+	.links a::after {
+		content: ' →' / '';
+	}
+
+	/* ------------------------------------------------------------ hero */
+	.hero {
+		display: grid;
+		grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+		gap: var(--space-xl);
+		align-items: center;
+		margin-top: var(--space-xl);
+	}
+	h1 {
+		font-size: var(--text-display);
+		letter-spacing: -0.035em;
+		line-height: 1.02;
+	}
+	.lede {
+		max-width: 34rem;
+		margin-top: var(--space-md);
+		font-size: var(--text-lg);
+		color: var(--color-ink-2);
+	}
+	.hero__actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-xs);
+		margin-top: var(--space-lg);
+	}
+	.hero__meta {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2xs);
+		margin-top: var(--space-lg);
+		color: var(--color-muted);
+		font-size: var(--text-sm);
+	}
+	.hero__meta span {
+		padding: 0.2rem 0.6rem;
+		border: 1px solid var(--color-rule-2);
+		border-radius: var(--radius-pill);
+		white-space: nowrap;
+	}
+
+	/* ------------------------------------------------------------ the loop */
+	.loop {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		gap: var(--space-xl);
+		align-items: start;
+		padding-top: var(--space-xl);
+		border-top: 1px solid var(--color-rule-2);
+	}
+	.loop__text p {
+		max-width: var(--measure);
+		margin-top: var(--space-sm);
+	}
+	.loop__diagram {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+		gap: var(--space-sm);
+		margin: 0;
+		padding: var(--space-md);
+		list-style: none;
+		border: 1px solid var(--color-paper-4);
+		border-radius: var(--radius-lg);
+		background: var(--color-paper-2);
+		counter-reset: loop;
+	}
+	.loop__diagram > .step {
+		grid-column: 1 / -1;
+		position: relative;
+	}
+	.loop__diagram > .step:not(:first-child)::before,
+	.branch::before {
+		content: '';
+		position: absolute;
+		left: 1.25rem;
+		top: calc(-1 * var(--space-sm));
+		height: var(--space-sm);
+		border-left: 1px dashed var(--color-rule);
+	}
+	.step {
+		display: block;
+		padding: var(--space-xs) var(--space-sm);
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-md);
+		background: var(--color-paper-3);
+		color: var(--color-ink);
+		font-size: var(--text-md);
+		font-weight: 500;
+	}
+	.step--ask {
+		border-color: var(--color-accent-rule);
+		background: var(--color-accent-bg);
+	}
+	.step--done {
+		border-color: color-mix(in srgb, var(--color-ok) 50%, transparent);
+	}
+	.branch {
+		position: relative;
+		display: grid;
+		gap: var(--space-2xs);
+	}
+	.branch__label {
+		font: 500 var(--text-xs) / 1 var(--font-mono);
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+	}
+	.branch--no .branch__label {
+		color: var(--color-warn);
+	}
+	.branch--yes .branch__label {
+		color: var(--color-ok);
+	}
+	.branch--no .step {
+		border-style: dashed;
+	}
+	.branch--no .step::after {
+		content: '↺ back to the top';
+		display: block;
+		margin-top: var(--space-3xs);
+		color: var(--color-muted);
+		font: 400 var(--text-xs) / 1.4 var(--font-mono);
+	}
+
+	/* ------------------------------------------------------------ stages */
+	.stages__title {
+		max-width: 30rem;
+	}
+	.stages__list {
+		margin: var(--space-xl) 0 0;
+		padding: 0;
+		list-style: none;
+	}
+	.stage {
+		display: grid;
+		grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+		gap: var(--space-xl);
+		align-items: start;
+		padding-block: var(--space-xl);
+		border-top: 3px solid var(--color-paper-4);
+	}
+	.stage__num {
+		display: block;
+		margin-bottom: var(--space-sm);
+		color: var(--color-accent);
+		font: 500 var(--text-2xl) / 1 var(--font-mono);
+	}
+	.stage__text p:not(.links) {
+		margin-top: var(--space-sm);
+		max-width: 32rem;
+	}
+	.stage__parts {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+		gap: var(--space-2xs);
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+	.stage__parts li {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--space-sm);
+		padding: var(--space-xs) var(--space-sm);
+		border: 1px solid var(--color-paper-4);
+		border-radius: var(--radius-md);
+		background: var(--color-paper-2);
+		font-size: var(--text-sm);
+	}
+	.stage__parts code {
+		color: var(--color-ink);
+	}
+	.stage__parts span {
+		color: var(--color-muted);
+		white-space: nowrap;
+	}
+
+	/* ------------------------------------------------------------ formats */
+	.table-scroll {
+		margin-top: var(--space-lg);
+		overflow-x: auto;
+		border: 1px solid var(--color-paper-4);
+		border-radius: var(--radius-lg);
+	}
+	table {
+		width: 100%;
+		min-width: 44rem;
+		border-collapse: collapse;
+		font-size: var(--text-sm);
+	}
+	th,
+	td {
+		padding: var(--space-xs) var(--space-sm);
+		text-align: start;
+		border-bottom: 1px solid var(--color-rule-2);
+		vertical-align: top;
+	}
+	thead th {
+		color: var(--color-muted);
+		font-weight: 500;
+		background: var(--color-paper-2);
+	}
+	tbody th {
+		color: var(--color-ink);
+		font-weight: 600;
+		white-space: nowrap;
+	}
+	tbody tr:last-child > * {
+		border-bottom: 0;
+	}
+	.tag {
+		display: inline-block;
+		padding: 0.15rem 0.5rem;
+		border-radius: var(--radius-pill);
+		font-size: var(--text-xs);
+		font-weight: 500;
+		white-space: nowrap;
+	}
+	.tag--ok {
+		color: var(--color-ok);
+		background: color-mix(in srgb, var(--color-ok) 12%, transparent);
+	}
+	.tag--warn {
+		color: var(--color-warn);
+		background: var(--color-warn-bg);
+	}
+
+	/* ------------------------------------------------------------ what you need */
+	.need__cols,
+	.status__cols {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: var(--space-xl);
+		margin-top: var(--space-lg);
+	}
+	.need h3,
+	.status h3 {
+		font-size: var(--text-lg);
+	}
+	.spec {
+		margin: var(--space-sm) 0 0;
+		padding: 0;
+		list-style: none;
+	}
+	.spec li {
+		display: flex;
+		justify-content: space-between;
+		gap: var(--space-md);
+		padding-block: var(--space-xs);
+		border-bottom: 1px solid var(--color-rule-2);
+	}
+	.spec li > span:first-child {
+		color: var(--color-ink);
+	}
+	.spec__qty {
+		font-family: var(--font-mono);
+		color: var(--color-muted);
+	}
+	.spec__note {
+		max-width: 60%;
+		color: var(--color-muted);
+		font-size: var(--text-sm);
+		text-align: end;
+	}
+
+	/* ------------------------------------------------------------ status */
+	.status__cols {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+	}
+	.status ul {
+		margin: var(--space-sm) 0 0;
+		padding-left: 1.1rem;
+		font-size: var(--text-sm);
+	}
+	.status li + li {
+		margin-top: var(--space-2xs);
+	}
+	.status__head {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2xs);
+	}
+	.status__head::before {
+		font: 600 var(--text-md) / 1 var(--font-mono);
+	}
+	.status__head--ok::before {
+		content: '✓';
+		color: var(--color-ok);
+	}
+	.status__head--part::before {
+		content: '◐';
+		color: var(--color-warn);
+	}
+	.status__head--no::before {
+		content: '○';
+		color: var(--color-muted);
+	}
+
+	/* ------------------------------------------------------------ end */
+	.end {
+		padding-top: var(--space-xl);
+		border-top: 1px solid var(--color-rule-2);
+	}
+	.end p {
+		max-width: var(--measure);
+		margin-top: var(--space-sm);
+	}
+	.end__actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-xs);
+		margin-top: var(--space-lg) !important;
+	}
+
+	/* ------------------------------------------------------------ narrow screens */
+	@media (max-width: 60rem) {
+		.hero,
+		.loop,
+		.stage {
+			grid-template-columns: minmax(0, 1fr);
+			gap: var(--space-lg);
+		}
+		.status__cols {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+	@media (max-width: 40rem) {
+		section {
+			margin-top: var(--space-2xl);
+		}
+		h2 {
+			font-size: var(--text-2xl);
+		}
+		.need__cols,
+		.loop__diagram {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.hero__actions .btn {
+			flex: 1 1 auto;
+		}
+	}
+</style>

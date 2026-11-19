@@ -1,0 +1,145 @@
+/* Hallmark · genre: modern-minimal · macrostructure: Narrative Workflow · theme: custom (the app's tokens)
+ * vibe: "soft, utilitarian, neutral darkroom grey" · paper #111111 · accent #60a5fa · Geist + Geist Mono
+ * axes: dark / grotesk-sans / cool · enrichment: E-3D the scanner's own CAD model (three.js, Tier D)
+ * nav: N13 inline search pill · footer: Ft2 inline single line
+ * Hallmark · pre-emit critique: P4 H4 E4 S5 R4 V4
+ */
+@import './tokens.css';
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+html,
+body {
+	overflow-x: clip;
+}
+html {
+	-webkit-text-size-adjust: 100%;
+	scroll-padding-top: calc(var(--nav-h) + var(--space-sm));
+}
+body {
+	margin: 0;
+	background: var(--color-paper);
+	color: var(--color-ink-2);
+	font: 400 1rem/1.6 var(--font-body);
+	font-feature-settings: 'ss01';
+	-webkit-font-smoothing: antialiased;
+}
+img,
+svg,
+canvas {
+	display: block;
+	max-width: 100%;
+}
+h1,
+h2,
+h3 {
+	margin: 0;
+	color: var(--color-ink);
+	font-weight: 600;
+	letter-spacing: -0.02em;
+	line-height: 1.1;
+	font-style: normal;
+	overflow-wrap: anywhere;
+	min-width: 0;
+}
+p {
+	margin: 0;
+}
+a {
+	color: var(--color-accent-hi);
+	text-underline-offset: 0.2em;
+	text-decoration-thickness: 1px;
+}
+code,
+kbd {
+	font-family: var(--font-mono);
+	font-size: 0.9em;
+}
+:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: 2px;
+}
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+.wrap {
+	width: min(100% - 2 * var(--space-md), var(--page-w));
+	margin-inline: auto;
+}
+@media (max-width: 30rem) {
+	.wrap {
+		width: calc(100% - 2 * var(--space-sm));
+	}
+}
+
+/* ------------------------------------------------------------------ buttons */
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--space-2xs);
+	min-height: var(--control-h);
+	padding: 0 var(--space-md);
+	border: 1px solid transparent;
+	border-radius: var(--radius-pill);
+	font: 600 var(--text-md) / 1 var(--font-body);
+	text-decoration: none;
+	white-space: nowrap;
+	cursor: pointer;
+	transition:
+		background-color var(--dur-short) var(--ease-out),
+		border-color var(--dur-short) var(--ease-out),
+		color var(--dur-short) var(--ease-out);
+}
+.btn:active {
+	transform: translateY(1px);
+}
+.btn--accent {
+	background: var(--color-accent);
+	color: var(--color-accent-ink);
+}
+.btn--accent:hover {
+	background: var(--color-accent-hi);
+}
+.btn--ghost {
+	border-color: var(--color-rule);
+	color: var(--color-ink);
+}
+.btn--ghost:hover {
+	border-color: var(--color-muted);
+	background: var(--color-paper-2);
+}
+
+/* ------------------------------------------------------------------ figures */
+.shot {
+	margin: 0;
+	border: 1px solid var(--color-paper-4);
+	border-radius: var(--radius-lg);
+	overflow: hidden;
+	background: var(--color-paper-2);
+}
+.shot img {
+	width: 100%;
+	height: auto;
+}
+.shot--light {
+	background: var(--color-ink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		transition-duration: 1ms !important;
+		animation-duration: 1ms !important;
+	}
+}

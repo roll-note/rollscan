@@ -1,0 +1,36 @@
+---
+import { REPO_URL } from '../lib/nav';
+import { version } from '../lib/repo';
+---
+
+<footer class="foot">
+	<p class="wrap">
+		<span>Rollscan {version()}</span>
+		<span>MIT licensed: code, firmware and 3D models</span>
+		<a href={REPO_URL}>Source on Forgejo</a>
+		<a href={`${REPO_URL}/issues`}>Report a problem</a>
+		<a href="https://roll-note.com">A Rollnote project</a>
+	</p>
+</footer>
+
+<style>
+	.foot {
+		margin-top: var(--space-3xl);
+		border-top: 1px solid var(--color-rule-2);
+	}
+	p {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2xs) var(--space-md);
+		padding-block: var(--space-md);
+		color: var(--color-muted);
+		font-size: var(--text-sm);
+	}
+	a {
+		color: var(--color-muted);
+		white-space: nowrap;
+	}
+	a:hover {
+		color: var(--color-ink);
+	}
+</style>
