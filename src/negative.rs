@@ -21,6 +21,8 @@
 use std::io::Write;
 use std::path::Path;
 
+use rayon::prelude::*;
+
 use serde::Deserialize;
 
 use crate::{Error, Result};
@@ -363,6 +365,43 @@ struct Measured {
     lost: [f64; 3],
 }
 
+/// What `measure` counts over the blocks of a frame: a histogram per channel, the blocks
+/// of film and of holder, and the film's clipped and lost ones.
+struct Tally {
+    counts: Vec<[u32; 3]>,
+    film: u64,
+    holder: u64,
+    clipped: [u64; 3],
+    lost: [u64; 3],
+}
+
+impl Tally {
+    fn new(bins: usize) -> Tally {
+        Tally {
+            counts: vec![[0; 3]; bins],
+            film: 0,
+            holder: 0,
+            clipped: [0; 3],
+            lost: [0; 3],
+        }
+    }
+
+    fn add(mut self, other: Tally) -> Tally {
+        for (mine, theirs) in self.counts.iter_mut().zip(&other.counts) {
+            for c in 0..3 {
+                mine[c] += theirs[c];
+            }
+        }
+        self.film += other.film;
+        self.holder += other.holder;
+        for c in 0..3 {
+            self.clipped[c] += other.clipped[c];
+            self.lost[c] += other.lost[c];
+        }
+        self
+    }
+}
+
 fn measure(
     img: &Linear,
     base: [f32; 3],
@@ -395,34 +434,46 @@ fn measure(
     let wb = white_balance(base);
     let n_sat = wb.into_iter().fold(f32::MIN_POSITIVE, f32::max);
     let bins = (1.0 / BIN) as usize + 1;
-    let mut counts = vec![[0u32; 3]; bins];
-    let (mut film, mut holder) = (0u64, 0u64);
-    let (mut clipped, mut lost) = ([0u64; 3], [0u64; 3]);
-    for y in 0..h {
-        for x in 0..w {
-            let mut sum = [0.0f32; 3];
-            for yy in 0..k {
-                let row = (y0 + y * k + yy) * img.w + x0 + x * k;
-                for p in &img.px[row..row + k] {
-                    for c in 0..3 {
-                        sum[c] += p[c];
+    // Each row of blocks is counted on whichever core is free, and the counts added up:
+    // the same counts whatever the order.
+    let Tally {
+        counts,
+        film,
+        holder,
+        clipped,
+        lost,
+    } = (0..h)
+        .into_par_iter()
+        .fold(
+            || Tally::new(bins),
+            |mut tally, y| {
+                for x in 0..w {
+                    let mut sum = [0.0f32; 3];
+                    for yy in 0..k {
+                        let row = (y0 + y * k + yy) * img.w + x0 + x * k;
+                        for p in &img.px[row..row + k] {
+                            for c in 0..3 {
+                                sum[c] += p[c];
+                            }
+                        }
+                    }
+                    let v = sum.map(|s| s / (k * k) as f32);
+                    let lin: [f32; 3] = std::array::from_fn(|c| positive(v[c], wb[c], n_sat));
+                    if lin.iter().any(|&l| l >= HOLDER) {
+                        tally.holder += 1; // the holder, not the film
+                        continue;
+                    }
+                    tally.film += 1;
+                    for (c, &l) in lin.iter().enumerate() {
+                        tally.counts[((encode(l) / BIN) as usize).min(bins - 1)][c] += 1;
+                        tally.clipped[c] += (v[c] >= CEILING) as u64;
+                        tally.lost[c] += (l >= 1.0) as u64;
                     }
                 }
-            }
-            let v = sum.map(|s| s / (k * k) as f32);
-            let lin: [f32; 3] = std::array::from_fn(|c| positive(v[c], wb[c], n_sat));
-            if lin.iter().any(|&l| l >= HOLDER) {
-                holder += 1; // the holder, not the film
-                continue;
-            }
-            film += 1;
-            for (c, &l) in lin.iter().enumerate() {
-                counts[((encode(l) / BIN) as usize).min(bins - 1)][c] += 1;
-                clipped[c] += (v[c] >= CEILING) as u64;
-                lost[c] += (l >= 1.0) as u64;
-            }
-        }
-    }
+                tally
+            },
+        )
+        .reduce(|| Tally::new(bins), Tally::add);
     if film == 0 {
         return Err(Error::Invalid(
             "No light comes through the frame: there is no film to convert there.".into(),
@@ -495,8 +546,8 @@ pub struct Positive {
 }
 
 impl Positive {
-    /// An uncompressed TIFF, which every editor opens.
-    pub fn to_tiff(&self) -> Vec<u8> {
+    /// As an uncompressed TIFF, which every editor opens, written to `out` as it is made.
+    pub fn write_tiff(&self, out: &mut impl Write) -> std::io::Result<()> {
         let data_len = (self.px.len() * 2) as u32;
         let entries: [(u16, u16, u32, u32); 11] = [
             (256, 4, 1, self.w as u32), // width
@@ -512,35 +563,40 @@ impl Positive {
             (40961, 3, 1, 1),           // sRGB
         ];
         let ifd_at = 8 + data_len + 6;
-        let mut out = Vec::with_capacity(ifd_at as usize + 2 + entries.len() * 12 + 4);
-        out.extend(b"II");
-        out.extend(42u16.to_le_bytes());
-        out.extend(ifd_at.to_le_bytes());
-        for v in &self.px {
-            out.extend(v.to_le_bytes());
+        out.write_all(b"II")?;
+        out.write_all(&42u16.to_le_bytes())?;
+        out.write_all(&ifd_at.to_le_bytes())?;
+        // the pixels through a small buffer: a whole copy of a full-size picture weighs
+        // hundreds of megabytes
+        let mut bytes = Vec::with_capacity(1 << 17);
+        for chunk in self.px.chunks(1 << 16) {
+            bytes.clear();
+            for v in chunk {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            out.write_all(&bytes)?;
         }
         for _ in 0..3 {
-            out.extend(16u16.to_le_bytes());
+            out.write_all(&16u16.to_le_bytes())?;
         }
-        out.extend((entries.len() as u16).to_le_bytes());
+        out.write_all(&(entries.len() as u16).to_le_bytes())?;
         for (tag, kind, count, value) in entries {
-            out.extend(tag.to_le_bytes());
-            out.extend(kind.to_le_bytes());
-            out.extend(count.to_le_bytes());
+            out.write_all(&tag.to_le_bytes())?;
+            out.write_all(&kind.to_le_bytes())?;
+            out.write_all(&count.to_le_bytes())?;
             if kind == 3 && count == 1 {
-                out.extend((value as u16).to_le_bytes());
-                out.extend(0u16.to_le_bytes());
+                out.write_all(&(value as u16).to_le_bytes())?;
+                out.write_all(&0u16.to_le_bytes())?;
             } else {
-                out.extend(value.to_le_bytes());
+                out.write_all(&value.to_le_bytes())?;
             }
         }
-        out.extend(0u32.to_le_bytes());
-        out
+        out.write_all(&0u32.to_le_bytes())
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
         let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
-        file.write_all(&self.to_tiff())?;
+        self.write_tiff(&mut file)?;
         Ok(file.flush()?)
     }
 }
@@ -640,15 +696,21 @@ pub fn convert(img: &Linear, options: &Options) -> Result<(Positive, Report)> {
         .collect();
     let adjust = options.adjust.held();
     let used = adjust.levels(levels);
-    let mut px = Vec::with_capacity(img.px.len() * 3);
-    for p in &img.px {
-        let w = std::array::from_fn(|c| {
-            stretch(encode(positive(p[c], wb[c], n_sat)), used.lo[c], used.hi[c])
+    let mut px = vec![0u16; img.px.len() * 3];
+    // row by row, on whichever core is free
+    let width = img.w.max(1);
+    px.par_chunks_mut(width * 3)
+        .zip(img.px.par_chunks(width))
+        .for_each(|(out, row)| {
+            for (o, p) in out.as_chunks_mut::<3>().0.iter_mut().zip(row) {
+                let w = std::array::from_fn(|c| {
+                    stretch(encode(positive(p[c], wb[c], n_sat)), used.lo[c], used.hi[c])
+                });
+                for (o, v) in o.iter_mut().zip(adjust.apply(w)) {
+                    *o = table[(v * 65535.0).round() as usize];
+                }
+            }
         });
-        for v in adjust.apply(w) {
-            px.push(table[(v * 65535.0).round() as usize]);
-        }
-    }
     let positive = Positive {
         w: img.w,
         h: img.h,
@@ -1189,7 +1251,8 @@ mod tests {
             h: 1,
             px: vec![0, 1, 2, 0xFFFF, 0x1234, 3],
         };
-        let tiff = positive.to_tiff();
+        let mut tiff = Vec::new();
+        positive.write_tiff(&mut tiff).unwrap();
         assert_eq!(&tiff[..4], b"II\x2a\x00");
         assert_eq!(
             &tiff[8..20],
