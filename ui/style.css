@@ -178,24 +178,6 @@ input[type="range"]:focus-visible { outline: 2px solid var(--color-accent); outl
 .tip:hover + .tip-text, .tip:focus-visible + .tip-text { visibility: visible; opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .tip-text { transition: none; } }
 
-/* a switch: something that is on or off, said on its left */
-.switch { display: flex; align-items: center; justify-content: space-between; gap: var(--space-xs); color: var(--color-ink-2); font-size: var(--text-sm); cursor: pointer; }
-.switch input[type="checkbox"] {
-  appearance: none; position: relative; flex: none; width: 2.25rem; min-height: 0; height: 1.25rem; margin: 0; padding: 0;
-  border: 1px solid var(--color-rule); border-radius: 999px; background: var(--color-paper); cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-.switch input[type="checkbox"]::before {
-  content: ""; position: absolute; top: 50%; left: 2px; width: 0.9rem; height: 0.9rem; border-radius: 50%;
-  background: var(--color-muted); transform: translateY(-50%); transition: left 120ms ease, background-color 120ms ease;
-}
-.switch input[type="checkbox"]:checked { background: var(--color-accent); border-color: var(--color-accent); }
-.switch input[type="checkbox"]:checked::before { left: calc(100% - 0.9rem - 2px); background: var(--color-accent-ink); }
-.switch input[type="checkbox"]:focus { box-shadow: none; }
-.switch input[type="checkbox"]:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.switch:has(input:disabled) { cursor: default; opacity: 0.5; }
-.switch input[type="checkbox"]:disabled { cursor: default; opacity: 1; }
-@media (prefers-reduced-motion: reduce) { .switch input[type="checkbox"], .switch input[type="checkbox"]::before { transition: none; } }
 
 /* an adjustment: its name, its value to read or to type, a way back to none, its slider */
 .adjust { display: grid; grid-template-columns: minmax(0, 1fr) 4.25rem auto; align-items: center; column-gap: var(--space-2xs); color: var(--color-ink-2); font-size: var(--text-sm); }
@@ -444,6 +426,8 @@ input[type="range"]:focus-visible { outline: 2px solid var(--color-accent); outl
 .mono { font-family: var(--font-mono); }
 .check { display: flex; align-items: flex-start; gap: var(--space-2xs); color: var(--color-ink-2); font-size: var(--text-sm); cursor: pointer; }
 .check input[type="checkbox"] { width: 1.1rem; min-height: 0; height: 1.1rem; flex: none; padding: 0; margin: 0.1rem 0 0; accent-color: var(--color-accent); }
+.check:has(input:disabled) { cursor: default; opacity: 0.5; }
+.check input[type="checkbox"]:disabled { cursor: default; }
 .negatives { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3xs); }
 .negatives li {
   display: flex; align-items: center; gap: var(--space-3xs);

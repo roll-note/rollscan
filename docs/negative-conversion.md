@@ -37,16 +37,20 @@ Pick **Convert** at the top of the window.
    tint, saturation, brightness. Drag a slider or type its value, from -100 to 100; 0
    changes nothing. Each negative keeps its own. The arrow beside a slider, or a double
    click on it, puts that one back; **Reset all adjustments** puts them all back.
+   **Black and white** takes every colour out, whatever cast the film has (a black and
+   white film that comes out sepia, for one), and saves a grey TIFF. Warmth and tint
+   then work as a coloured filter on the lens would: they change how light each colour
+   of the scene comes out in grey. Saturation has nothing left to do and is greyed out.
 
    ![A positive with its adjustments in use, shown cropped to the frame](images/app-convert-adjust.png)
 
    *Another negative of the same roll, converted with the base and the frame drawn on the
    first one, then warmed and given a deeper black and brighter mid-tones. **On the
-   screen** is on, so only the frame shows.*
+   screen** is ticked, so only the frame shows.*
 
 6. Under **Crop to the frame**, **On the screen** shows only the frame, as it will be
-   kept; switch it off to draw or move the frame again. **In the saved file** keeps only
-   the frame in the TIFF, and is on to begin with.
+   kept; untick it to draw or move the frame again. **In the saved file** keeps only
+   the frame in the TIFF, and is ticked to begin with.
 7. **Save this positive**, or **Save all**, converted on the screen or not. The files go
    where the scans go, named after the RAW file: `DSCF0012_positive.tif`. Saving again
    replaces the file saved before.

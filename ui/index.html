@@ -273,8 +273,8 @@
         </button>
         <span class="tip-text" role="tooltip" id="tip-crop">The frame drawn on the picture is what is kept: on the screen, in the saved file, or both. Show the whole picture again to draw the frame or the film base, or to move them.</span>
       </div>
-      <label class="switch"><span>On the screen</span><input type="checkbox" role="switch" id="crop-view" disabled></label>
-      <label class="switch"><span>In the saved file</span><input type="checkbox" role="switch" id="crop" checked></label>
+      <label class="check"><input type="checkbox" id="crop-view" disabled><span>On the screen</span></label>
+      <label class="check"><input type="checkbox" id="crop" checked><span>In the saved file</span></label>
     </section>
 
     <section class="group" aria-labelledby="g-adjust">
@@ -283,8 +283,9 @@
         <button type="button" class="tip" aria-label="About the adjustments" aria-describedby="tip-adjust">
           <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
         </button>
-        <span class="tip-text" role="tooltip" id="tip-adjust">For the negative shown, once it is converted. Each negative keeps its own. Type a value, or drag: 0 changes nothing. A double click on a slider, or the arrow beside it, puts it back.</span>
+        <span class="tip-text" role="tooltip" id="tip-adjust">For the negative shown, once it is converted. Each negative keeps its own. Type a value, or drag: 0 changes nothing. A double click on a slider, or the arrow beside it, puts it back. In black and white, Warmth and Tint work as a coloured filter on the lens: they change how light each colour of the scene comes out in grey.</span>
       </div>
+      <label class="check" title="No colour left at all, whatever cast the film has, and a grey TIFF."><input type="checkbox" id="adj-bw"><span>Black and white</span></label>
       <div class="adjust" title="Above 0, a deeper black; below, a lighter one.">
         <label for="adj-black">Black point</label>
         <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"

@@ -3393,13 +3393,14 @@ checksum = "3582f63211428f83597b51b2ddb88e2a91a9d52d12831f9d08f5e624e8977422"
 
 [[package]]
 name = "rollscan"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "axum",
  "clap",
  "futures-core",
  "jpeg-encoder",
  "rawler",
+ "rayon",
  "serde",
  "serde_json",
  "serialport",

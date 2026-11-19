@@ -807,7 +807,7 @@ const room = {
   frame: null,     // [x0, x1, y0, y1] in the RAW file's pixels, the same for every negative
   converted: new Set(), // the ids of the negatives shown as positives: the others as shot
   cropView: false, // show only the frame, when there is one
-  adjust: new Map(), // what is changed on each negative's positive: id -> { black, white, ... }
+  adjust: new Map(), // what is changed on each negative's positive: id -> { black, white, ..., black_and_white }
   picture: null,   // what is shown of the current negative
   report: null,    // what its conversion found, when it is shown converted
   seq: 0,          // only the last conversion asked for is shown
@@ -815,7 +815,8 @@ const room = {
 };
 const MOVING = "Drag inside it to move it, its edges or corners to resize it; start outside it to draw another.";
 let roomDrawing = null; // while a rectangle is being drawn: { kind, from: [x, y], area }
-let developTimer = null;
+let developing = null; // the positive being made while a slider moves, until it is shown
+let developAgain = false; // a value changed while it was being made
 
 const ADJUSTS = [...document.querySelectorAll("input[data-adjust]")];
 const currentNegative = () => room.negatives.find((n) => n.id === room.current) || null;
@@ -858,7 +859,8 @@ function recipeFor(id) {
   else if (room.base && room.base.rgb) recipe.base = room.base.rgb;
   // the sliders run from -100 to 100, the conversion counts from -1 to 1
   if (room.adjust.has(id)) {
-    recipe.adjust = Object.fromEntries(Object.entries(room.adjust.get(id)).map(([k, v]) => [k, v / 100]));
+    recipe.adjust = Object.fromEntries(Object.entries(room.adjust.get(id))
+      .map(([k, v]) => [k, typeof v === "number" ? v / 100 : v]));
   }
   return recipe;
 }
@@ -932,7 +934,7 @@ function renderRoom() {
   $("crop-view").disabled = !room.frame;
   $("crop-view").checked = showsCrop();
   $("draw-text").textContent = showsCrop()
-    ? "Only the frame is shown. Switch off Crop to the frame, On the screen, to draw on the picture or to move what is drawn."
+    ? "Only the frame is shown. Untick Crop to the frame, On the screen, to draw on the picture or to move what is drawn."
     : drawKind() === "base"
     ? "Click on bare film, in a gap between two frames or on the rebate, or drag a rectangle there: bare film and nothing else. "
       + "It is measured once and serves for every negative here, so they must be of the same film. "
@@ -973,16 +975,21 @@ function renderRoom() {
   // the adjustments are the shown negative's own, and move nothing until it is converted
   const adjusted = (negative && room.adjust.get(negative.id)) || {};
   const locked = !converted || room.busy;
+  const grey = !!adjusted.black_and_white;
+  $("adj-bw").checked = grey;
+  $("adj-bw").disabled = locked;
   for (const slider of ADJUSTS) {
     const key = slider.dataset.adjust;
     const value = adjusted[key] || 0;
     const typed = document.querySelector(`[data-adjust-value="${key}"]`);
+    // in black and white there is no colour left for saturation to change
+    const off = locked || (grey && key === "saturation");
     slider.value = value;
-    slider.disabled = locked;
+    slider.disabled = off;
     // what is being typed is left alone: "-" or an empty field on the way to a number
     if (document.activeElement !== typed) typed.value = value;
-    typed.disabled = locked;
-    document.querySelector(`[data-adjust-reset="${key}"]`).disabled = locked || !value;
+    typed.disabled = off;
+    document.querySelector(`[data-adjust-reset="${key}"]`).disabled = off || !value;
   }
   $("adj-reset").disabled = locked || !Object.values(adjusted).some((v) => v);
   $("save-one").classList.toggle("btn-primary", converted);
@@ -1056,9 +1063,20 @@ async function develop() {
   renderRoom();
 }
 
+// While a slider moves, the positive follows it: made again as soon as the last one is
+// shown, with the values set by then. One at a time, so the app never falls behind.
 function developSoon() {
-  clearTimeout(developTimer);
-  developTimer = setTimeout(develop, 150);
+  if (developing) {
+    developAgain = true;
+    return;
+  }
+  developing = develop().finally(() => {
+    developing = null;
+    if (developAgain) {
+      developAgain = false;
+      developSoon();
+    }
+  });
 }
 
 function selectNegative(id) {
@@ -1316,6 +1334,14 @@ for (const slider of ADJUSTS) {
   typed.addEventListener("blur", renderRoom);
   document.querySelector(`[data-adjust-reset="${key}"]`).addEventListener("click", () => adjustTo(key, 0));
 }
+$("adj-bw").addEventListener("change", (e) => {
+  if (!room.converted.has(room.current)) return;
+  const mine = { ...room.adjust.get(room.current) };
+  if (e.target.checked) mine.black_and_white = true; else delete mine.black_and_white;
+  if (Object.keys(mine).length) room.adjust.set(room.current, mine); else room.adjust.delete(room.current);
+  renderRoom();
+  developSoon();
+});
 $("crop-view").addEventListener("change", (e) => {
   room.cropView = e.target.checked;
   renderRoom();

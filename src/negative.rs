@@ -21,6 +21,8 @@
 use std::io::Write;
 use std::path::Path;
 
+use rayon::prelude::*;
+
 use serde::Deserialize;
 
 use crate::{Error, Result};
@@ -122,6 +124,7 @@ pub struct Levels {
 
 /// What a person changes on the positive, once it is converted. Every value is 0 for
 /// "no change" and is held between -1 and 1; one that is not a number counts as 0.
+/// `black_and_white` is off for "no change".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Adjust {
@@ -137,6 +140,10 @@ pub struct Adjust {
     pub saturation: f32,
     /// Above 0, brighter mid-tones.
     pub brightness: f32,
+    /// No colour left at all, whatever cast the film had. Warmth and tint still change
+    /// how bright each colour comes out in grey, as a filter on the lens would;
+    /// saturation has nothing left to do.
+    pub black_and_white: bool,
 }
 
 /// How far the black or the white point moves when its adjustment is at 1, as a share
@@ -156,6 +163,7 @@ impl Adjust {
             tint: hold(self.tint),
             saturation: hold(self.saturation),
             brightness: hold(self.brightness),
+            black_and_white: self.black_and_white,
         }
     }
 
@@ -200,8 +208,13 @@ impl Adjust {
             std::array::from_fn(|c| bend((w[c] - TARGET.0) / span, 2f32.powf(colour[c])));
         let grey = 0.299 * u[0] + 0.587 * u[1] + 0.114 * u[2];
         let brightness = 2f32.powf(-it.brightness);
+        let saturation = if it.black_and_white {
+            -1.0
+        } else {
+            it.saturation
+        };
         u.map(|v| {
-            let v = bend(grey + (1.0 + it.saturation) * (v - grey), brightness);
+            let v = bend(grey + (1.0 + saturation) * (v - grey), brightness);
             (TARGET.0 + v * span).clamp(0.0, 1.0)
         })
     }
@@ -363,6 +376,43 @@ struct Measured {
     lost: [f64; 3],
 }
 
+/// What `measure` counts over the blocks of a frame: a histogram per channel, the blocks
+/// of film and of holder, and the film's clipped and lost ones.
+struct Tally {
+    counts: Vec<[u32; 3]>,
+    film: u64,
+    holder: u64,
+    clipped: [u64; 3],
+    lost: [u64; 3],
+}
+
+impl Tally {
+    fn new(bins: usize) -> Tally {
+        Tally {
+            counts: vec![[0; 3]; bins],
+            film: 0,
+            holder: 0,
+            clipped: [0; 3],
+            lost: [0; 3],
+        }
+    }
+
+    fn add(mut self, other: Tally) -> Tally {
+        for (mine, theirs) in self.counts.iter_mut().zip(&other.counts) {
+            for c in 0..3 {
+                mine[c] += theirs[c];
+            }
+        }
+        self.film += other.film;
+        self.holder += other.holder;
+        for c in 0..3 {
+            self.clipped[c] += other.clipped[c];
+            self.lost[c] += other.lost[c];
+        }
+        self
+    }
+}
+
 fn measure(
     img: &Linear,
     base: [f32; 3],
@@ -395,34 +445,46 @@ fn measure(
     let wb = white_balance(base);
     let n_sat = wb.into_iter().fold(f32::MIN_POSITIVE, f32::max);
     let bins = (1.0 / BIN) as usize + 1;
-    let mut counts = vec![[0u32; 3]; bins];
-    let (mut film, mut holder) = (0u64, 0u64);
-    let (mut clipped, mut lost) = ([0u64; 3], [0u64; 3]);
-    for y in 0..h {
-        for x in 0..w {
-            let mut sum = [0.0f32; 3];
-            for yy in 0..k {
-                let row = (y0 + y * k + yy) * img.w + x0 + x * k;
-                for p in &img.px[row..row + k] {
-                    for c in 0..3 {
-                        sum[c] += p[c];
+    // Each row of blocks is counted on whichever core is free, and the counts added up:
+    // the same counts whatever the order.
+    let Tally {
+        counts,
+        film,
+        holder,
+        clipped,
+        lost,
+    } = (0..h)
+        .into_par_iter()
+        .fold(
+            || Tally::new(bins),
+            |mut tally, y| {
+                for x in 0..w {
+                    let mut sum = [0.0f32; 3];
+                    for yy in 0..k {
+                        let row = (y0 + y * k + yy) * img.w + x0 + x * k;
+                        for p in &img.px[row..row + k] {
+                            for c in 0..3 {
+                                sum[c] += p[c];
+                            }
+                        }
+                    }
+                    let v = sum.map(|s| s / (k * k) as f32);
+                    let lin: [f32; 3] = std::array::from_fn(|c| positive(v[c], wb[c], n_sat));
+                    if lin.iter().any(|&l| l >= HOLDER) {
+                        tally.holder += 1; // the holder, not the film
+                        continue;
+                    }
+                    tally.film += 1;
+                    for (c, &l) in lin.iter().enumerate() {
+                        tally.counts[((encode(l) / BIN) as usize).min(bins - 1)][c] += 1;
+                        tally.clipped[c] += (v[c] >= CEILING) as u64;
+                        tally.lost[c] += (l >= 1.0) as u64;
                     }
                 }
-            }
-            let v = sum.map(|s| s / (k * k) as f32);
-            let lin: [f32; 3] = std::array::from_fn(|c| positive(v[c], wb[c], n_sat));
-            if lin.iter().any(|&l| l >= HOLDER) {
-                holder += 1; // the holder, not the film
-                continue;
-            }
-            film += 1;
-            for (c, &l) in lin.iter().enumerate() {
-                counts[((encode(l) / BIN) as usize).min(bins - 1)][c] += 1;
-                clipped[c] += (v[c] >= CEILING) as u64;
-                lost[c] += (l >= 1.0) as u64;
-            }
-        }
-    }
+                tally
+            },
+        )
+        .reduce(|| Tally::new(bins), Tally::add);
     if film == 0 {
         return Err(Error::Invalid(
             "No light comes through the frame: there is no film to convert there.".into(),
@@ -492,55 +554,72 @@ pub struct Positive {
     pub h: usize,
     /// red, green, blue of the first pixel, then of the next
     pub px: Vec<u16>,
+    /// Black and white: the three channels are the same, and the file keeps only one.
+    pub grey: bool,
 }
 
 impl Positive {
-    /// An uncompressed TIFF, which every editor opens.
-    pub fn to_tiff(&self) -> Vec<u8> {
-        let data_len = (self.px.len() * 2) as u32;
-        let entries: [(u16, u16, u32, u32); 11] = [
-            (256, 4, 1, self.w as u32), // width
-            (257, 4, 1, self.h as u32), // height
-            (258, 3, 3, 8 + data_len),  // bits per sample: three shorts, after the data
-            (259, 3, 1, 1),             // no compression
-            (262, 3, 1, 2),             // RGB
-            (273, 4, 1, 8),             // the data starts after the header
-            (277, 3, 1, 3),             // samples per pixel
-            (278, 4, 1, self.h as u32), // one strip
-            (279, 4, 1, data_len),      // its length
-            (284, 3, 1, 1),             // samples stored pixel by pixel
-            (40961, 3, 1, 1),           // sRGB
+    /// As an uncompressed TIFF, which every editor opens, written to `out` as it is made:
+    /// red, green and blue, or a single grey channel for a black and white picture.
+    pub fn write_tiff(&self, out: &mut impl Write) -> std::io::Result<()> {
+        let samples: u32 = if self.grey { 1 } else { 3 };
+        let data_len = (self.w * self.h) as u32 * samples * 2;
+        // bits per sample: one short fits in its entry, three go after the data
+        let after_data: u32 = if self.grey { 0 } else { 6 };
+        let bits = if self.grey { 16 } else { 8 + data_len };
+        let mut entries: Vec<(u16, u16, u32, u32)> = vec![
+            (256, 4, 1, self.w as u32),                 // width
+            (257, 4, 1, self.h as u32),                 // height
+            (258, 3, samples, bits),                    // bits per sample
+            (259, 3, 1, 1),                             // no compression
+            (262, 3, 1, if self.grey { 1 } else { 2 }), // black is zero, or RGB
+            (273, 4, 1, 8),                             // the data starts after the header
+            (277, 3, 1, samples),                       // samples per pixel
+            (278, 4, 1, self.h as u32),                 // one strip
+            (279, 4, 1, data_len),                      // its length
+            (284, 3, 1, 1),                             // samples stored pixel by pixel
         ];
-        let ifd_at = 8 + data_len + 6;
-        let mut out = Vec::with_capacity(ifd_at as usize + 2 + entries.len() * 12 + 4);
-        out.extend(b"II");
-        out.extend(42u16.to_le_bytes());
-        out.extend(ifd_at.to_le_bytes());
-        for v in &self.px {
-            out.extend(v.to_le_bytes());
+        if !self.grey {
+            entries.push((40961, 3, 1, 1)); // sRGB
         }
-        for _ in 0..3 {
-            out.extend(16u16.to_le_bytes());
+        let ifd_at = 8 + data_len + after_data;
+        out.write_all(b"II")?;
+        out.write_all(&42u16.to_le_bytes())?;
+        out.write_all(&ifd_at.to_le_bytes())?;
+        // the pixels through a small buffer: a whole copy of a full-size picture weighs
+        // hundreds of megabytes
+        let mut bytes = Vec::with_capacity(1 << 17);
+        let step = if self.grey { 3 } else { 1 };
+        for chunk in self.px.chunks(3 << 16) {
+            bytes.clear();
+            for v in chunk.iter().step_by(step) {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            out.write_all(&bytes)?;
         }
-        out.extend((entries.len() as u16).to_le_bytes());
-        for (tag, kind, count, value) in entries {
-            out.extend(tag.to_le_bytes());
-            out.extend(kind.to_le_bytes());
-            out.extend(count.to_le_bytes());
-            if kind == 3 && count == 1 {
-                out.extend((value as u16).to_le_bytes());
-                out.extend(0u16.to_le_bytes());
-            } else {
-                out.extend(value.to_le_bytes());
+        if !self.grey {
+            for _ in 0..3 {
+                out.write_all(&16u16.to_le_bytes())?;
             }
         }
-        out.extend(0u32.to_le_bytes());
-        out
+        out.write_all(&(entries.len() as u16).to_le_bytes())?;
+        for (tag, kind, count, value) in entries {
+            out.write_all(&tag.to_le_bytes())?;
+            out.write_all(&kind.to_le_bytes())?;
+            out.write_all(&count.to_le_bytes())?;
+            if kind == 3 && count == 1 {
+                out.write_all(&(value as u16).to_le_bytes())?;
+                out.write_all(&0u16.to_le_bytes())?;
+            } else {
+                out.write_all(&value.to_le_bytes())?;
+            }
+        }
+        out.write_all(&0u32.to_le_bytes())
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
         let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
-        file.write_all(&self.to_tiff())?;
+        self.write_tiff(&mut file)?;
         Ok(file.flush()?)
     }
 }
@@ -640,19 +719,26 @@ pub fn convert(img: &Linear, options: &Options) -> Result<(Positive, Report)> {
         .collect();
     let adjust = options.adjust.held();
     let used = adjust.levels(levels);
-    let mut px = Vec::with_capacity(img.px.len() * 3);
-    for p in &img.px {
-        let w = std::array::from_fn(|c| {
-            stretch(encode(positive(p[c], wb[c], n_sat)), used.lo[c], used.hi[c])
+    let mut px = vec![0u16; img.px.len() * 3];
+    // row by row, on whichever core is free
+    let width = img.w.max(1);
+    px.par_chunks_mut(width * 3)
+        .zip(img.px.par_chunks(width))
+        .for_each(|(out, row)| {
+            for (o, p) in out.as_chunks_mut::<3>().0.iter_mut().zip(row) {
+                let w = std::array::from_fn(|c| {
+                    stretch(encode(positive(p[c], wb[c], n_sat)), used.lo[c], used.hi[c])
+                });
+                for (o, v) in o.iter_mut().zip(adjust.apply(w)) {
+                    *o = table[(v * 65535.0).round() as usize];
+                }
+            }
         });
-        for v in adjust.apply(w) {
-            px.push(table[(v * 65535.0).round() as usize]);
-        }
-    }
     let positive = Positive {
         w: img.w,
         h: img.h,
         px,
+        grey: adjust.black_and_white,
     };
     Ok((
         positive,
@@ -1094,6 +1180,67 @@ mod tests {
     }
 
     #[test]
+    fn black_and_white_leaves_no_colour_whatever_the_cast() {
+        let sepia = [0.6, 0.5, 0.35];
+        let grey = |adjust: Adjust| {
+            let v = adjust.apply(sepia);
+            assert!(
+                (v[0] - v[1]).abs() < 1e-6 && (v[1] - v[2]).abs() < 1e-6,
+                "{adjust:?} gave {v:?}"
+            );
+            v[0]
+        };
+        let plain = grey(Adjust {
+            black_and_white: true,
+            ..Adjust::default()
+        });
+        // saturation has nothing left to do
+        let vivid = grey(Adjust {
+            black_and_white: true,
+            saturation: 1.0,
+            ..Adjust::default()
+        });
+        assert!((plain - vivid).abs() < 1e-6);
+        // warmth works as a filter would: the red of the scene comes out lighter
+        let warm = grey(Adjust {
+            black_and_white: true,
+            warmth: 0.8,
+            ..Adjust::default()
+        });
+        assert!(warm > plain, "{warm} after a warm filter, {plain} without");
+        // and the picture's black and white stay where they are
+        for end in [TARGET.0, TARGET.1] {
+            let v = Adjust {
+                black_and_white: true,
+                ..Adjust::default()
+            }
+            .apply([end; 3]);
+            assert!((v[0] - end).abs() < 1e-6, "{end} became {v:?}");
+        }
+    }
+
+    #[test]
+    fn a_black_and_white_conversion_makes_a_grey_positive() {
+        let colour = convert(&wedge(), &options()).unwrap().0;
+        assert!(!colour.grey);
+        let (grey, _) = convert(
+            &wedge(),
+            &Options {
+                adjust: Adjust {
+                    black_and_white: true,
+                    ..Adjust::default()
+                },
+                ..options()
+            },
+        )
+        .unwrap();
+        assert!(grey.grey);
+        for p in grey.px.chunks(3) {
+            assert!(p[0] == p[1] && p[1] == p[2], "{p:?}");
+        }
+    }
+
+    #[test]
     fn the_black_and_the_white_of_the_picture_stay_where_they_are() {
         let all = Adjust {
             black: 0.0,
@@ -1102,6 +1249,7 @@ mod tests {
             tint: -0.4,
             saturation: 0.9,
             brightness: 0.8,
+            black_and_white: false,
         };
         // the two targets are the picture's black and white: neither moves, in any channel
         for end in [TARGET.0, TARGET.1] {
@@ -1188,8 +1336,10 @@ mod tests {
             w: 2,
             h: 1,
             px: vec![0, 1, 2, 0xFFFF, 0x1234, 3],
+            grey: false,
         };
-        let tiff = positive.to_tiff();
+        let mut tiff = Vec::new();
+        positive.write_tiff(&mut tiff).unwrap();
         assert_eq!(&tiff[..4], b"II\x2a\x00");
         assert_eq!(
             &tiff[8..20],
@@ -1200,5 +1350,33 @@ mod tests {
         assert_eq!(ifd, 26);
         assert_eq!(u16::from_le_bytes([tiff[ifd], tiff[ifd + 1]]), 11);
         assert_eq!(tiff.len(), ifd + 2 + 11 * 12 + 4);
+    }
+
+    #[test]
+    fn a_grey_tiff_holds_one_channel() {
+        let positive = Positive {
+            w: 2,
+            h: 1,
+            px: vec![7, 7, 7, 0x1234, 0x1234, 0x1234],
+            grey: true,
+        };
+        let mut tiff = Vec::new();
+        positive.write_tiff(&mut tiff).unwrap();
+        assert_eq!(&tiff[..4], b"II\x2a\x00");
+        assert_eq!(&tiff[8..12], &[7, 0, 0x34, 0x12]);
+        let ifd = u32::from_le_bytes(tiff[4..8].try_into().unwrap()) as usize;
+        assert_eq!(ifd, 12);
+        let entries = u16::from_le_bytes([tiff[ifd], tiff[ifd + 1]]) as usize;
+        assert_eq!(tiff.len(), ifd + 2 + entries * 12 + 4);
+        let tag = |wanted: u16| {
+            (0..entries)
+                .map(|i| &tiff[ifd + 2 + i * 12..ifd + 14 + i * 12])
+                .find(|e| u16::from_le_bytes([e[0], e[1]]) == wanted)
+                .map(|e| u16::from_le_bytes([e[8], e[9]]))
+        };
+        assert_eq!(tag(258), Some(16), "16 bits");
+        assert_eq!(tag(262), Some(1), "black is zero");
+        assert_eq!(tag(277), Some(1), "one sample per pixel");
+        assert_eq!(tag(279), Some(4), "the strip's length");
     }
 }
