@@ -34,10 +34,10 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | Electronics and firmware (stepper, servo, buttons) | Built and tested |
 | Camera control on a Fujifilm X-T5 (tethered over USB, from Arch Linux) | Tested |
 | Live view in the app on the X-T5 (about 20 frames a second, back after every shot) | Tested, during scans too |
-| Centering and calibrating through the live view, with every photo checked | Run on the real scanner (X-T5, 35mm negatives), a few frames at a time |
-| The film's base measured at the calibration (blank frame, or a gap drawn on the live view) | Run on the real scanner on three thin frames that had not been found before; learning it during the scan, and the stop when the measure is out of date, only in a simulated scanner |
-| Frame detection and centering | Tuned on real 35mm negatives, thin ones included; slides and 120 film only in a simulated scanner |
-| A full roll scanned end to end | Not yet done |
+| Centering and calibrating through the live view, with every photo checked | Run on the real scanner (X-T5, 35mm negatives) |
+| The film's base measured at the calibration (blank frame, or a gap drawn on the live view) | Run on the real scanner (X-T5, 35mm negatives) |
+| Frame detection and centering | Run on the real scanner (X-T5, 35mm negatives, thin ones included); slides and 120 film tested in a simulated scanner |
+| A full roll scanned end to end | Run end to end on part of a roll (X-T5, 35mm negatives); not yet on a full roll |
 | 120 parts (film bed, frames, O-ring roller) | Designed, **not printed or tested** |
 | The app | Run with the real camera and Arduino on Arch Linux: calibration, Check framing and scans of a few frames. **Not run on Windows or macOS** |
 | Linux packages (`.deb`, AppImage) | Built; the `.deb` installed and opened on Debian 13 |
