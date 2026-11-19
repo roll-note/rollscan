@@ -23,6 +23,13 @@ Pick **Convert** at the top of the window.
    A rectangle drawn roughly is put right afterwards: drag inside it to move it, or one
    of its edges or corners to resize it. The film's base moves the same way. Starting
    outside it draws another.
+
+   ![A negative as shot, with the film's base and the frame drawn on it](images/app-convert-draw.png)
+
+   *A black-and-white negative of a radio telescope, as the X-T5 shot it, before
+   converting: the film's base drawn in yellow on the gap at the left, the frame in
+   green.*
+
 4. Press **Convert**: the negative shows as a positive, and from then on follows the
    clipping chosen on the left, and what is drawn on it. **Show the negative again**
    goes back.
@@ -30,6 +37,13 @@ Pick **Convert** at the top of the window.
    tint, saturation, brightness. Drag a slider or type its value, from -100 to 100; 0
    changes nothing. Each negative keeps its own. The arrow beside a slider, or a double
    click on it, puts that one back; **Reset all adjustments** puts them all back.
+
+   ![A positive with its adjustments in use, shown cropped to the frame](images/app-convert-adjust.png)
+
+   *Another negative of the same roll, converted with the base and the frame drawn on the
+   first one, then warmed and given a deeper black and brighter mid-tones. **On the
+   screen** is on, so only the frame shows.*
+
 6. Under **Crop to the frame**, **On the screen** shows only the frame, as it will be
    kept; switch it off to draw or move the frame again. **In the saved file** keeps only
    the frame in the TIFF, and is on to begin with.

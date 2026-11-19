@@ -230,7 +230,8 @@ their frames. A scan asks for a calibration made for the roll it is given (the r
 name). Do it again, too, whenever you change the lens, the camera height, the exposure or
 the lamp.
 
-Choose your film and frame size in the app, and press **Calibrate**. It goes in two steps.
+Choose your film and frame size in the app, give the roll its name, and press
+**Calibrate**. It goes in two steps.
 
 **1. The film's base.** The scanner finds the gaps between frames by how clear the bare
 film is. Show it, in one of three ways:
@@ -249,6 +250,12 @@ press **Calibrate**. Have the whole height of the window in the picture, with bl
 and below it: the calibration reads the size of a frame off the height of the film it
 sees, which works because the window of the printed pressure frame is exactly as tall as
 a frame. With a pressure frame of your own, make its window that tall too.
+
+![The second step of the calibration, under the live view](images/app-calibrate-frame.png)
+
+*The film's base is measured (in a gap drawn on the live view); now a frame is roughly
+centered, and **Calibrate** finishes the job. The app here runs against the simulated
+scanner used by the tests.*
 
 Keep the camera on **manual exposure** from the calibration to the end of the scan: the
 base is measured at one exposure. If a scan meets film clearer than the base it was given
@@ -291,13 +298,19 @@ If `preview` doesn't find the frame, look at
 Line up the first frame with the FWD and BACK buttons, or with the app's arrows: pick how
 far a press moves the film (0.25 to 10 mm) between the two arrows, and use the outer
 buttons to move a whole frame. The mouse wheel zooms in the picture to check the edges of
-the frame, and dragging moves it. Set the roll name, folder and number of frames in the
-app, and press **Start scan**. Files are named after the roll (`roll42_01.raf`); fill
+the frame, and dragging moves it. Set the folder and number of frames in the app (the
+roll's name goes in before calibrating, since the calibration is made for it), and press
+**Start scan**. Files are named after the roll (`roll42_01.raf`); fill
 **File name** to call them something else without changing the roll, which would ask for
 a new calibration. The live
 view stays on throughout, and freezes for about five seconds each time a photo is taken.
 If a frame can't be found, the scan pauses and asks you to line it up: move the film with
 the arrows while you watch it, then press **Shoot it**.
+
+![A scan paused on a frame the scanner could not find](images/app-scan-paused.png)
+
+*The scan waits over the picture: line the frame up with the controls under it, then
+**Shoot it**, or **Stop scan**.*
 
 From the command line:
 
