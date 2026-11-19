@@ -815,7 +815,8 @@ const room = {
 };
 const MOVING = "Drag inside it to move it, its edges or corners to resize it; start outside it to draw another.";
 let roomDrawing = null; // while a rectangle is being drawn: { kind, from: [x, y], area }
-let developTimer = null;
+let developing = null; // the positive being made while a slider moves, until it is shown
+let developAgain = false; // a value changed while it was being made
 
 const ADJUSTS = [...document.querySelectorAll("input[data-adjust]")];
 const currentNegative = () => room.negatives.find((n) => n.id === room.current) || null;
@@ -1056,9 +1057,20 @@ async function develop() {
   renderRoom();
 }
 
+// While a slider moves, the positive follows it: made again as soon as the last one is
+// shown, with the values set by then. One at a time, so the app never falls behind.
 function developSoon() {
-  clearTimeout(developTimer);
-  developTimer = setTimeout(develop, 150);
+  if (developing) {
+    developAgain = true;
+    return;
+  }
+  developing = develop().finally(() => {
+    developing = null;
+    if (developAgain) {
+      developAgain = false;
+      developSoon();
+    }
+  });
 }
 
 function selectNegative(id) {
