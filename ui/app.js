@@ -759,6 +759,14 @@ $("quit").addEventListener("click", async () => {
   }
 });
 
+// a newer version is out: said in the bar, and its download page opened in the browser
+api("GET", "/api/new-version").then((newer) => {
+  if (!newer) return;
+  $("new-version-text").textContent = `Version ${newer.version} is out`;
+  $("new-version").hidden = false;
+}).catch(() => { /* can't tell: nothing to say */ });
+$("new-version").addEventListener("click", () => act("POST", "/api/new-version/open"));
+
 // ------------------------------------------------------------------ folder browser
 let browsing = null;
 

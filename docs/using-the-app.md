@@ -33,7 +33,7 @@ middle.*
 
 | Where | What is there |
 |---|---|
-| Top bar | **Scan** and **Convert**, the two things the app does; **Camera** and **Scanner**: what the app found, with a list of ports for the scanner; **Refresh**, **Shortcuts** and **Quit** |
+| Top bar | **Scan** and **Convert**, the two things the app does; **Camera** and **Scanner**: what the app found, with a list of ports for the scanner; **Refresh**, **Shortcuts** and **Quit**. When a newer version is out, **Version X.Y.Z is out** opens its download page ([updating](installation.md#updating)) |
 | Left | What you are scanning: **Film**, **Roll** (name, file name, folder, number of frames, first number), and **Setup** (calibration and the hardware test) |
 | Middle | What the camera sees, live, with what the scanner found drawn on it, and the zoom buttons. Under it, the controls that move the film, and **Check framing** for a camera without a live view |
 | Right | **Scan**: the frame counter, a checklist of what is still missing, **Start scan**, and the **Activity** log |

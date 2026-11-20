@@ -22,11 +22,12 @@ use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{OnceCell, mpsc, watch};
 
 use crate::darkroom::{Darkroom, Recipe};
 use crate::session::{Devices, Refused, Session, iso_utc};
 use crate::settings::{SettingsStore, config_dir, expand_user, home};
+use crate::updates::{self, NewVersion};
 use crate::{Error, folders, process, raw};
 
 pub const HOST: Ipv4Addr = Ipv4Addr::LOCALHOST;
@@ -138,6 +139,8 @@ struct App {
     shell: Shell,
     log: Arc<Log>,
     darkroom: Arc<Darkroom>,
+    /// A newer released version, once Forgejo has been asked.
+    newer: Arc<OnceCell<Option<NewVersion>>>,
 }
 
 /// What surrounds the page: the app's window, or nothing when the page is in a browser.
@@ -230,6 +233,25 @@ impl App {
                 "Something went wrong in the app",
             )
         })
+    }
+
+    /// A newer released version. Forgejo is asked the first time only: the answer holds
+    /// until the app is quit, and None stands for "can't tell" too.
+    async fn newer_version(&self) -> Option<NewVersion> {
+        let log = self.log.clone();
+        let ask = || async move {
+            let checked = tokio::task::spawn_blocking(move || {
+                updates::check().unwrap_or_else(|e| {
+                    log.write(
+                        "WARNING",
+                        &format!("can't tell whether a newer version is out: {e}"),
+                    );
+                    None
+                })
+            });
+            checked.await.unwrap_or(None)
+        };
+        self.newer.get_or_init(ask).await.clone()
     }
 
     /// Does something to the session, then answers with its new state.
@@ -446,12 +468,33 @@ async fn open_folder(State(app): State<App>) -> Response {
     app.answer(|app| {
         let out = expand_user(&app.session.store.load().out_dir);
         std::fs::create_dir_all(&out).map_err(Error::Io)?;
-        let argv = folders::open_folder_command(&out, std::env::consts::OS);
+        let argv = folders::open_command(&out.to_string_lossy(), std::env::consts::OS);
         process::command(&argv[0])
             .args(&argv[1..])
             .spawn()
             .map_err(Error::Io)?;
         Ok(json!({ "opened": out }))
+    })
+    .await
+}
+
+/// The newer version (`{version, url}`), or null when there is none.
+async fn new_version(State(app): State<App>) -> Response {
+    Json(app.newer_version().await).into_response()
+}
+
+/// Opens the newer version's download page in the browser.
+async fn open_new_version(State(app): State<App>) -> Response {
+    let Some(newer) = app.newer_version().await else {
+        return error(StatusCode::NOT_FOUND, "No newer version is out");
+    };
+    app.answer(move |_| {
+        let argv = folders::open_command(&newer.url, std::env::consts::OS);
+        process::command(&argv[0])
+            .args(&argv[1..])
+            .spawn()
+            .map_err(Error::Io)?;
+        Ok(json!({ "opened": newer.url }))
     })
     .await
 }
@@ -596,6 +639,7 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
             std::env::temp_dir().join(format!("rollscan-negatives-{}", std::process::id())),
             raw::load,
         )),
+        newer: Arc::new(OnceCell::new()),
     };
     let start = |operation: &'static str| {
         post(move |State(app): State<App>| app.act(move |session| session.start(operation)))
@@ -643,6 +687,8 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
         .route("/api/events", get(events))
         .route("/api/folders", get(list_folders).post(create_folder))
         .route("/api/open-folder", post(open_folder))
+        .route("/api/new-version", get(new_version))
+        .route("/api/new-version/open", post(open_new_version))
         .route(
             "/api/negatives",
             get(|State(app): State<App>| async move { Json(app.darkroom.list()) })

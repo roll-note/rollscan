@@ -68,14 +68,15 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf> {
     Ok(new)
 }
 
-/// The command that shows a folder in the file manager of `os` (`std::env::consts::OS`).
-pub fn open_folder_command(path: &Path, os: &str) -> Vec<String> {
+/// The command that shows a folder in the file manager of `os` (`std::env::consts::OS`),
+/// or a web page in its browser.
+pub fn open_command(target: &str, os: &str) -> Vec<String> {
     let program = match os {
         "windows" => "explorer.exe",
         "macos" => "open",
         _ => "xdg-open",
     };
-    vec![program.into(), path.to_string_lossy().into_owned()]
+    vec![program.into(), target.into()]
 }
 
 #[cfg(test)]
@@ -131,16 +132,15 @@ mod tests {
     }
 
     #[test]
-    fn open_folder_command_per_platform() {
-        let path = Path::new("/home/e/scans");
+    fn open_command_per_platform() {
         assert_eq!(
-            open_folder_command(path, "linux"),
+            open_command("/home/e/scans", "linux"),
             ["xdg-open", "/home/e/scans"]
         );
-        assert_eq!(open_folder_command(path, "macos"), ["open", "/home/e/scans"]);
         assert_eq!(
-            open_folder_command(Path::new("C:\\x"), "windows"),
-            ["explorer.exe", "C:\\x"]
+            open_command("/home/e/scans", "macos"),
+            ["open", "/home/e/scans"]
         );
+        assert_eq!(open_command("C:\\x", "windows"), ["explorer.exe", "C:\\x"]);
     }
 }

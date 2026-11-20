@@ -17,6 +17,7 @@ pub mod raw;
 pub mod server;
 pub mod session;
 pub mod settings;
+pub mod updates;
 pub mod window;
 pub mod winusb;
 
