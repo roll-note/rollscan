@@ -776,7 +776,7 @@ impl Session {
             }
             Operation::Calibrate => {
                 let format = s.format();
-                let mut cal =
+                let (mut cal, warning) =
                     operations::calibrate(camera, arduino, s.polarity, Some(&format), CAL_STEPS)?;
                 cal.film = Some(s.name.clone());
                 cal.film_base = lock(&self.measured_base).take();
@@ -797,6 +797,9 @@ impl Session {
                     cal.dead_steps.unwrap_or(0),
                     cal.play_steps.unwrap_or(0)
                 ));
+                if let Some(warning) = warning {
+                    self.log(&warning);
+                }
             }
             Operation::TestShot => {
                 let (img, d) =

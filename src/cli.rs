@@ -320,7 +320,7 @@ fn run_command(
     camera.setup()?;
     match command {
         Command::Calibrate { steps, format } => {
-            let cal = match operations::calibrate(
+            let (cal, warning) = match operations::calibrate(
                 camera,
                 &mut arduino,
                 polarity,
@@ -347,6 +347,9 @@ fn run_command(
                 cal.dead_steps.unwrap_or(0),
                 cal.play_steps.unwrap_or(0)
             )?;
+            if let Some(warning) = warning {
+                writeln!(cli.out, "{warning}")?;
+            }
         }
         Command::Preview { out } => {
             let cal = Calibration::load(&cli.cal_path).ok();

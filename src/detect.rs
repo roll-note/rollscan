@@ -597,30 +597,31 @@ pub fn film_height_px(img: &Gray) -> Option<f64> {
     Some(bottom - top)
 }
 
-/// Column means over all rows of columns `lo..hi`, with the mean of the whole area taken off.
-fn centered_profile(img: &Gray, lo: usize, hi: usize) -> Vec<f32> {
-    let cols = &column_means(img, 0, img.h, |v| v)[lo..hi];
-    let total: f64 = (0..img.h)
-        .flat_map(|y| &img.row(y)[lo..hi])
-        .map(|&v| v as f64)
-        .sum();
-    let mean = (total / ((hi - lo) * img.h) as f64) as f32;
-    cols.iter().map(|&c| c - mean).collect()
-}
-
-/// How many pixels the strip moved along x from preview a to preview b (+ = right).
+/// How many pixels the strip moved along x from preview a to preview b (+ = right): the lag
+/// at which the two pictures' column profiles are most alike, as in most correlated over the
+/// columns they share, at lags where they share at least half. A plain sum of products grows
+/// with the overlap and so pulls the match towards small lags: on a thin negative, flat but
+/// for a gap or two, it found 71 px for a move of 142.
 pub fn measure_shift(a: &Gray, b: &Gray) -> f64 {
     let (lo, hi) = lit_columns(a, b);
-    let (pa, pb) = (centered_profile(a, lo, hi), centered_profile(b, lo, hi));
+    let profile = |img: &Gray| -> Vec<f64> {
+        column_means(img, 0, img.h, |v| v)[lo..hi]
+            .iter()
+            .map(|&v| v as f64)
+            .collect()
+    };
+    let (pa, pb) = (profile(a), profile(b));
     let n = pa.len() as i64;
-    // Cross-correlation at every lag from -(n-1) to n-1; index k is lag k - (n-1).
-    let corr: Vec<f32> = (0..2 * n - 1)
-        .map(|k| {
-            let lag = k - (n - 1);
-            let sum: f64 = (0.max(-lag)..n.min(n - lag))
-                .map(|i| pb[(i + lag) as usize] as f64 * pa[i as usize] as f64)
-                .sum();
-            sum as f32
+    let reach = n / 2; // at lag ±reach, the two still share n - reach columns: half or more
+    // index k is lag k - reach
+    let corr: Vec<f64> = (-reach..=reach)
+        .map(|lag| {
+            let (i0, i1) = (0.max(-lag), n.min(n - lag));
+            let (a, b) = (
+                i0 as usize..i1 as usize,
+                (i0 + lag) as usize..(i1 + lag) as usize,
+            );
+            correlation(&pa[a], &pb[b])
         })
         .collect();
     let mut k = 0;
@@ -629,7 +630,7 @@ pub fn measure_shift(a: &Gray, b: &Gray) -> f64 {
             k = i;
         }
     }
-    let mut lag = (k as i64 - (n - 1)) as f32;
+    let mut lag = (k as i64 - reach) as f64;
     if 0 < k && k < corr.len() - 1 {
         // parabolic sub-pixel refinement
         let (y0, y1, y2) = (corr[k - 1], corr[k], corr[k + 1]);
@@ -638,7 +639,23 @@ pub fn measure_shift(a: &Gray, b: &Gray) -> f64 {
             lag += 0.5 * (y0 - y2) / denom;
         }
     }
-    lag as f64
+    lag
+}
+
+/// How alike two series of the same length are (Pearson's correlation): 1 when one is the
+/// other made brighter or more contrasted, 0 when either is flat.
+fn correlation(x: &[f64], y: &[f64]) -> f64 {
+    let n = x.len() as f64;
+    let (mx, my) = (x.iter().sum::<f64>() / n, y.iter().sum::<f64>() / n);
+    let (mut xy, mut xx, mut yy) = (0.0, 0.0, 0.0);
+    for (&x, &y) in x.iter().zip(y) {
+        let (dx, dy) = (x - mx, y - my);
+        xy += dx * dy;
+        xx += dx * dx;
+        yy += dy * dy;
+    }
+    let spread = (xx * yy).sqrt();
+    if spread > 0.0 { xy / spread } else { 0.0 }
 }
 
 #[cfg(test)]
@@ -1173,6 +1190,30 @@ mod tests {
             img.fill(0..768, 1004..1024, |_| 0.0);
         }
         assert!((measure_shift(&a, &b) + 120.0).abs() <= 0.5);
+    }
+
+    #[test]
+    fn measures_a_shift_on_a_thin_negative() {
+        // A thin negative as the live view showed it, moved three times on the scanner. Its
+        // profile is nearly flat but for a gap or two, and the plain sum of products,
+        // larger where the two overlap more, found 71 px for the first move and 124 for
+        // the last: calibration then read 0.74 px a step where the film moves 0.51.
+        let looks: Vec<Gray> = include_str!("testing/thin-negative-profiles.txt")
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .map(|line| {
+                let px: Vec<f32> = line.split(' ').map(|v| v.parse().unwrap()).collect();
+                Gray {
+                    w: px.len(),
+                    h: 1,
+                    px,
+                }
+            })
+            .collect();
+        for (pair, moved) in looks.windows(2).zip([-142.0, -193.0, -396.0]) {
+            let shift = measure_shift(&pair[0], &pair[1]);
+            assert!((shift - moved).abs() <= 3.0, "{shift} for {moved}");
+        }
     }
 
     #[test]

@@ -210,17 +210,28 @@ def detect_frame(img: np.ndarray, polarity: Literal["negative", "positive"] = "n
 
 
 def measure_shift(a: np.ndarray, b: np.ndarray) -> float:
-    """How many pixels the strip moved along x from preview a to preview b (+ = right)."""
+    """How many pixels the strip moved along x from preview a to preview b (+ = right): the
+    lag at which the two column profiles are most correlated over the columns they share, at
+    lags where they share at least half."""
     cols = _lit_columns(a, b)
-    a, b = a[:, cols], b[:, cols]
-    pa = a.mean(axis=0) - a.mean()
-    pb = b.mean(axis=0) - b.mean()
-    corr = np.correlate(pb, pa, mode="full")
+    pa = a[:, cols].mean(axis=0, dtype=np.float64)
+    pb = b[:, cols].mean(axis=0, dtype=np.float64)
+    n = len(pa)
+    reach = n // 2
+    corr = [_correlation(pa[max(0, -lag):min(n, n - lag)], pb[max(0, lag):min(n, n + lag)])
+            for lag in range(-reach, reach + 1)]
     k = int(np.argmax(corr))
-    lag = float(k - (len(pa) - 1))
+    lag = float(k - reach)
     if 0 < k < len(corr) - 1:                 # parabolic sub-pixel refinement
         y0, y1, y2 = corr[k - 1], corr[k], corr[k + 1]
         denom = y0 - 2 * y1 + y2
         if denom != 0:
             lag += 0.5 * (y0 - y2) / denom
     return float(lag)                         # not np.float32: it ends up in JSON
+
+
+def _correlation(x: np.ndarray, y: np.ndarray) -> float:
+    """Pearson's correlation of two series as long as each other; 0 when either is flat."""
+    dx, dy = x - x.mean(), y - y.mean()
+    spread = np.sqrt((dx * dx).sum() * (dy * dy).sum())
+    return float((dx * dy).sum() / spread) if spread > 0 else 0.0
