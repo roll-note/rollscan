@@ -495,6 +495,12 @@ fn one_frame(
 
 /// Keeps a gphoto2 shell asking the camera for frames until `stop` is set, starting it
 /// again when it ends or goes quiet.
+///
+/// Each gphoto2 session starts by giving the computer priority over the camera's own
+/// controls, and on the X-T5 that locks its dials and menus until the session ends: the
+/// live view's lasts until the next shot. So the shell gives them back to the camera first;
+/// the live view and the shots work the same, and the live view shows what the dials change.
+/// A camera without that setting answers with an error, which the first request clears.
 fn read_frames(start: &Starter, folder: &Path, live: &Live, stop: &AtomicBool, patience: Patience) {
     let mut fruitless = 0;
     loop {
@@ -505,6 +511,7 @@ fn read_frames(start: &Starter, folder: &Path, live: &Live, stop: &AtomicBool, p
                 return;
             }
         };
+        let _ = shell.say("set-config prioritymode=Camera");
         let mut last_frame = Instant::now();
         loop {
             if stop.load(Ordering::SeqCst) {
@@ -1389,7 +1396,16 @@ mod tests {
         let fake = xt5();
         let (mut camera, tmp) = live_camera(&fake, &[Answer::Frame]);
         camera.setup().unwrap();
-        assert_eq!(asked(&fake), ["storage-info", "delete-all-files", "shell"]);
+        // the live view's session hands the dials and menus back to the camera (#36)
+        assert_eq!(
+            asked(&fake),
+            [
+                "storage-info",
+                "delete-all-files",
+                "shell",
+                "set-config prioritymode=Camera"
+            ]
+        );
         let delete = fake.calls.lock().unwrap()[1].clone();
         assert_eq!(
             delete[1..],
@@ -1407,7 +1423,8 @@ mod tests {
                 "stopped",
                 "capture-image-and-download",
                 "delete-all-files",
-                "shell"
+                "shell",
+                "set-config prioritymode=Camera"
             ]
         );
     }
@@ -1517,7 +1534,13 @@ mod tests {
         fresh_frame(&camera); // the live view is started again all the same
         assert_eq!(
             asked(&fake),
-            ["exit", "stopped", "capture-image-and-download", "shell"]
+            [
+                "exit",
+                "stopped",
+                "capture-image-and-download",
+                "shell",
+                "set-config prioritymode=Camera"
+            ]
         );
     }
 
