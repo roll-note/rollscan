@@ -3396,7 +3396,10 @@ name = "rollscan"
 version = "0.6.2"
 dependencies = [
  "axum",
+ "base64 0.23.1",
  "clap",
+ "dirs",
+ "dunce",
  "futures-core",
  "jpeg-encoder",
  "rawler",
@@ -3408,6 +3411,7 @@ dependencies = [
  "tauri-build",
  "tokio",
  "tower",
+ "windows-sys 0.61.2",
  "zune-jpeg",
 ]
 

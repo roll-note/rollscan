@@ -280,6 +280,8 @@ impl Rig {
             make_arduino: Box::new(move |_port| Ok(fake_arduino(&for_arduino))),
             list_ports: Box::new(move || ports.clone()),
             detect_camera: Box::new(move || camera.then(|| "Fake camera".to_string())),
+            cameras_to_set_up: Box::new(Vec::new),
+            set_up_camera: Box::new(|_| Ok(())),
         }
     }
 

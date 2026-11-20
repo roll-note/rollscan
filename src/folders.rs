@@ -1,24 +1,57 @@
 //! Choosing the scans folder from a web page, which can't use the system's folder picker.
+use std::fs::DirEntry;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::process::Runner;
-use crate::settings::expand_user;
 use crate::{Error, Result};
 
-/// The folders in a folder, hidden ones left out: `{path, parent, folders}`.
+/// The folders in a folder, hidden ones left out: `{path, parent, folders, roots}`. At
+/// the top of a Windows drive, `roots` are the other drives to go to.
 pub fn list_folders(path: &Path) -> Result<Value> {
-    let path = std::fs::canonicalize(path)?;
+    // dunce: plain C:\... on Windows, not the \\?\C:\... the page would show
+    let path = dunce::canonicalize(path)?;
     let mut folders: Vec<String> = std::fs::read_dir(&path)?
         .flatten()
-        .filter(|entry| entry.path().is_dir())
+        .filter(|entry| entry.path().is_dir() && !is_hidden(entry))
         .map(|entry| entry.file_name().to_string_lossy().into_owned())
         .filter(|name| !name.starts_with('.'))
         .collect();
     folders.sort();
-    Ok(json!({ "path": path, "parent": path.parent(), "folders": folders }))
+    let roots: Vec<PathBuf> = match path.parent() {
+        None => drives().into_iter().filter(|d| *d != path).collect(),
+        Some(_) => Vec::new(),
+    };
+    Ok(json!({ "path": path, "parent": path.parent(), "folders": folders, "roots": roots }))
+}
+
+/// Hidden by Windows (AppData, System Volume Information...). Elsewhere, only a leading
+/// dot hides a folder.
+fn is_hidden(entry: &DirEntry) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_HIDDEN: u32 = 0x2;
+        entry
+            .metadata()
+            .is_ok_and(|m| m.file_attributes() & FILE_ATTRIBUTE_HIDDEN != 0)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = entry;
+        false
+    }
+}
+
+/// The drives Windows has (C:\, D:\...), floppy letters left out. None elsewhere.
+fn drives() -> Vec<PathBuf> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    ('C'..='Z')
+        .map(|letter| PathBuf::from(format!("{letter}:\\")))
+        .filter(|drive| drive.is_dir())
+        .collect()
 }
 
 pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf> {
@@ -35,68 +68,24 @@ pub fn create_folder(parent: &Path, name: &str) -> Result<PathBuf> {
     Ok(new)
 }
 
-/// C:\... or \\server\share\...
-fn is_windows_path(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    text.starts_with("\\\\")
-        || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
-}
-
-/// A path typed by the user. Under WSL2, a Windows path (C:\...) is translated.
-pub fn to_local_path(text: &str, wsl: bool, runner: &Runner) -> Result<PathBuf> {
-    let text = text.trim();
-    if wsl && is_windows_path(text) {
-        let out = runner(&["wslpath", "-u", text], Some(Duration::from_secs(10)))?;
-        return Ok(PathBuf::from(out.stdout.trim()));
-    }
-    Ok(expand_user(text))
-}
-
-/// The command that shows a folder in the system's file manager.
-pub fn open_folder_command(
-    path: &Path,
-    macos: bool,
-    wsl: bool,
-    runner: &Runner,
-) -> Result<Vec<String>> {
-    let path = path.to_string_lossy().into_owned();
-    Ok(if wsl {
-        let out = runner(&["wslpath", "-w", &path], Some(Duration::from_secs(10)))?;
-        vec!["explorer.exe".into(), out.stdout.trim().into()]
-    } else if macos {
-        vec!["open".into(), path]
-    } else {
-        vec!["xdg-open".into(), path]
-    })
+/// The command that shows a folder in the file manager of `os` (`std::env::consts::OS`).
+pub fn open_folder_command(path: &Path, os: &str) -> Vec<String> {
+    let program = match os {
+        "windows" => "explorer.exe",
+        "macos" => "open",
+        _ => "xdg-open",
+    };
+    vec![program.into(), path.to_string_lossy().into_owned()]
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::process::Output;
-    use crate::settings::home;
     use crate::testing::tmp_dir;
-
-    fn prints(
-        stdout: &'static str,
-    ) -> impl Fn(&[&str], Option<Duration>) -> std::io::Result<Output> {
-        move |argv, _| {
-            assert_eq!(argv[0], "wslpath");
-            Ok(Output {
-                code: Some(0),
-                stdout: stdout.into(),
-                stderr: String::new(),
-            })
-        }
-    }
-
-    fn no_command(_: &[&str], _: Option<Duration>) -> std::io::Result<Output> {
-        panic!("no command should be run")
-    }
 
     #[test]
     fn list_folders_hides_dotfiles_and_files() {
-        let dir = std::fs::canonicalize(tmp_dir()).unwrap();
+        let dir = dunce::canonicalize(tmp_dir()).unwrap();
         for name in ["b", "a", ".hidden"] {
             std::fs::create_dir(dir.join(name)).unwrap();
         }
@@ -104,10 +93,21 @@ mod tests {
         let listing = list_folders(&dir.join("a").join("..")).unwrap();
         assert_eq!(
             listing,
-            json!({ "path": dir, "parent": dir.parent(), "folders": ["a", "b"] })
+            json!({ "path": dir, "parent": dir.parent(), "folders": ["a", "b"], "roots": [] })
         );
         assert_eq!(list_folders(Path::new("/")).unwrap()["parent"], Value::Null);
         assert!(list_folders(&dir.join("missing")).is_err());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn windows_paths_are_shown_plainly_and_other_drives_reached_from_the_top() {
+        let listing = list_folders(&std::env::temp_dir()).unwrap();
+        assert!(!listing["path"].as_str().unwrap().starts_with(r"\\?\"));
+        let top = list_folders(Path::new("C:\\")).unwrap();
+        assert_eq!(top["path"], "C:\\");
+        let roots = top["roots"].as_array().unwrap();
+        assert!(roots.iter().all(|root| *root != "C:\\"));
     }
 
     #[test]
@@ -131,46 +131,15 @@ mod tests {
     }
 
     #[test]
-    fn home_is_expanded() {
-        assert_eq!(
-            to_local_path(" ~/scans ", false, &no_command).unwrap(),
-            home().join("scans")
-        );
-        assert_eq!(
-            to_local_path("C:\\Users\\e", false, &no_command).unwrap(),
-            Path::new("C:\\Users\\e")
-        );
-        assert_eq!(
-            to_local_path("/mnt/c/x", true, &no_command).unwrap(),
-            Path::new("/mnt/c/x")
-        );
-    }
-
-    #[test]
-    fn windows_path_translated_under_wsl() {
-        let translated = to_local_path(
-            "C:\\Users\\e\\Pictures",
-            true,
-            &prints("/mnt/c/Users/e/Pictures\n"),
-        );
-        assert_eq!(translated.unwrap(), Path::new("/mnt/c/Users/e/Pictures"));
-        let share = to_local_path("\\\\nas\\scans", true, &prints("/mnt/nas\n"));
-        assert_eq!(share.unwrap(), Path::new("/mnt/nas"));
-    }
-
-    #[test]
     fn open_folder_command_per_platform() {
         let path = Path::new("/home/e/scans");
         assert_eq!(
-            open_folder_command(path, false, false, &no_command).unwrap(),
+            open_folder_command(path, "linux"),
             ["xdg-open", "/home/e/scans"]
         );
+        assert_eq!(open_folder_command(path, "macos"), ["open", "/home/e/scans"]);
         assert_eq!(
-            open_folder_command(path, true, false, &no_command).unwrap(),
-            ["open", "/home/e/scans"]
-        );
-        assert_eq!(
-            open_folder_command(path, false, true, &prints("C:\\x\n")).unwrap(),
+            open_folder_command(Path::new("C:\\x"), "windows"),
             ["explorer.exe", "C:\\x"]
         );
     }

@@ -117,8 +117,9 @@ function icon(name) {
 
 // the last two folders are what tells scan folders apart; the full path is in the tooltip
 function shortPath(path) {
-  const parts = path.split("/").filter(Boolean);
-  return parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : path;
+  const sep = path.includes("\\") ? "\\" : "/";
+  const parts = path.split(sep).filter(Boolean);
+  return parts.length > 2 ? `…${sep}${parts.slice(-2).join(sep)}` : path;
 }
 
 function addLog(text) {
@@ -396,8 +397,9 @@ function renderDevices(snap) {
   const cam = $("camera-status");
   cam.classList.toggle("is-on", !!snap.camera);
   const untested = snap.camera && !/X-T5/.test(snap.camera) ? " (untested)" : "";
-  cam.querySelector(".device-state").textContent = snap.camera ? `${snap.camera}${untested}` : "Not found";
-  cam.title = snap.camera ? snap.camera : "Connect the camera in tethered USB mode, then Refresh";
+  const setUp = snap.cameras_to_set_up.length > 0;
+  cam.querySelector(".device-state").textContent = snap.camera ? `${snap.camera}${untested}` : setUp ? "Needs setting up" : "Not found";
+  cam.title = snap.camera ? snap.camera : setUp ? snap.cameras_to_set_up.join(", ") : "Connect the camera in tethered USB mode, then Refresh";
 
   const scanner = $("scanner-status");
   scanner.classList.toggle("is-on", !!snap.arduino);
@@ -411,13 +413,20 @@ function renderDevices(snap) {
 
 // nothing to show yet: say what would put a picture here
 function renderEmpty(snap) {
-  const [title, text] = !snap.camera
-    ? ["No camera yet", "Connect it over USB in tethered mode, then press Refresh."]
-    : snap.live
-      ? ["Waiting for the live view", "What the camera sees will show here."]
-      : ["Nothing to look at yet", "Load a strip, then press Check framing to see what the camera sees."];
+  const toSetUp = snap.cameras_to_set_up.join(" and ");
+  const [title, text] = !snap.camera && toSetUp
+    ? ["Set up the camera for Rollscan", `Windows gave the ${toSetUp} its own driver, which Rollscan can't use. `
+      + "Setting it up switches it to the WinUSB driver: Windows asks for administrator rights once. "
+      + "Afterwards Windows' own apps, like Photos, no longer see this camera."]
+    : !snap.camera
+      ? ["No camera yet", "Connect it over USB in tethered mode, then press Refresh."]
+      : snap.live
+        ? ["Waiting for the live view", "What the camera sees will show here."]
+        : ["Nothing to look at yet", "Load a strip, then press Check framing to see what the camera sees."];
   $("empty-title").textContent = title;
   $("empty-text").textContent = text;
+  $("set-up-camera").hidden = !!snap.camera || !toSetUp;
+  $("set-up-camera").disabled = !IDLE_STATES.includes(snap.state);
 }
 
 function lastScanText(progress) {
@@ -584,6 +593,13 @@ $("settings").addEventListener("submit", (e) => e.preventDefault());
 $("setup").addEventListener("toggle", () => { $("setup").dataset.touched = "1"; });
 $("port").addEventListener("change", (e) => { if (e.target.value) act("POST", "/api/port", { port: e.target.value }); });
 $("refresh").addEventListener("click", () => act("POST", "/api/refresh"));
+$("set-up-camera").addEventListener("click", async () => {
+  $("set-up-camera").disabled = true;
+  showStatus("Setting up the camera: accept Windows' administrator prompt", "busy");
+  await act("POST", "/api/camera/set-up");
+  $("set-up-camera").disabled = false;
+  if (state) render(state);
+});
 $("open-folder").addEventListener("click", () => act("POST", "/api/open-folder"));
 
 // ------------------------------------------------------------------ actions
@@ -762,6 +778,7 @@ async function browse(path) {
   $("dialog-path").textContent = browsing.path;
   const items = [];
   if (browsing.parent) items.push(["up", "Up one level", browsing.parent]);
+  for (const root of browsing.roots) items.push(["folder", root, root]); // other drives, on Windows
   for (const name of browsing.folders) items.push(["folder", name, `${browsing.path}/${name}`]);
   $("folder-list").replaceChildren(...items.map(([kind, label, target]) => {
     const li = document.createElement("li");
@@ -1158,7 +1175,7 @@ async function saveNegatives(ids) {
     convertStatus(ids.length > 1 ? `Saving ${negative.name} (${i + 1} of ${ids.length})…` : `Saving ${negative.name}…`, "busy");
     try {
       const done = await api("POST", `/api/negatives/${id}/save`, recipeFor(id));
-      const name = done.saved.split("/").pop();
+      const name = done.saved.split(/[\\/]/).pop();
       const told = done.report.warnings.length;
       convertLog(`${name}, ${done.w} × ${done.h}${told ? ` (${told} thing${told === 1 ? "" : "s"} to check)` : ""}`);
     } catch (e) {

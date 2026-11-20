@@ -26,7 +26,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::darkroom::{Darkroom, Recipe};
 use crate::session::{Devices, Refused, Session, iso_utc};
-use crate::settings::{SettingsStore, config_dir, expand_user, home, is_wsl};
+use crate::settings::{SettingsStore, config_dir, expand_user, home};
 use crate::{Error, folders, process, raw};
 
 pub const HOST: Ipv4Addr = Ipv4Addr::LOCALHOST;
@@ -115,8 +115,13 @@ impl Log {
     }
 }
 
+/// `~/.local/state/rollscan/app.log`, `~/Library/Logs/rollscan.log` on macOS, or
+/// `%APPDATA%\rollscan\app.log` on Windows, next to the settings: `%LOCALAPPDATA%\Rollscan`
+/// is where the app itself is installed.
 pub fn default_log_path() -> PathBuf {
-    if cfg!(target_os = "macos") {
+    if cfg!(windows) {
+        config_dir().join("app.log")
+    } else if cfg!(target_os = "macos") {
         home().join("Library").join("Logs").join("rollscan.log")
     } else {
         home()
@@ -132,7 +137,6 @@ struct App {
     session: Arc<Session>,
     shell: Shell,
     log: Arc<Log>,
-    wsl: bool,
     darkroom: Arc<Darkroom>,
 }
 
@@ -236,10 +240,6 @@ impl App {
         self.answer(move |app| action(&app.session).map(|()| app.session.snapshot()))
             .await
     }
-
-    fn local_path(&self, text: &str) -> Result<PathBuf, Refused> {
-        Ok(folders::to_local_path(text, self.wsl, &process::run)?)
-    }
 }
 
 async fn put_settings(
@@ -251,8 +251,7 @@ async fn put_settings(
             let typed = out_dir
                 .as_str()
                 .map_or_else(|| out_dir.to_string(), String::from);
-            let local = folders::to_local_path(&typed, is_wsl(), &process::run)?;
-            changes.insert("out_dir".into(), json!(local));
+            changes.insert("out_dir".into(), json!(expand_user(typed.trim())));
         }
         let port = changes.remove("port").filter(|port| !port.is_null());
         if !changes.is_empty() {
@@ -421,7 +420,7 @@ struct Folder {
 async fn list_folders(State(app): State<App>, Query(query): Query<Folder>) -> Response {
     app.answer(move |app| {
         let mut path = match &query.path {
-            Some(path) if !path.is_empty() => app.local_path(path)?,
+            Some(path) if !path.is_empty() => expand_user(path.trim()),
             _ => PathBuf::from(app.session.store.load().out_dir),
         };
         while !path.exists() && path.pop() {} // start from the closest folder that exists
@@ -431,13 +430,13 @@ async fn list_folders(State(app): State<App>, Query(query): Query<Folder>) -> Re
 }
 
 async fn create_folder(State(app): State<App>, Json(body): Json<Value>) -> Response {
-    app.answer(move |app| {
+    app.answer(move |_| {
         let (Some(path), Some(name)) = (body["path"].as_str(), body["name"].as_str()) else {
             return Err(
                 Error::Invalid("a folder and a name for the new one are needed".into()).into(),
             );
         };
-        let new = folders::create_folder(&app.local_path(path)?, name)?;
+        let new = folders::create_folder(&expand_user(path.trim()), name)?;
         Ok(folders::list_folders(new.parent().unwrap_or(&new))?)
     })
     .await
@@ -447,8 +446,7 @@ async fn open_folder(State(app): State<App>) -> Response {
     app.answer(|app| {
         let out = expand_user(&app.session.store.load().out_dir);
         std::fs::create_dir_all(&out).map_err(Error::Io)?;
-        let argv =
-            folders::open_folder_command(&out, cfg!(target_os = "macos"), app.wsl, &process::run)?;
+        let argv = folders::open_folder_command(&out, std::env::consts::OS);
         process::command(&argv[0])
             .args(&argv[1..])
             .spawn()
@@ -483,7 +481,7 @@ async fn add_negative_at(State(app): State<App>, Json(body): Json<Value>) -> Res
         let path = body["path"]
             .as_str()
             .ok_or_else(|| Error::Invalid("path: where the file is".into()))?;
-        Ok(app.darkroom.add_path(&app.local_path(path)?)?)
+        Ok(app.darkroom.add_path(&expand_user(path.trim()))?)
     })
     .await
 }
@@ -594,7 +592,6 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
         session,
         shell,
         log,
-        wsl: is_wsl(),
         darkroom: Arc::new(Darkroom::new(
             std::env::temp_dir().join(format!("rollscan-negatives-{}", std::process::id())),
             raw::load,
@@ -616,6 +613,10 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
         .route(
             "/api/refresh",
             post(|State(app): State<App>| app.act(|session| session.refresh())),
+        )
+        .route(
+            "/api/camera/set-up",
+            post(|State(app): State<App>| app.act(|session| session.set_up_camera())),
         )
         .route("/api/port", post(set_port))
         .route(
@@ -1265,14 +1266,16 @@ mod tests {
     #[test]
     fn folder_browser() {
         let (client, _) = client();
-        let dir = std::fs::canonicalize(tmp_dir()).unwrap();
+        let dir = dunce::canonicalize(tmp_dir()).unwrap();
         std::fs::create_dir(dir.join("scans")).unwrap();
+        // forward slashes: Windows reads them, and a URL can't hold a backslash
+        let url_path = dir.display().to_string().replace('\\', "/");
         let listing = client
-            .get(&format!("/api/folders?path={}", dir.display()))
+            .get(&format!("/api/folders?path={url_path}"))
             .json();
         assert_eq!(
             listing,
-            json!({ "path": dir, "parent": dir.parent(), "folders": ["scans"] })
+            json!({ "path": dir, "parent": dir.parent(), "folders": ["scans"], "roots": [] })
         );
         let created = client
             .post_json("/api/folders", json!({ "path": dir, "name": "roll42" }))

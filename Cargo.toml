@@ -9,7 +9,9 @@ homepage = "https://scan.roll-note.com"
 
 [dependencies]
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+base64 = "0.23.1"
 clap = { version = "4.6.7", features = ["derive"] }
+dunce = "1.0.5"
 futures-core = "0.3.34"
 jpeg-encoder = "0.7.1"
 rawler = "0.8"
@@ -20,6 +22,10 @@ serialport = { version = "4.10.1", default-features = false }
 tauri = { version = "2", features = [] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "signal", "sync", "time", "macros"] }
 zune-jpeg = "0.5.15"
+
+[target.'cfg(windows)'.dependencies]
+dirs = "7.0.0"
+windows-sys = { version = "0.61.2", features = ["Win32_System_Console"] }
 
 [dev-dependencies]
 tower = { version = "0.5.3", features = ["util"] }

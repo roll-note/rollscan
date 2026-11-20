@@ -8,9 +8,10 @@ use crate::arduino::{Arduino, Play};
 use crate::camera::{Camera, TetheredCamera};
 use crate::centering::{Calibration, PitchTracker, ScanEvents, ScanJob, scan_strip};
 use crate::detect::Polarity;
+use crate::devices::{self, Port};
 use crate::operations::{self, CAL_STEPS};
 use crate::settings::config_dir;
-use crate::{Result, formats, negative, raw, server, window};
+use crate::{Error, Result, formats, negative, raw, server, window};
 
 #[derive(Parser)]
 #[command(
@@ -18,9 +19,9 @@ use crate::{Result, formats, negative, raw, server, window};
     about = "Scan film: an Arduino advances it, the camera centers and shoots every frame"
 )]
 struct Args {
-    /// Arduino serial port
-    #[arg(long, global = true, default_value = "/dev/ttyACM0")]
-    port: String,
+    /// Arduino serial port [default: the first that looks like an Arduino]
+    #[arg(long, global = true)]
+    port: Option<String>,
     /// negative film or slides
     #[arg(long, global = true, default_value = "negative", value_parser = ["negative", "positive"])]
     polarity: String,
@@ -172,8 +173,8 @@ fn triple(text: &str) -> std::result::Result<[f32; 3], String> {
 /// What the commands reach the outside world through, so tests can stand in for it.
 #[allow(clippy::type_complexity)]
 pub struct Cli<'a> {
-    /// Connects to the camera and to the Arduino on a port.
-    pub make_rig: &'a dyn Fn(&str) -> Result<(Box<dyn Camera>, Arduino)>,
+    /// Connects to the camera and to the Arduino, on this port or the one it finds.
+    pub make_rig: &'a dyn Fn(Option<&str>) -> Result<(Box<dyn Camera>, Arduino)>,
     pub cal_path: PathBuf,
     pub out: &'a mut dyn Write,
     pub input: &'a mut dyn BufRead,
@@ -181,10 +182,26 @@ pub struct Cli<'a> {
     pub run_app: &'a dyn Fn(u16, bool) -> i32,
 }
 
-pub fn default_make_rig(port: &str) -> Result<(Box<dyn Camera>, Arduino)> {
+pub fn default_make_rig(port: Option<&str>) -> Result<(Box<dyn Camera>, Arduino)> {
+    let port = arduino_port(port, devices::list_ports())?;
     // Through its live view when the camera has one, as in the app: a calibration made
     // in either works in both.
-    Ok((Box::new(TetheredCamera::new()?), Arduino::open(port)?))
+    Ok((Box::new(TetheredCamera::new()?), Arduino::open(&port)?))
+}
+
+/// The port given, or else the first that looks like an Arduino (COM3 on Windows,
+/// /dev/ttyACM0 on Linux...).
+fn arduino_port(given: Option<&str>, ports: Vec<Port>) -> Result<String> {
+    if let Some(port) = given {
+        return Ok(port.to_string());
+    }
+    ports
+        .into_iter()
+        .find(|p| p.is_arduino)
+        .map(|p| p.device)
+        .ok_or_else(|| {
+            Error::Arduino("no Arduino found: plug it in, or give its port with --port".into())
+        })
 }
 
 /// The command line as typed by the user; the exit code.
@@ -315,7 +332,7 @@ fn run_command(
     } else {
         Polarity::Negative
     };
-    let (mut camera, mut arduino) = (cli.make_rig)(&args.port)?;
+    let (mut camera, mut arduino) = (cli.make_rig)(args.port.as_deref())?;
     let camera = camera.as_mut();
     camera.setup()?;
     match command {
@@ -922,7 +939,8 @@ mod tests {
         let mut cli = Cli {
             make_rig: &|port| {
                 Err(crate::Error::Arduino(format!(
-                    "could not open port {port}: no such device"
+                    "could not open port {}: no such device",
+                    port.unwrap()
                 )))
             },
             cal_path: tmp_dir().join("c.json"),
@@ -936,6 +954,19 @@ mod tests {
             String::from_utf8(out).unwrap(),
             "Stopped: could not open port /dev/ttyUSB7: no such device\n"
         );
+    }
+
+    #[test]
+    fn the_arduino_is_found_when_no_port_is_given() {
+        let port = |device: &str, is_arduino| Port {
+            device: device.into(),
+            description: String::new(),
+            is_arduino,
+        };
+        let ports = || vec![port("COM1", false), port("COM4", true)];
+        assert_eq!(arduino_port(None, ports()).unwrap(), "COM4");
+        assert_eq!(arduino_port(Some("COM7"), ports()).unwrap(), "COM7");
+        assert!(arduino_port(None, vec![port("COM1", false)]).is_err());
     }
 
     #[test]
