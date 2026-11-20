@@ -44,7 +44,8 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | 120 parts (film bed, frames, O-ring roller) | Designed, **not printed or tested** |
 | The app | Run with the real camera and Arduino on Arch Linux: calibration, Check framing and scans of a few frames. **Not run on Windows or macOS** |
 | Linux packages (`.deb`, AppImage) | Built; the `.deb` installed and opened on Debian 13 |
-| macOS app and Windows installer | Written, **never run** |
+| macOS app | Written, **never run** |
+| Windows installer (gphoto2 included, the camera set up from the app) | Written, **never run** |
 
 Expect to tune the detection on your own negatives. Reports and pull requests are
 welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -99,7 +100,7 @@ In short:
    | Debian, Ubuntu | the `.deb` package | Installed and opened on Debian 13 |
    | Other Linux | the AppImage | Built |
    | macOS | the `.dmg` | Untested |
-   | Windows | `install-windows.bat` (runs through WSL2) | Untested |
+   | Windows | the `-setup.exe` installer | Untested |
 
    Then open **Rollscan** from your applications. Details and manual steps:
    [installation](docs/installation.md).
@@ -123,8 +124,8 @@ Something not working? See [troubleshooting](docs/troubleshooting.md).
   other gphoto2 cameras should work but are untested.
 - A flat LED light panel for backlighting (the legs are sized for a 20 mm thick panel;
   change one parameter for yours).
-- A computer running Linux, macOS or Windows through WSL2 (the last two untested):
-  see [installing the software](docs/installation.md).
+- A computer running Linux, macOS or Windows 10/11 (the last two untested): see
+  [installing the software](docs/installation.md).
 
 ## Repository layout
 

@@ -48,7 +48,7 @@ jumper wires.
 
 ### Computer
 
-Linux (tested on Arch Linux), macOS (untested) or Windows through WSL2 (untested). See
+Linux (tested on Arch Linux), macOS (untested) or Windows 10/11 (untested). See
 [installing the software](installation.md).
 
 ---
@@ -176,7 +176,7 @@ top of the sketch (servo angles in degrees) and upload again.
 ## 7. Install the software
 
 Install the app for your system: the `.deb` package on Debian and Ubuntu, the AppImage
-on other Linux, the `.dmg` on macOS, `install-windows.bat` on Windows (the last two
+on other Linux, the `.dmg` on macOS, the `-setup.exe` installer on Windows (the last two
 untested). See **[installing the software](installation.md)** for each of them.
 
 Then open **Rollscan** from your applications. Its window shows whether it found the
