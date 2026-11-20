@@ -113,6 +113,10 @@ p { margin: 0; }
 }
 .device-select:disabled { cursor: default; background-image: none; padding-right: 0; color: var(--color-muted); }
 
+/* a newer version is out: in the accent's tint, so it is noticed */
+.new-version { background: var(--color-accent-bg); border-color: var(--color-accent-rule); color: var(--color-accent-hi); }
+.new-version:hover:not(:disabled) { background: rgb(59 130 246 / 0.24); }
+
 /* ------------------------------------------------------------------ shell: three panels */
 .shell {
   display: grid;

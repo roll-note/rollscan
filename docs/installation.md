@@ -108,6 +108,11 @@ folder in the app.
 
 ## Updating
 
+When a newer version is out, the app says so in its top bar: **Version X.Y.Z is out**
+opens its download page in your browser. To know, the app asks Forgejo for the latest
+release once each time it opens; nothing else is sent, and without a network it just
+says nothing.
+
 Install the newer package the same way. Your settings and calibration are kept: they
 live in `~/.config/rollscan/` (`%APPDATA%\rollscan` on Windows), apart from the app.
 

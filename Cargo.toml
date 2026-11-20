@@ -21,6 +21,7 @@ serde_json = "1"
 serialport = { version = "4.10.1", default-features = false }
 tauri = { version = "2", features = [] }
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "signal", "sync", "time", "macros"] }
+ureq = { version = "3.5.2", default-features = false, features = ["rustls", "json"] }
 zune-jpeg = "0.5.15"
 
 [target.'cfg(windows)'.dependencies]
