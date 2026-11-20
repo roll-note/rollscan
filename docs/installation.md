@@ -171,6 +171,4 @@ it, so it is made by a script, on Windows, with Rust, Visual Studio 2022 Build T
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 ```
 
-It writes `target\release\bundle\nsis\Rollscan_X.Y.Z_x64-setup.exe`. The project's
-Windows runner makes the same one for each pull request and release
-([`.forgejo/workflows/windows.yml`](../.forgejo/workflows/windows.yml)).
+It writes `target\release\bundle\nsis\Rollscan_X.Y.Z_x64-setup.exe`.
