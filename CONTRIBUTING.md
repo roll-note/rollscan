@@ -16,6 +16,8 @@ says what to install first.
 
 ```bash
 cargo test
+cargo fmt                    # the formatting the pull request checks expect
+cargo clippy --all-targets   # must come out without a warning
 cargo run -- --no-window     # the app's page on http://127.0.0.1:8765/, without a window
 ```
 
@@ -26,6 +28,12 @@ written first and seen failing.
 After changing how frames are found or how pictures are read (`src/detect.rs`,
 `src/centering.rs`, `src/image.rs`), also run the comparison with the
 [Python it was ported from](reference/README.md).
+
+Every pull request into `main` is checked on Forgejo
+([`.forgejo/workflows/`](.forgejo/workflows/)): the formatting, Clippy and the tests on
+Linux, Clippy on the code that only builds for Windows and, when what they cover
+changed, the comparison with the Python, the firmware's compilation and the website's
+build.
 
 ## Changing the printed parts
 
@@ -44,4 +52,4 @@ run it.
 ## Pull requests
 
 Keep them focused on one change, describe what you tested and on which hardware, and
-make sure `cargo test` passes.
+make sure the checks above pass.
