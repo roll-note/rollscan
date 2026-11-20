@@ -132,14 +132,19 @@ git tag -l "v$version"   # must print nothing: that version is not released yet
 fj release create "v$version" --create-tag --branch main --body "$(cat notes.md)"
 ```
 
-There is no release workflow: the release is made with `fj`, from `main`, and only
-when the maintainer asks for it. Never release because a pull request was merged,
-never release a version that already has a tag, and never bump the version outside a
-pull request. Write the notes first (`notes.md` above, not committed) and show them
-to the maintainer before creating the release.
+The release is made with `fj`, from `main`, and only when the maintainer asks for it.
+Never release because a pull request was merged, never release a version that already
+has a tag, and never bump the version outside a pull request. Write the notes first
+(`notes.md` above, not committed) and show them to the maintainer before creating the
+release.
+
+The only thing that runs on its own is the Windows installer: publishing the release
+starts `.forgejo/workflows/windows.yml` on the Windows runner, which builds
+`Rollscan_X.Y.Z_x64-setup.exe` and attaches it to the release. Check that it did
+(the release's files) before going on.
 
 The website's download page and changelog are read from Forgejo when it is built: once
-the release exists, say that the website needs rebuilding (`docker compose up -d
+the release has its files, say that the website needs rebuilding (`docker compose up -d
 --build` in `site/` on the server). The website itself has no version of its own.
 
 Release notes are for people who built a scanner, not for people who read the code:
