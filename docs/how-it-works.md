@@ -111,8 +111,8 @@ fails, and the camera refuses the live view while anything is left in there. The
 empties that memory after each shot (only the camera's temporary memory: a memory card is
 never touched), and the live view comes back at once.
 
-Two more things the X-T5 does, which `LiveCamera` in [`camera.rs`](../src/camera.rs) works
-around:
+Three more things the X-T5 does, which `LiveCamera` in [`camera.rs`](../src/camera.rs)
+works around:
 
 - About one request for a live frame in three fails, because the camera has no new frame
   yet. `gphoto2 --capture-movie` gives up on the first failure; the app keeps one
@@ -120,6 +120,11 @@ around:
   second.
 - A picture can't be taken while that session is open. It is closed for each shot and
   opened again after, so the live view freezes for about five seconds per shot.
+- Every gphoto2 session gives the computer priority over the camera's controls, which
+  locks its dials and menus until the session ends, and the live view's lasts until the
+  next shot. The live view's session gives them back to the camera as soon as it opens
+  (`set-config prioritymode=Camera`), so the exposure can be set on the camera while
+  looking at the live view.
 
 ### Centering through the live view
 
