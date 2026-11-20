@@ -60,8 +60,8 @@ the command line, run `killall PTPCamera ptpcamerad` first (see
 ### Windows: the camera "Needs setting up"
 
 Windows gives the camera a driver gphoto2 can't use. Press **Set up the camera** and
-accept the administrator prompt (see [installation on Windows](installation.md#windows);
-untested). If it was refused or cancelled, press it again. If it keeps failing, switch
+accept the administrator prompt (see [installation on Windows](installation.md#windows)).
+If it was refused or cancelled, press it again. If it keeps failing, switch
 the camera to WinUSB by hand with [Zadig](https://zadig.akeo.ie/): *Options* →
 *List All Devices*, choose the camera, *WinUSB*, **Replace Driver**. Then press
 **Refresh**.

@@ -13,7 +13,7 @@ or the **[Arduino IDE](https://www.arduino.cc/en/software)**.
 | [Debian, Ubuntu](#debian-and-ubuntu) | the `.deb` package | Installed and opened on Debian 13; not yet used with the scanner |
 | [Other Linux](#other-linux-appimage) | the AppImage | Built; not yet used with the scanner |
 | [macOS](#macos) | the `.dmg` | **Untested**: never built or run |
-| [Windows](#windows) | the `-setup.exe` installer | **Untested**: never run on a Windows PC with the scanner |
+| [Windows](#windows) | the `-setup.exe` installer | Run on Windows 11 with the scanner (X-T5, Arduino Uno); not tried on Windows 10 |
 
 Download the files from the [download page](https://scan.roll-note.com/download/) or the
 project's [releases page](https://forgejo.eliottbidault.fr/RollNote/rollscan/releases), or
@@ -77,9 +77,9 @@ when the camera is connected.
 
 ## Windows
 
-> ⚠️ **Untested.** The installer is built for Windows 10 and 11 (64-bit), but hasn't been
-> run on a Windows PC with the scanner yet. If you try it, please report back, whether it
-> works or not.
+> Run on Windows 11 with the scanner (X-T5, Arduino Uno, 35mm negatives): installing,
+> setting the camera up, calibration, live view, Check framing, scans and negative
+> conversion. Not tried on Windows 10, or with other cameras on Windows.
 
 1. Download `Rollscan_X.Y.Z_x64-setup.exe` and open it. The installer isn't signed, so
    Windows may say *"Windows protected your PC"*: click **More info**, then
