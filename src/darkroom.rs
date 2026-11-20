@@ -11,9 +11,6 @@ use crate::negative::{self, Area, Linear, Options, Positive, Report};
 use crate::operations::Rgb;
 use crate::{Error, Result};
 
-/// A negative is looked at through a copy about this wide at most: enough to judge the
-/// colours and to draw on, and converted again in the time it takes to let go of the mouse.
-const PREVIEW_SIDE: usize = negative::LEVELS_SIDE;
 const PREVIEW_QUALITY: u8 = 88;
 
 /// How a negative is to be converted, as the page asks. Areas are `[x0, x1, y0, y1]` in

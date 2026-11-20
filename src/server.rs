@@ -1316,9 +1316,7 @@ mod tests {
         std::fs::create_dir(dir.join("scans")).unwrap();
         // forward slashes: Windows reads them, and a URL can't hold a backslash
         let url_path = dir.display().to_string().replace('\\', "/");
-        let listing = client
-            .get(&format!("/api/folders?path={url_path}"))
-            .json();
+        let listing = client.get(&format!("/api/folders?path={url_path}")).json();
         assert_eq!(
             listing,
             json!({ "path": dir, "parent": dir.parent(), "folders": ["scans"], "roots": [] })

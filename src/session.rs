@@ -1810,10 +1810,7 @@ pub(crate) mod tests {
             (&snap["camera"], &snap["cameras_to_set_up"]),
             (&json!("Fake camera"), &json!([]))
         );
-        assert!(matches!(
-            s.set_up_camera(),
-            Err(Refused::NotAvailable(_))
-        ));
+        assert!(matches!(s.set_up_camera(), Err(Refused::NotAvailable(_))));
     }
 
     #[test]
