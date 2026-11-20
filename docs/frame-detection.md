@@ -383,10 +383,22 @@ move and 45 to 53 on turning round.
 ### Measuring a shift (`measure_shift`)
 
 Each shift is measured on the **whole brightness profile**. Reduce each shot to its column
-means (as in step 4, but using all rows), subtract the average, and slide one over the
-other to find the lag where they match best:
+means (as in step 4, but using all rows), and slide one over the other to find the lag
+where they are most alike:
 
-![Top: the column brightness curves of shots A and B, the same shape shifted. Bottom: the match score for each lag peaks at +37 px, the true shift](images/frame-detection/shift.png)
+![Top: the column brightness curves of shots A and B, the same shape shifted. Bottom: how alike they are at each lag peaks at +37 px, the true shift](images/frame-detection/shift.png)
+
+**Alike** means correlated: at each lag, only the columns the two shots share are
+compared, each with its own average taken off and scaled by its own spread, so a score is
+1 when one is the other made brighter or more contrasted. Lags where they share less than
+half the columns aren't tried, which caps a shift at half the window: 600 steps move the
+picture about 300 px of 1000.
+
+The plain sum of products that this replaced grows with the overlap, so it favours small
+lags. Most pictures are contrasted enough for that not to matter. On a thin negative,
+flat but for a gap or two, it read 71 px for a move of 142 and 124 px for one of 396: the
+calibration then said 0.74 px a step where the film moved 0.51, and frames 1148 px wide in
+a picture 1024 px wide.
 
 Two refinements:
 
@@ -429,13 +441,16 @@ to be level with the film: a window that leans in the picture reads taller than 
 
 The motor gives a second, rougher answer: `|px_per_step| × steps_per_mm`, where
 `steps_per_mm` is the drive's on paper. On the prototype it came out 1 to 2.5% under the
-height's. It is the cross-check, and the fallback: when the two are more than 10% apart, or
-the window's top or bottom isn't in the picture, the motor's scale is used.
+height's, 5% on a thin roll. It is the fallback when the window's top or bottom isn't in
+the picture, and the cross-check: when the two are more than 10% apart, the height still
+stands, being what the detector will see, and the calibration warns that the motor and the
+picture disagree. Either the film slipped (calibrate again), or the window isn't as tall as
+a frame.
 
 > **The window must be exactly as tall as the frame.** That is how the parts in this
 > repository are made. With a pressure frame of your own whose window is taller or shorter,
-> the height says the wrong scale: within 10% of the motor's it is believed, and frames are
-> looked for at the wrong width.
+> the height says the wrong scale and frames are looked for at the wrong width: the
+> calibration's warning says so when it is more than 10% off.
 
 Neither is measured between two gaps. On a thin negative, the two "gaps" on either side of
 a frame can be any two bright bands: on the prototype that gave 954 px, then 510 px, for a

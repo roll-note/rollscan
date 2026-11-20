@@ -544,10 +544,12 @@ def fig_shift():
     shift = 37
     a, b = big[:, 100:100 + W], big[:, 100 - shift:100 - shift + W]
     cols = D._lit_columns(a, b)
-    pa = a[:, cols].mean(axis=0) - a[:, cols].mean()
-    pb = b[:, cols].mean(axis=0) - b[:, cols].mean()
-    corr = np.correlate(pb, pa, mode="full")
-    lags = np.arange(len(corr)) - (len(pa) - 1)
+    pa, pb = a[:, cols].mean(axis=0), b[:, cols].mean(axis=0)
+    n = len(pa)
+    lags = np.arange(-150, 151)
+    corr = np.array([D._correlation(pa[max(0, -lag):min(n, n - lag)], pb[max(0, lag):min(n, n + lag)])
+                     for lag in lags])
+    pa, pb = pa - pa.mean(), pb - pb.mean()
     measured = D.measure_shift(a, b)
     fig, axes = plt.subplots(2, 1, figsize=(10, 6.4))
     ax = axes[0]
@@ -558,13 +560,12 @@ def fig_shift():
     ax.legend(loc="upper right", fontsize=8.5)
     ax.set_title("Each shot reduced to one curve: the brightness of every column")
     ax = axes[1]
-    win = np.abs(lags) <= 150
-    ax.plot(lags[win], corr[win], color=INK, lw=1.2)
+    ax.plot(lags, corr, color=INK, lw=1.2)
     ax.axvline(measured, color=RED, lw=1.2, ls="--")
-    ax.text(measured + 4, corr[win].max(), f"peak at {measured:+.2f} px  (true shift: {shift} px)",
+    ax.text(measured + 4, corr.max(), f"peak at {measured:+.2f} px  (true shift: {shift} px)",
             color=RED, va="top")
     ax.set_xlabel("lag: how far B is slid over A (px)")
-    ax.set_ylabel("match score")
+    ax.set_ylabel("how alike (correlation)")
     ax.set_title("Slide B over A: the lag where they match best is the shift")
     fig.tight_layout()
     save(fig, "shift.png")

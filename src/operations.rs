@@ -13,8 +13,9 @@ use crate::{Error, Gray, Result};
 
 pub const MIN_CAL_SHIFT_PX: f64 = 10.0;
 pub const CAL_STEPS: i64 = 200; // how far calibration moves the film between its two shots
-// The film's height in the picture is believed for the scale when it is within this of what
-// the motor says (the real scanner: 1 to 2.5% apart).
+// The film's height in the picture and the motor's scale give about the same pixels in a
+// millimetre (the real scanner: 1 to 2.5% apart, 5% on a thin roll); further apart than
+// this, the calibration warns that one of them is wrong.
 pub const HEIGHT_AGREEMENT: f64 = 0.10;
 pub const NUDGE_STEPS: i64 = 20; // same as the firmware's + / - (about 0.5 mm of film)
 
@@ -26,13 +27,15 @@ pub const NUDGE_STEPS: i64 = 20; // same as the firmware's + / - (about 0.5 mm o
 /// motor is at rest), so the difference between the two gives the true scale, and the
 /// short one gives what was lost. Then one move back, for the play on turning round.
 /// The real scanner reads 0.46 px a step over 200 steps and 0.49 over 600.
+///
+/// With the calibration comes a warning to show, when what it measured doesn't add up.
 pub fn calibrate(
     camera: &mut dyn Camera,
     arduino: &mut Arduino,
     polarity: Polarity,
     format: Option<&str>,
     steps: i64,
-) -> Result<Calibration> {
+) -> Result<(Calibration, Option<String>)> {
     let nothing_moved = |shift: f64, steps: i64| {
         Error::Calibration(format!(
             "The picture only moved {shift:.1} px for {steps} motor steps. \
@@ -70,21 +73,39 @@ pub fn calibrate(
     let d = camera.preview()?;
     let play_steps = lost(steps, measure_shift(&c, &d));
 
+    let mut warning = None;
     let (frame_width_px, gap_px) = match format.and_then(formats::by_name) {
         // The format says how wide a frame and a gap are, in millimetres. How many pixels
         // that is comes from the film's height in the picture: the pressure frame's window
         // is made as tall as the frame, so the format gives its height too. The scale just
         // measured says about the same, less exactly (the steps in a millimetre are the
-        // drive's on paper); when the two disagree, the window isn't one made to the frame's
-        // height, or isn't all in the picture, and the motor's scale is what is left.
+        // drive's on paper), and is only used when the window's top or bottom isn't in the
+        // picture. When the two disagree, the height still stands, being what the detector
+        // will see, and the calibration says so: the film slipped, or the window isn't one
+        // made to the frame's height.
         // A width measured between two gaps isn't trusted over either: on a thin negative
         // the two "gaps" can be anything bright.
         Some(f) => {
             let by_motor = px_per_step.abs() * f.steps_per_mm;
-            let px_per_mm = film_height_px(&a)
-                .map(|height| height / f.height_mm)
-                .filter(|by_height| (by_height / by_motor - 1.0).abs() <= HEIGHT_AGREEMENT)
-                .unwrap_or(by_motor);
+            let px_per_mm = match film_height_px(&a) {
+                Some(height) => {
+                    let by_height = height / f.height_mm;
+                    let apart = by_motor / by_height - 1.0;
+                    if apart.abs() > HEIGHT_AGREEMENT {
+                        warning = Some(format!(
+                            "The motor and the picture disagree on the scale: the film's height \
+                             says {by_height:.1} px a millimetre, the motor {by_motor:.1} \
+                             ({:+.0}%). Frames will be looked for {:.0} px wide, as the height \
+                             says. If the film slipped, calibrate again; if the pressure \
+                             frame's window isn't as tall as a frame, frames won't be found.",
+                            100.0 * apart,
+                            by_height * f.frame_mm
+                        ));
+                    }
+                    by_height
+                }
+                None => by_motor,
+            };
             (
                 Some(px_per_mm * f.frame_mm),
                 Some(px_per_mm * (f.pitch_mm - f.frame_mm)),
@@ -112,7 +133,7 @@ pub fn calibrate(
     // Back to about where it all started, with the play taken up as after every move of a
     // scan: the film has come back `steps - play_steps` of the way already.
     arduino.move_settled(-(TAKE_UP_STEPS + far_steps + play_steps), cal.play())?;
-    Ok(cal)
+    Ok((cal, warning))
 }
 
 /// Measures the film's bare base in a look at the film: a whole unexposed frame, or (`area`,
@@ -323,7 +344,7 @@ mod tests {
     use crate::testing::synth::{roll, strip_1024};
     use crate::testing::tmp_dir;
 
-    fn calibrate_rig(rig: &mut Rig, format: &str) -> Result<Calibration> {
+    fn calibrate_rig_warning(rig: &mut Rig, format: &str) -> Result<(Calibration, Option<String>)> {
         calibrate(
             &mut rig.camera,
             &mut rig.arduino,
@@ -331,6 +352,10 @@ mod tests {
             Some(format),
             CAL_STEPS,
         )
+    }
+
+    fn calibrate_rig(rig: &mut Rig, format: &str) -> Result<Calibration> {
+        calibrate_rig_warning(rig, format).map(|(cal, _)| cal)
     }
 
     /// A rig loaded with `format` film, seen through a window `height` rows tall (the
@@ -370,17 +395,22 @@ mod tests {
     }
 
     #[test]
-    fn height_that_disagrees_with_the_motor_s_scale_is_not_believed() {
-        // A window 300 px tall would make 35mm film 12.5 px a mm, when the film moves 21.4:
-        // not a window made to the frame's height (or not this format). The motor's scale
-        // stands, as without a window in the picture.
+    fn height_that_disagrees_with_the_motor_s_scale_stands_with_a_warning() {
+        // A window 300 px tall makes 35mm film 12.5 px a mm, when the motor says 21.4: the
+        // film slipped, or the window isn't made to the frame's height. Frames are looked for
+        // at the width the height gives, being what the picture shows, and the calibration
+        // says that the two disagree.
         let mut rig = Rig::new(RigSpec {
             window_rows: Some((234, 534)),
             ..Default::default()
         });
-        let cal = calibrate_rig(&mut rig, "35mm").unwrap();
-        let px_per_mm = cal.px_per_step.abs() * formats::SPROCKET;
-        assert!((cal.frame_width_px.unwrap() - 36.0 * px_per_mm).abs() < 1e-9);
+        let (cal, warning) = calibrate_rig_warning(&mut rig, "35mm").unwrap();
+        let frame = cal.frame_width_px.unwrap();
+        assert!((frame - 36.0 * 300.0 / 24.0).abs() <= 3.0, "{frame}");
+        assert!(warning.is_some());
+        // 3% apart: nothing to say
+        let (_, warning) = calibrate_rig_warning(&mut windowed_rig("35mm", 528), "35mm").unwrap();
+        assert_eq!(warning, None);
     }
 
     #[test]
@@ -502,7 +532,7 @@ mod tests {
         let mut camera = Shots(vec![a.clone(), roll(&a, 90), roll(&a, 380), roll(&a, 300)]); // 200 steps: 90 px. 600 more: 290 px. So 0.5 px a step, and 20 steps lost each
         // time. 200 back: 80 px, 40 steps short.
         let mut rig = Rig::new(RigSpec::default());
-        let cal = calibrate(
+        let (cal, _) = calibrate(
             &mut camera,
             &mut rig.arduino,
             Negative,
@@ -526,7 +556,7 @@ mod tests {
         let a = strip_1024(&[(250, 350)]);
         let mut camera = Shots(vec![a.clone(), roll(&a, 90), roll(&a, 380), roll(&a, 300)]);
         let mut rig = Rig::new(RigSpec::default());
-        let cal = calibrate(&mut camera, &mut rig.arduino, Negative, None, CAL_STEPS).unwrap();
+        let (cal, _) = calibrate(&mut camera, &mut rig.arduino, Negative, None, CAL_STEPS).unwrap();
         assert_eq!((cal.frame_width_px, cal.format), (None, None));
     }
 
