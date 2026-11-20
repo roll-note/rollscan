@@ -279,6 +279,7 @@ input[type="range"]:focus-visible { outline: 2px solid var(--color-accent); outl
 }
 .empty p { max-width: 34ch; }
 .empty-title { color: var(--color-ink); font-weight: 600; font-size: var(--text-lg); }
+.empty-action { margin-top: var(--space-sm); }
 /* a strip of film with a frame in the middle of the window: what the scanner is after */
 .empty-art {
   width: 7.5rem; height: auto; margin-bottom: var(--space-sm);

@@ -1,12 +1,10 @@
-//! Scan settings the app remembers between sessions (~/.config/rollscan/settings.json).
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+//! Scan settings the app remembers between sessions (settings.json, in `config_dir`).
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::detect::Polarity;
-use crate::process::{self, Runner};
 use crate::{Error, Result};
 
 /// film -> frame sizes it can be scanned at, first = default
@@ -31,8 +29,13 @@ pub fn home() -> PathBuf {
     std::env::home_dir().unwrap_or_else(|| PathBuf::from("/"))
 }
 
-/// Where the settings and the calibration are kept.
+/// Where the settings and the calibration are kept: `~/.config/rollscan`, or
+/// `%APPDATA%\rollscan` on Windows.
 pub fn config_dir() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(appdata) = dirs::config_dir() {
+        return appdata.join("rollscan");
+    }
     home().join(".config").join("rollscan")
 }
 
@@ -50,8 +53,26 @@ pub fn adopt_old_config() {
 pub fn expand_user(path: &str) -> PathBuf {
     match path.strip_prefix('~') {
         Some("") => home(),
-        Some(rest) if rest.starts_with('/') => home().join(&rest[1..]),
+        Some(rest) if rest.starts_with(std::path::is_separator) => home().join(&rest[1..]),
         _ => PathBuf::from(path),
+    }
+}
+
+/// What a roll's or a file's name can't contain: '/' anywhere, and on Windows also what
+/// it refuses in file names. A scan would otherwise fail at its first file.
+const NOT_IN_NAMES: &[char] = if cfg!(windows) {
+    &['/', '\\', '<', '>', ':', '"', '|', '?', '*']
+} else {
+    &['/', '\\']
+};
+
+/// `chars` as a person reads them: 'a', 'b' or 'c'.
+fn listed(chars: &[char]) -> String {
+    let quoted: Vec<String> = chars.iter().map(|c| format!("'{c}'")).collect();
+    match quoted.split_last() {
+        Some((last, [])) => last.clone(),
+        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        None => String::new(),
     }
 }
 
@@ -77,32 +98,15 @@ pub fn format_key(film: &str, frame: &str) -> Result<String> {
     .to_string())
 }
 
-pub fn is_wsl() -> bool {
-    std::fs::read_to_string("/proc/version").is_ok_and(|v| v.to_lowercase().contains("microsoft"))
-}
-
-/// The Windows user's Pictures folder, seen from WSL2.
-fn windows_pictures(runner: &Runner) -> Option<PathBuf> {
-    let limit = Some(Duration::from_secs(10));
-    let profile = runner(&["cmd.exe", "/c", "echo %USERPROFILE%"], limit)
-        .ok()?
-        .stdout;
-    let unix = runner(&["wslpath", "-u", profile.trim()], limit)
-        .ok()?
-        .stdout;
-    let unix = unix.trim();
-    (!unix.is_empty()).then(|| Path::new(unix).join("Pictures"))
-}
-
-pub fn default_out_dir(is_wsl: bool, runner: &Runner) -> PathBuf {
-    if is_wsl && let Some(pictures) = windows_pictures(runner) {
-        return pictures.join("Film scans"); // where a Windows user looks for pictures
+/// Where scans go until another folder is chosen: `film-scans` in the Pictures folder, or
+/// `Film scans` in Windows' own Pictures folder (wherever OneDrive moved it).
+pub fn default_out_dir() -> PathBuf {
+    #[cfg(windows)]
+    if let Some(pictures) = dirs::picture_dir() {
+        return pictures.join("Film scans");
     }
     home().join("Pictures").join("film-scans")
 }
-
-/// Worked out once: under WSL2 it takes two commands to find.
-static DEFAULT_OUT_DIR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
@@ -126,13 +130,7 @@ impl Default for Settings {
             polarity: Polarity::Negative,
             name: "roll".into(),
             file_name: String::new(),
-            out_dir: DEFAULT_OUT_DIR
-                .get_or_init(|| {
-                    default_out_dir(is_wsl(), &process::run)
-                        .to_string_lossy()
-                        .into_owned()
-                })
-                .clone(),
+            out_dir: default_out_dir().to_string_lossy().into_owned(),
             frames: 36,
             start: 1,
             port: None,
@@ -189,17 +187,22 @@ impl Settings {
         {
             return Err(invalid("the first frame number must be 1 or more"));
         }
+        let not_in_names = listed(NOT_IN_NAMES);
         if !map["name"]
             .as_str()
-            .is_some_and(|name| !name.trim().is_empty() && !name.contains('/'))
+            .is_some_and(|name| !name.trim().is_empty() && !name.contains(NOT_IN_NAMES))
         {
-            return Err(invalid("the roll name can't be empty or contain '/'"));
+            return Err(invalid(&format!(
+                "the roll name can't be empty or contain {not_in_names}"
+            )));
         }
         if !map["file_name"]
             .as_str()
-            .is_some_and(|name| !name.contains(['/', '\\']))
+            .is_some_and(|name| !name.contains(NOT_IN_NAMES))
         {
-            return Err(invalid("the file name can't contain '/' or '\\'"));
+            return Err(invalid(&format!(
+                "the file name can't contain {not_in_names}"
+            )));
         }
         if !map["out_dir"]
             .as_str()
@@ -324,7 +327,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::process::Output;
     use crate::testing::tmp_dir;
 
     fn store() -> SettingsStore {
@@ -377,7 +379,7 @@ mod tests {
             update(&store, json!({"file_name": "a/b"}))
                 .unwrap_err()
                 .to_string(),
-            "the file name can't contain '/' or '\\'"
+            format!("the file name can't contain {}", listed(NOT_IN_NAMES))
         );
     }
 
@@ -412,6 +414,10 @@ mod tests {
     #[test]
     fn update_rejects_what_makes_no_sense() {
         let store = store();
+        let roll_name_refused = format!(
+            "the roll name can't be empty or contain {}",
+            listed(NOT_IN_NAMES)
+        );
         for (changes, message) in [
             (
                 json!({"frame": "6x7"}),
@@ -432,14 +438,8 @@ mod tests {
                 json!({"start": 0}),
                 "the first frame number must be 1 or more",
             ),
-            (
-                json!({"name": " "}),
-                "the roll name can't be empty or contain '/'",
-            ),
-            (
-                json!({"name": "a/b"}),
-                "the roll name can't be empty or contain '/'",
-            ),
+            (json!({"name": " "}), roll_name_refused.as_str()),
+            (json!({"name": "a/b"}), roll_name_refused.as_str()),
             (json!({"out_dir": ""}), "choose a folder for the scans"),
             (json!({"port": 3}), "invalid port"),
             (
@@ -491,44 +491,13 @@ mod tests {
         );
     }
 
-    fn windows(
-        profile: &'static str,
-    ) -> impl Fn(&[&str], Option<Duration>) -> std::io::Result<Output> {
-        move |argv, _| {
-            let stdout = match argv[0] {
-                "cmd.exe" => "C:\\Users\\me\r\n".to_string(),
-                "wslpath" if argv[2] == "C:\\Users\\me" => format!("{profile}\n"),
-                _ => String::new(),
-            };
-            Ok(Output {
-                code: Some(0),
-                stdout,
-                stderr: String::new(),
-            })
+    #[test]
+    #[cfg(windows)]
+    fn names_windows_cant_save_are_refused() {
+        let store = store();
+        for changes in [json!({"name": "Trip: Paris"}), json!({"file_name": "a?"})] {
+            assert!(matches!(update(&store, changes), Err(Error::Invalid(_))));
         }
-    }
-
-    #[test]
-    fn default_out_dir_under_wsl() {
-        let dir = default_out_dir(true, &windows("/mnt/c/Users/me"));
-        assert_eq!(dir, Path::new("/mnt/c/Users/me/Pictures/Film scans"));
-    }
-
-    #[test]
-    fn default_out_dir_wsl_without_windows_falls_back() {
-        let no_windows = |_: &[&str], _: Option<Duration>| Err(std::io::ErrorKind::NotFound.into());
-        assert_eq!(
-            default_out_dir(true, &no_windows),
-            home().join("Pictures").join("film-scans")
-        );
-        assert_eq!(
-            default_out_dir(true, &windows("")),
-            home().join("Pictures").join("film-scans")
-        );
-        assert_eq!(
-            default_out_dir(false, &windows("/mnt/c/Users/me")),
-            home().join("Pictures").join("film-scans")
-        );
     }
 
     #[test]
@@ -601,7 +570,12 @@ mod tests {
             expand_user("~/Pictures/scans"),
             home().join("Pictures/scans")
         );
-        assert_eq!(expand_user("/mnt/~x"), Path::new("/mnt/~x"));
-        assert_eq!(expand_user("~other/scans"), Path::new("~other/scans"));
+        assert_eq!(expand_user("/mnt/~x"), std::path::Path::new("/mnt/~x"));
+        assert_eq!(
+            expand_user("~other/scans"),
+            std::path::Path::new("~other/scans")
+        );
+        #[cfg(windows)]
+        assert_eq!(expand_user("~\\Pictures"), home().join("Pictures"));
     }
 }

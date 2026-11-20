@@ -1,4 +1,4 @@
-//! Running the command-line tools the app leans on (gphoto2, and wslpath under WSL2).
+//! Running the command-line tools the app leans on (gphoto2, and PowerShell on Windows).
 use std::ffi::OsString;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -23,18 +23,41 @@ impl Output {
 /// running when it is up is an error.
 pub type Runner = dyn Fn(&[&str], Option<Duration>) -> io::Result<Output> + Send + Sync;
 
-/// Where commands are looked for. An app opened from the Finder on macOS doesn't get the
-/// PATH a terminal has, so Homebrew's folders (where gphoto2 is) are put in front.
-fn search_path(path: Option<OsString>, macos: bool) -> Option<OsString> {
-    if !macos {
+/// Where commands are looked for: `first`, then the PATH.
+fn search_path(path: Option<OsString>, first: &[PathBuf]) -> Option<OsString> {
+    if first.is_empty() {
         return path;
     }
-    let mut folders = vec![
-        PathBuf::from("/opt/homebrew/bin"),
-        PathBuf::from("/usr/local/bin"),
-    ];
+    let mut folders = first.to_vec();
     folders.extend(path.iter().flat_map(std::env::split_paths));
     std::env::join_paths(folders).ok()
+}
+
+/// The folders looked in before the PATH. An app opened from the Finder on macOS doesn't
+/// get the PATH a terminal has, so Homebrew's folders (where gphoto2 is) go first. On
+/// Windows, the tools that come with the app do.
+fn searched_first(tools: Option<&Path>) -> Vec<PathBuf> {
+    if cfg!(target_os = "macos") {
+        return vec![
+            PathBuf::from("/opt/homebrew/bin"),
+            PathBuf::from("/usr/local/bin"),
+        ];
+    }
+    tools.into_iter().map(Path::to_path_buf).collect()
+}
+
+/// On Windows, the `tools` folder next to the app: gphoto2 with its libraries and its
+/// drivers for cameras (`camlibs`) and ports (`iolibs`), and wdi-simple. None elsewhere,
+/// or when the app wasn't installed (`cargo run`).
+pub fn bundled_tools() -> Option<&'static Path> {
+    static TOOLS: std::sync::LazyLock<Option<PathBuf>> = std::sync::LazyLock::new(|| {
+        if !cfg!(windows) {
+            return None;
+        }
+        let tools = std::env::current_exe().ok()?.parent()?.join("tools");
+        tools.join("gphoto2.exe").is_file().then_some(tools)
+    });
+    TOOLS.as_deref()
 }
 
 /// A list of folders (PATH, LD_LIBRARY_PATH) without the ones inside `appdir`.
@@ -48,6 +71,9 @@ fn outside(folders: OsString, appdir: &Path) -> OsString {
 ///
 /// An AppImage runs with its own folders of programs and libraries in front of the
 /// system's. That is for the app alone: gphoto2 or the file manager must not load them.
+///
+/// On Windows the commands are console programs: without CREATE_NO_WINDOW, each one
+/// would flash a console window over the app.
 pub fn command(program: &str) -> Command {
     let mut command = Command::new(program);
     let appdir = std::env::var_os("APPDIR")
@@ -61,8 +87,21 @@ pub fn command(program: &str) -> Command {
                 .map_or(folders.clone(), |appdir| outside(folders, appdir)),
         )
     };
-    if let Some(path) = search_path(system("PATH"), cfg!(target_os = "macos")) {
+    let tools = bundled_tools();
+    if let Some(path) = search_path(system("PATH"), &searched_first(tools)) {
         command.env("PATH", path);
+    }
+    if let Some(tools) = tools {
+        // libgphoto2 looks for these where it was built (MSYS2's folders), not next to it
+        command
+            .env("CAMLIBS", tools.join("camlibs"))
+            .env("IOLIBS", tools.join("iolibs"));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
     }
     match system("LD_LIBRARY_PATH") {
         Some(folders) if !folders.is_empty() => command.env("LD_LIBRARY_PATH", folders),
@@ -285,15 +324,16 @@ mod tests {
     }
 
     #[test]
-    fn homebrew_is_searched_first_on_macos() {
+    fn folders_searched_first_go_in_front_of_the_path() {
         let path = Some(OsString::from("/usr/bin:/bin"));
-        assert_eq!(search_path(path.clone(), false), path);
+        assert_eq!(search_path(path.clone(), &[]), path);
+        let homebrew = ["/opt/homebrew/bin".into(), "/usr/local/bin".into()];
         assert_eq!(
-            search_path(path, true).unwrap(),
+            search_path(path, &homebrew).unwrap(),
             "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         );
         assert_eq!(
-            search_path(None, true).unwrap(),
+            search_path(None, &homebrew).unwrap(),
             "/opt/homebrew/bin:/usr/local/bin"
         );
     }

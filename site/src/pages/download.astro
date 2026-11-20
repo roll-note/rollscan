@@ -12,7 +12,7 @@ const asset = (test: RegExp) => latest.assets.find((a) => test.test(a.name));
 const deb = asset(/\.deb$/);
 const appImage = asset(/\.AppImage$/);
 const dmg = asset(/\.dmg$/);
-const windows = latest.assets.filter((a) => /windows\.(bat|ps1)$/.test(a.name));
+const exe = asset(/-setup\.exe$/);
 const status = (name: string) => platforms().find((p) => p.platform.startsWith(name))?.status ?? '';
 const date = latest.date.toLocaleDateString('en-GB', {
 	day: 'numeric',
@@ -41,11 +41,13 @@ const systems = [
 	},
 	{
 		id: 'windows',
-		name: 'Windows, through WSL2',
-		files: [...windows, ...(deb ? [deb] : [])],
+		name: 'Windows',
+		files: exe ? [exe] : [],
 		status: status('Windows'),
-		note: 'Put the four files in one folder and double-click install-windows.bat. It sets up WSL2 and Ubuntu, then the app inside it.',
-		docs: '/docs/installation/#windows-through-wsl2',
+		note: exe
+			? 'Open it and follow the installer: gphoto2 comes with it. The first time you plug in a camera, the app sets it up.'
+			: `No Windows installer is published with ${latest.tag}: the next release has one.`,
+		docs: '/docs/installation/#windows',
 	},
 	{
 		id: 'macos',
@@ -63,7 +65,7 @@ const systems = [
 <StarlightPage
 	frontmatter={{
 		title: 'Download',
-		description: `Rollscan ${latest.tag} for Debian, Ubuntu, other Linux and Windows through WSL2, and how to build it yourself.`,
+		description: `Rollscan ${latest.tag} for Debian, Ubuntu, other Linux and Windows, and how to build it yourself.`,
 		tableOfContents: false,
 	}}
 >

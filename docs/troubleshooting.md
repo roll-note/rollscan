@@ -57,11 +57,19 @@ it looks for the camera, so quit Photos and Image Capture and press **Refresh**.
 the command line, run `killall PTPCamera ptpcamerad` first (see
 [installation on macOS](installation.md#macos); untested).
 
-### Windows (WSL2): the camera or the Arduino isn't visible
+### Windows: the camera "Needs setting up"
 
-Each device has to be attached to WSL2 with `usbipd attach --wsl` again after it's
-unplugged, unless you used `--auto-attach` (see
-[installation on Windows](installation.md#windows-through-wsl2); untested).
+Windows gives the camera a driver gphoto2 can't use. Press **Set up the camera** and
+accept the administrator prompt (see [installation on Windows](installation.md#windows)).
+If it was refused or cancelled, press it again. If it keeps failing, switch
+the camera to WinUSB by hand with [Zadig](https://zadig.akeo.ie/): *Options* →
+*List All Devices*, choose the camera, *WinUSB*, **Replace Driver**. Then press
+**Refresh**.
+
+### Windows: the camera was set up, but another app no longer sees it
+
+That's the WinUSB driver: [give the camera back to Windows](installation.md#windows)
+from the Device Manager. Rollscan offers to set it up again the next time.
 
 ### The camera stops responding to gphoto2
 
@@ -176,10 +184,11 @@ Re-run `calibrate`.
 
 ### Rollscan doesn't open
 
-Look at the app's log: `~/.local/state/rollscan/app.log` on Linux and inside WSL2,
-`~/Library/Logs/rollscan.log` on macOS. The most common cause is the port: another
-program already uses port 8765 (`rollscan --listen-port 8766` uses another one).
-Opening Rollscan a second time just shows the copy that's already running.
+Look at the app's log: `~/.local/state/rollscan/app.log` on Linux,
+`~/Library/Logs/rollscan.log` on macOS, `%APPDATA%\rollscan\app.log` on Windows. The
+most common cause is the port: another program already uses port 8765
+(`rollscan --listen-port 8766` uses another one). Opening Rollscan a second time just
+shows the copy that's already running.
 
 ### "Port busy" when using the command line or uploading to the Arduino
 

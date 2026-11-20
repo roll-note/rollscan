@@ -42,9 +42,10 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | Frame detection and centering | Run on the real scanner (X-T5, 35mm negatives, thin ones included); slides and 120 film tested in a simulated scanner |
 | A full roll scanned end to end | Run end to end on part of a roll (X-T5, 35mm negatives); not yet on a full roll |
 | 120 parts (film bed, frames, O-ring roller) | Designed, **not printed or tested** |
-| The app | Run with the real camera and Arduino on Arch Linux: calibration, Check framing and scans of a few frames. **Not run on Windows or macOS** |
+| The app | Run with the real camera and Arduino on Arch Linux and Windows 11: calibration, Check framing, scans of a few frames, and on Windows the live view and negative conversion too. **Not run on macOS** |
 | Linux packages (`.deb`, AppImage) | Built; the `.deb` installed and opened on Debian 13 |
-| macOS app and Windows installer | Written, **never run** |
+| macOS app | Written, **never run** |
+| Windows installer (gphoto2 included, the camera set up from the app) | Run on Windows 11 with the scanner (X-T5, Arduino Uno, 35mm negatives): installed, camera set up, calibration, live view, Check framing, scans and negative conversion. Not tried on Windows 10 |
 
 Expect to tune the detection on your own negatives. Reports and pull requests are
 welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
@@ -99,7 +100,7 @@ In short:
    | Debian, Ubuntu | the `.deb` package | Installed and opened on Debian 13 |
    | Other Linux | the AppImage | Built |
    | macOS | the `.dmg` | Untested |
-   | Windows | `install-windows.bat` (runs through WSL2) | Untested |
+   | Windows | the `-setup.exe` installer | Run on Windows 11 with the scanner |
 
    Then open **Rollscan** from your applications. Details and manual steps:
    [installation](docs/installation.md).
@@ -123,8 +124,8 @@ Something not working? See [troubleshooting](docs/troubleshooting.md).
   other gphoto2 cameras should work but are untested.
 - A flat LED light panel for backlighting (the legs are sized for a 20 mm thick panel;
   change one parameter for yours).
-- A computer running Linux, macOS or Windows through WSL2 (the last two untested):
-  see [installing the software](docs/installation.md).
+- A computer running Linux, Windows 11 (Windows 10 untested) or macOS (untested): see
+  [installing the software](docs/installation.md).
 
 ## Repository layout
 

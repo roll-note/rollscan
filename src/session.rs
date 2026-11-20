@@ -20,6 +20,7 @@ use crate::detect::{Detection, FilmBase, Status, base_out_of_date, detect_frame_
 use crate::devices::{self, Port};
 use crate::operations::{self, CAL_STEPS, NUDGE_STEPS};
 use crate::settings::{SettingsStore, expand_user};
+use crate::winusb::{self, UsbCamera};
 use crate::{Error, Gray, Result, formats, process};
 
 pub const MAX_EVENTS: usize = 500;
@@ -157,6 +158,9 @@ pub struct Devices {
     pub make_arduino: Box<dyn Fn(&str) -> Result<Arduino> + Send + Sync>,
     pub list_ports: Box<dyn Fn() -> Vec<Port> + Send + Sync>,
     pub detect_camera: Box<dyn Fn() -> Option<String> + Send + Sync>,
+    /// Cameras plugged in that gphoto2 can't open until they are set up (Windows only).
+    pub cameras_to_set_up: Box<dyn Fn() -> Vec<UsbCamera> + Send + Sync>,
+    pub set_up_camera: Box<dyn Fn(&UsbCamera) -> Result<()> + Send + Sync>,
 }
 
 impl Devices {
@@ -178,6 +182,14 @@ impl Devices {
                 }
                 devices::detect_camera(&process::run)
             }),
+            cameras_to_set_up: Box::new(|| {
+                if cfg!(windows) {
+                    winusb::cameras_needing_driver(&process::run)
+                } else {
+                    Vec::new()
+                }
+            }),
+            set_up_camera: Box::new(|camera| winusb::install(camera, &process::run)),
         }
     }
 }
@@ -187,6 +199,7 @@ struct Shown {
     state: State,
     message: String,
     camera_model: Option<String>,
+    cameras_to_set_up: Vec<UsbCamera>,
     camera: bool,            // connected
     arduino: Option<String>, // the port it is connected on
     ports: Vec<Port>,
@@ -309,6 +322,7 @@ impl Session {
                 state: State::Idle,
                 message: String::new(),
                 camera_model: None,
+                cameras_to_set_up: Vec::new(),
                 camera: false,
                 arduino: None,
                 ports: Vec::new(),
@@ -400,12 +414,19 @@ impl Session {
     fn refresh_devices(&self) -> std::result::Result<(), Refused> {
         self.require_idle()?;
         let ports = (self.devices.list_ports)();
-        let model = (self.devices.detect_camera)();
+        let to_set_up = (self.devices.cameras_to_set_up)();
+        // gphoto2 may list a camera it can't open: it isn't tried until it is set up
+        let model = if to_set_up.is_empty() {
+            (self.devices.detect_camera)()
+        } else {
+            None
+        };
         let mut hardware = lock(&self.hardware);
         {
             let mut status = lock(&self.status);
             status.ports = ports.clone();
             status.camera_model = model.clone();
+            status.cameras_to_set_up = to_set_up;
         }
         // a live view that has stopped for good is started again with a new hold on the camera
         let live_down = lock(&self.live)
@@ -437,6 +458,22 @@ impl Session {
         self.set_state(State::Idle, &message);
         self.emit("devices", json!({}));
         Ok(())
+    }
+
+    /// Switches the cameras that need it to the driver gphoto2 can use (Windows asks the
+    /// user for administrator rights), then looks for the devices again.
+    pub fn set_up_camera(&self) -> std::result::Result<(), Refused> {
+        let _control = lock(&self.control);
+        self.require_idle()?;
+        let cameras = lock(&self.status).cameras_to_set_up.clone();
+        if cameras.is_empty() {
+            return not_available("No camera needs setting up");
+        }
+        for camera in &cameras {
+            (self.devices.set_up_camera)(camera)?;
+            self.log(&format!("{} set up for Rollscan", camera.name));
+        }
+        self.refresh_devices()
     }
 
     /// Connects to the port chosen in the settings, or else the first that looks like an
@@ -533,6 +570,7 @@ impl Session {
             "state": status.state.as_str(),
             "message": status.message,
             "camera": if status.camera { status.camera_model.clone() } else { None },
+            "cameras_to_set_up": status.cameras_to_set_up.iter().map(|c| &c.name).collect::<Vec<_>>(),
             "arduino": status.arduino,
             "ports": status.ports,
             "settings": settings,
@@ -1284,7 +1322,7 @@ pub(crate) mod tests {
         assert_eq!(
             snap,
             json!({
-                "state": "idle", "message": "", "camera": "Fake camera", "arduino": "/dev/ttyACM0",
+                "state": "idle", "message": "", "camera": "Fake camera", "cameras_to_set_up": [], "arduino": "/dev/ttyACM0",
                 "ports": [{ "device": "/dev/ttyACM0", "description": "Arduino Uno", "is_arduino": true }],
                 "settings": {
                     "film": "35mm", "frame": "standard", "polarity": "negative", "name": "roll", "file_name": "",
@@ -1729,6 +1767,83 @@ pub(crate) mod tests {
             "Couldn't connect to the scanner on /dev/ttyACM0: could not open port /dev/ttyACM0: busy"
         );
         assert_eq!(s.snapshot()["arduino"], Value::Null);
+    }
+
+    #[test]
+    fn a_camera_on_windows_driver_is_set_up_then_connected() {
+        let rig = Rig::new(RigSpec::default());
+        let mut devices = rig.devices(true, arduino_port());
+        let switched = Arc::new(AtomicBool::new(false));
+        let camera = UsbCamera {
+            name: "X-T5".into(),
+            vid: 0x04CB,
+            pid: 0x02FC,
+            interface: None,
+        };
+        let (listed, installed) = (switched.clone(), switched.clone());
+        devices.cameras_to_set_up = Box::new(move || {
+            if listed.load(Ordering::SeqCst) {
+                Vec::new()
+            } else {
+                vec![camera.clone()]
+            }
+        });
+        devices.set_up_camera = Box::new(move |_| {
+            installed.store(true, Ordering::SeqCst);
+            Ok(())
+        });
+        let dir = tmp_dir();
+        let s = Session::new(
+            SettingsStore::new(dir.join("settings.json")),
+            dir.join("calibration.json"),
+            devices,
+        );
+        s.refresh().unwrap();
+        let snap = s.snapshot();
+        assert_eq!(
+            (&snap["camera"], &snap["cameras_to_set_up"]),
+            (&Value::Null, &json!(["X-T5"]))
+        );
+        s.set_up_camera().unwrap();
+        let snap = s.snapshot();
+        assert_eq!(
+            (&snap["camera"], &snap["cameras_to_set_up"]),
+            (&json!("Fake camera"), &json!([]))
+        );
+        assert!(matches!(
+            s.set_up_camera(),
+            Err(Refused::NotAvailable(_))
+        ));
+    }
+
+    #[test]
+    fn a_camera_set_up_refused_by_the_user_is_explained() {
+        let rig = Rig::new(RigSpec::default());
+        let mut devices = rig.devices(true, arduino_port());
+        devices.cameras_to_set_up = Box::new(|| {
+            vec![UsbCamera {
+                name: "X-T5".into(),
+                vid: 0x04CB,
+                pid: 0x02FC,
+                interface: None,
+            }]
+        });
+        devices.set_up_camera = Box::new(|_| {
+            Err(Error::Camera(
+                "the camera wasn't set up: The operation was canceled by the user.".into(),
+            ))
+        });
+        let dir = tmp_dir();
+        let s = Session::new(
+            SettingsStore::new(dir.join("settings.json")),
+            dir.join("calibration.json"),
+            devices,
+        );
+        s.refresh().unwrap();
+        let refused = s.set_up_camera().unwrap_err();
+        assert!(matches!(refused, Refused::Failed(Error::Camera(_))));
+        assert_eq!(s.state(), State::Idle);
+        assert_eq!(s.snapshot()["cameras_to_set_up"], json!(["X-T5"]));
     }
 
     #[test]

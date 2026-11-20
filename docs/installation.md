@@ -2,7 +2,8 @@
 
 Rollscan is one app: you install it like any other, and open it from your
 applications. It needs **[gphoto2](http://www.gphoto.org/)** next to it, which controls
-the camera over USB; the Debian/Ubuntu package installs it for you.
+the camera over USB; the Debian/Ubuntu package installs it for you, and the Windows
+installer brings its own.
 
 To flash the Arduino you also need **[arduino-cli](https://arduino.github.io/arduino-cli/)**
 or the **[Arduino IDE](https://www.arduino.cc/en/software)**.
@@ -12,7 +13,7 @@ or the **[Arduino IDE](https://www.arduino.cc/en/software)**.
 | [Debian, Ubuntu](#debian-and-ubuntu) | the `.deb` package | Installed and opened on Debian 13; not yet used with the scanner |
 | [Other Linux](#other-linux-appimage) | the AppImage | Built; not yet used with the scanner |
 | [macOS](#macos) | the `.dmg` | **Untested**: never built or run |
-| [Windows](#windows-through-wsl2) | the `.deb`, inside WSL2 | **Untested**: never run |
+| [Windows](#windows) | the `-setup.exe` installer | Run on Windows 11 with the scanner (X-T5, Arduino Uno); not tried on Windows 10 |
 
 Download the files from the [download page](https://scan.roll-note.com/download/) or the
 project's [releases page](https://forgejo.eliottbidault.fr/RollNote/rollscan/releases), or
@@ -74,78 +75,41 @@ cameras for Photos and Image Capture (otherwise gphoto2 fails with *"Could not c
 USB device"*). Also quit Photos, Image Capture and any other app that opens by itself
 when the camera is connected.
 
-## Windows (through WSL2)
+## Windows
 
-> ⚠️ **Untested.** I haven't tried any of this on Windows. gphoto2, the camera-control
-> tool the scanner relies on, doesn't run on Windows itself. So the scanner runs inside
-> **WSL2**, a Linux system built into Windows, and **usbipd-win** passes the camera and
-> the Arduino through to it. The app's page is shown in your Windows browser. If you
-> try, please report back, whether it works or not.
+> Run on Windows 11 with the scanner (X-T5, Arduino Uno, 35mm negatives): installing,
+> setting the camera up, calibration, live view, Check framing, scans and negative
+> conversion. Not tried on Windows 10, or with other cameras on Windows.
 
-Flash the Arduino from Windows first (see the
-[build guide](build-guide.md#5-flash-the-arduino)): once a USB device is passed through
-to WSL2, Windows no longer sees it.
+1. Download `Rollscan_X.Y.Z_x64-setup.exe` and open it. The installer isn't signed, so
+   Windows may say *"Windows protected your PC"*: click **More info**, then
+   **Run anyway**. It installs Rollscan for you alone, without administrator rights,
+   with everything it needs: gphoto2 comes with it.
+2. Open **Rollscan** from the Start menu.
+3. Plug in the scanner and the camera, in its tethered USB mode. The first time, the app
+   says the camera needs setting up: press **Set up the camera** and accept Windows'
+   administrator prompt. That's once per camera.
 
-Put these four files from the releases page in one folder: the `.deb` package,
-`install-windows.bat`, `install-windows.ps1` and `launch-windows.ps1`. Then double-click
-**`install-windows.bat`** and accept the administrator prompt. It installs WSL2 with
-Ubuntu (then asks you to restart, open Ubuntu once to create your Linux user, and run it
-again), installs usbipd-win, installs the package inside Ubuntu, and puts a
-**Rollscan** shortcut on your Desktop.
+Setting the camera up switches it to the **WinUSB** driver, with the tool behind
+[Zadig](https://zadig.akeo.ie/). Windows gives cameras a driver of its own, which
+gphoto2 can't use. While the camera is on WinUSB, Windows' own apps (Photos, Explorer)
+and Fujifilm's (X Acquire, X Webcam) don't see it. To give it back to them, open the
+**Device Manager**, find the camera under *Universal Serial Bus devices*, right-click it,
+choose **Uninstall device**, tick *Attempt to remove the driver for this device*, then
+unplug the camera and plug it back in. Rollscan offers to set it up again the next time.
 
-The shortcut shares the camera and the Arduino with WSL2 (Windows asks for administrator
-rights the first time), starts the app and opens your browser. When you press **Quit**
-in the app, the devices are given back to Windows.
+The Arduino needs nothing: it shows up as a `COM` port and the app finds it. A clone
+with a CH340 chip needs that chip's driver, if Windows doesn't find it by itself.
 
-Scans are saved in your Windows Pictures folder, under `Film scans`, unless you choose
-another folder in the app.
-
-<details>
-<summary>The same steps by hand</summary>
-
-In **PowerShell as administrator**:
-
-```powershell
-wsl --install -d Ubuntu      # restart when asked, then open Ubuntu once to create your user
-winget install usbipd
-```
-
-Plug in the camera and the Arduino, list the USB devices and note the `BUSID` of each,
-then share and attach them (replace `2-3` with each device's own `BUSID`):
-
-```powershell
-usbipd list
-usbipd bind --busid 2-3
-usbipd attach --wsl --busid 2-3 --auto-attach
-```
-
-`--auto-attach` reconnects the device whenever it's unplugged and plugged back in, which
-is useful for the X-T5: it sometimes has to be unplugged to recover. Leave that
-PowerShell window open while you scan.
-
-In the **Ubuntu** terminal, from the folder the `.deb` is in:
-
-```bash
-sudo apt update
-sudo apt install ./"Rollscan_0.1.0_amd64.deb" usbutils
-lsusb                        # should list the camera and the Arduino
-gphoto2 --auto-detect        # should list the camera
-ls /dev/ttyACM*              # the Arduino, usually /dev/ttyACM0
-rollscan --no-window     # then open http://localhost:8765/ in your Windows browser
-```
-
-If the Arduino doesn't appear as `/dev/ttyACM0`, your WSL kernel may lack the USB serial
-driver. Running `wsl --update` in PowerShell to get a newer kernel is the first thing to
-try.
-
-</details>
+Scans are saved in your Pictures folder, under `Film scans`, unless you choose another
+folder in the app.
 
 ---
 
 ## Updating
 
 Install the newer package the same way. Your settings and calibration are kept: they
-live in `~/.config/rollscan/`, apart from the app.
+live in `~/.config/rollscan/` (`%APPDATA%\rollscan` on Windows), apart from the app.
 
 ## From the command line
 
@@ -161,7 +125,10 @@ rollscan --no-window     # no window: open http://127.0.0.1:8765/ in a browser
 The `.deb` puts `rollscan` on your PATH. With the AppImage, run the AppImage file
 with the same arguments. On macOS it is
 `/Applications/Rollscan.app/Contents/MacOS/rollscan`, and the Arduino's port has
-another name: find it with `ls /dev/cu.usbmodem*` and pass it with `--port`.
+another name: find it with `ls /dev/cu.usbmodem*` and pass it with `--port`. On
+Windows it is `%LOCALAPPDATA%\Rollscan\rollscan.exe`, and the Arduino's port is a
+`COM` port (`--port COM3`). Without `--port`, the first port that looks like an
+Arduino is used.
 
 With the camera connected and in its tethered USB mode, this should list it:
 
@@ -195,3 +162,13 @@ cargo tauri build            # the packages, in target/release/bundle/
 ```
 
 `cargo tauri build` makes the `.deb` and the AppImage on Linux, and the `.dmg` on a Mac.
+
+The Windows installer needs gphoto2 and wdi-simple (the tool that sets cameras up) in
+it, so it is made by a script, on Windows, with Rust, Visual Studio 2022 Build Tools
+(*Desktop development with C++*), Git and [MSYS2](https://www.msys2.org/) installed:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build.ps1
+```
+
+It writes `target\release\bundle\nsis\Rollscan_X.Y.Z_x64-setup.exe`.
