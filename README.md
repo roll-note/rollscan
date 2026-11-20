@@ -1,3 +1,5 @@
+<img src="icons/icon.svg" alt="" width="96" height="96">
+
 # Rollscan
 
 **An open-source, 3D-printed film scanner that centers every frame by itself.**
@@ -133,6 +135,7 @@ Something not working? See [troubleshooting](docs/troubleshooting.md).
 | [`src/`](src/) | The app (Rust), with its tests, run against a simulated scanner |
 | [`ui/`](ui/) | The app's page |
 | [`packaging/`](packaging/), [`icons/`](icons/) | What goes into the installable packages |
+| [`brand/`](brand/) | The logo: the mark, the wordmark and the lockup, for light and dark backgrounds |
 | [`reference/`](reference/), [`tools/`](tools/) | The Python the app was ported from, and the check that both find the same frames |
 | [`docs/`](docs/) | Build guide, installation, using the app, how it works, negative conversion, troubleshooting |
 | [`site/`](site/) | The website, built from the docs and the hardware files |
