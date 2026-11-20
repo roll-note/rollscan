@@ -231,4 +231,47 @@ mod tests {
         };
         assert_eq!(resize_bicubic(&src, 4, 1).px, [45, 65, 85, 105]);
     }
+
+    /// A JPEG of a ramp from black on the left to white on the right.
+    fn ramp_jpeg(w: usize, h: usize) -> Vec<u8> {
+        let px: Vec<u8> = (0..h)
+            .flat_map(|_| (0..w).map(|x| (x * 255 / (w - 1)) as u8))
+            .collect();
+        let mut jpeg = Vec::new();
+        jpeg_encoder::Encoder::new(&mut jpeg, 95)
+            .encode(&px, w as u16, h as u16, jpeg_encoder::ColorType::Luma)
+            .unwrap();
+        jpeg
+    }
+
+    #[test]
+    fn a_jpeg_is_decoded_as_small_as_both_its_sides_allow() {
+        let jpeg = ramp_jpeg(800, 600);
+        let size = |at_least| {
+            let luma = jpeg_luma(&jpeg, at_least).unwrap();
+            (luma.w, luma.h)
+        };
+        assert_eq!(size(None), (800, 600));
+        assert_eq!(size(Some(0)), (800, 600));
+        assert_eq!(size(Some(75)), (100, 75));
+        // 1/8 would make the short side 75, shorter than asked
+        assert_eq!(size(Some(100)), (200, 150));
+        assert_eq!(size(Some(300)), (400, 300));
+        assert_eq!(size(Some(301)), (800, 600));
+    }
+
+    #[test]
+    fn a_shot_comes_to_the_detector_at_the_analysis_width_never_wider() {
+        let path = crate::testing::tmp_dir().join("shot.jpg");
+        std::fs::write(&path, ramp_jpeg(800, 600)).unwrap();
+
+        let shot = load_shot(&path, 160).unwrap();
+        assert_eq!((shot.w, shot.h), (160, 120));
+        let row = &shot.px[60 * 160..61 * 160];
+        assert!(row[0] < 0.02 && row[159] > 0.98, "{row:?}");
+        assert!((row[80] - 0.5).abs() < 0.02, "{row:?}");
+
+        let shot = load_shot(&path, 1000).unwrap();
+        assert_eq!((shot.w, shot.h), (800, 600));
+    }
 }
