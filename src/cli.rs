@@ -473,7 +473,6 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
             brightness: *brightness,
             black_and_white: *black_and_white,
         },
-        ..negative::Options::default()
     };
     if black_at.is_some() || white_at.is_some() {
         // A point picked on the negative goes through the same sums as the picture:

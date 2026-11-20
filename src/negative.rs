@@ -490,29 +490,27 @@ fn measure(
             "No light comes through the frame: there is no film to convert there.".into(),
         ));
     }
-    let mut levels = Levels {
-        lo: [0.0; 3],
-        hi: [0.0; 3],
-    };
-    for c in 0..3 {
-        let at = |percent: f32, from_top: bool| {
-            let target = (film as f64 * percent as f64 / 100.0) as u64;
-            let mut seen = 0u64;
-            let mut found = |i: &usize| {
-                seen += counts[*i][c] as u64;
-                seen > target
-            };
-            if from_top {
-                (0..bins).rev().find(&mut found)
-            } else {
-                (0..bins).find(&mut found)
-            }
-            .unwrap_or(0) as f32
-                * BIN
+    // The bin where `percent` of the frame is left behind in channel `c`, counting from
+    // the bottom or from the top.
+    let at = |c: usize, percent: f32, from_top: bool| {
+        let target = (film as f64 * percent as f64 / 100.0) as u64;
+        let mut seen = 0u64;
+        let mut found = |i: &usize| {
+            seen += counts[*i][c] as u64;
+            seen > target
         };
-        levels.lo[c] = at(clip_shadows, false);
-        levels.hi[c] = at(clip_highlights, true) + BIN;
-    }
+        if from_top {
+            (0..bins).rev().find(&mut found)
+        } else {
+            (0..bins).find(&mut found)
+        }
+        .unwrap_or(0) as f32
+            * BIN
+    };
+    let levels = Levels {
+        lo: std::array::from_fn(|c| at(c, clip_shadows, false)),
+        hi: std::array::from_fn(|c| at(c, clip_highlights, true) + BIN),
+    };
     let share = |n: u64, of: u64| n as f64 / of as f64;
     Ok(Measured {
         levels,
@@ -882,8 +880,8 @@ mod tests {
         let img = wedge();
         let levels = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 1).unwrap();
         let wb = white_balance(BASE);
-        for c in 0..3 {
-            let at = |log_h| encode(positive(film(log_h)[c], wb[c], N_SAT));
+        for (c, &balance) in wb.iter().enumerate() {
+            let at = |log_h| encode(positive(film(log_h)[c], balance, N_SAT));
             assert!((levels.lo[c] - at(0.2)).abs() < 2e-3, "{levels:?}");
             assert!((levels.hi[c] - at(2.2)).abs() < 2e-3, "{levels:?}");
         }
