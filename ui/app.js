@@ -532,6 +532,10 @@ function render(snap) {
 
   $("scan").hidden = scanning;
   $("stop").hidden = !scanning;
+  const scanned = snap.scanned_negatives;
+  $("to-convert").hidden = scanning || !scanned;
+  $("to-convert-text").textContent = `Convert the ${scanned} negative${scanned === 1 ? "" : "s"}`;
+  takeScanned();
 
   $("calibration").textContent = cal.text;
   $("calibration").classList.toggle("is-warn", !cal.ok);
@@ -657,6 +661,7 @@ $("scan").addEventListener("click", async () => {
 $("stop").addEventListener("click", () => act("POST", "/api/scan/stop"));
 $("pause-stop").addEventListener("click", () => act("POST", "/api/scan/stop"));
 $("shoot").addEventListener("click", () => act("POST", "/api/scan/shoot"));
+$("to-convert").addEventListener("click", () => setMode("convert"));
 
 // ------------------------------------------------------------------ moving the film
 // The arrows move the film by a length picked among these, in millimetres; a frame at a
@@ -855,6 +860,7 @@ function setMode(next) {
   document.querySelectorAll("input[name=mode]").forEach((i) => { i.checked = i.value === mode; });
   try { localStorage.setItem("rollscan.mode", mode); } catch { /* not kept */ }
   if (mode === "scan") applyZoom(); else drawPositive();
+  takeScanned();
 }
 
 function convertStatus(text, kind = "info") {
@@ -1147,6 +1153,21 @@ function addNegatives(files) {
     });
   }
   renderRoom();
+}
+
+// The RAW files the latest scan of negatives saved come in by themselves while Convert is
+// shown, during the scan as after it. The app hands each over once: one removed stays out.
+let takingScanned = false;
+async function takeScanned() {
+  if (mode !== "convert" || takingScanned || !(state && state.scanned_negatives)) return;
+  takingScanned = true;
+  try {
+    addNegatives(await api("POST", "/api/negatives/scanned"));
+    scheduleReload(); // the scan's view no longer offers them
+  } catch (e) {
+    toast(e.message);
+  }
+  takingScanned = false;
 }
 
 // what the app's window calls: files are over it, or were dropped on it
