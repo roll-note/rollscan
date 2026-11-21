@@ -259,7 +259,8 @@ While it runs:
 The scan ends by itself after the number of frames you asked for, or earlier at the end
 of the strip: one empty position is taken for a blank frame and skipped, two in a row
 for the end of the film. The log then says *Done*, with the number of files and where
-they are.
+they are. For negatives, **Convert the N negatives** then opens
+[Convert](#12-convert-negatives) with the RAW files of the scan already in it.
 
 The first frames of a roll take the most corrections. The scanner learns the frame
 spacing of the camera that shot the roll, and after a few frames most are centered at
@@ -321,10 +322,12 @@ positives. It needs neither the camera nor the scanner.
 *A black-and-white negative converted. The film's base is outlined in yellow, the frame
 in green; the panel on the right gives what the conversion measured.*
 
-Add the RAW files with **Add RAW files**, or drop them on the window. Draw the film's
-base and the frame on the picture, press **Convert**, adjust the positive if you like,
-and save it as a 16-bit TIFF in the scans' folder. [Turning a negative into a
-positive](negative-conversion.md#in-the-app) goes through it step by step.
+The RAW files of the latest scan of negatives are already there, each once: they come
+in by themselves when **Convert** is shown. Add other RAW files with **Add RAW files**,
+or drop them on the window. Draw the film's base and the frame on the picture, press
+**Convert**, adjust the positive if you like, and save it as a 16-bit TIFF in the
+scans' folder. [Turning a negative into a positive](negative-conversion.md#in-the-app)
+goes through it step by step.
 
 ---
 

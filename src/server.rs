@@ -529,6 +529,18 @@ async fn add_negative_at(State(app): State<App>, Json(body): Json<Value>) -> Res
     .await
 }
 
+/// The RAW files the latest scan of negatives saved, each handed over once: where they
+/// lie, for the page to take them in as dropped files are.
+async fn take_scanned(State(app): State<App>) -> Response {
+    let paths: Vec<_> = app
+        .session
+        .take_scanned()
+        .iter()
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    Json(json!(paths)).into_response()
+}
+
 async fn remove_negative(State(app): State<App>, InPath(id): InPath<u64>) -> Response {
     app.answer(move |app| Ok(app.darkroom.remove(id)?)).await
 }
@@ -696,6 +708,7 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
                 .layer(DefaultBodyLimit::max(MAX_RAW)),
         )
         .route("/api/negatives/path", post(add_negative_at))
+        .route("/api/negatives/scanned", post(take_scanned))
         .route("/api/negatives/{id}", delete(remove_negative))
         .route("/api/negatives/{id}/negative.jpg", get(show_negative))
         .route("/api/negatives/{id}/preview", post(preview_negative))
@@ -1154,6 +1167,31 @@ mod tests {
                 .status,
             400
         );
+    }
+
+    #[test]
+    fn the_raw_files_a_scan_saved_are_handed_to_the_convert_tab_once() {
+        let rig = strip_of(3, &[]);
+        let client = Client::new(scan_session(&rig, 3));
+        assert_eq!(client.post("/api/negatives/scanned").json(), json!([]));
+        assert_eq!(client.post("/api/scan/start").status, 200);
+        wait_for(&client.session, Scanner::Idle);
+        assert_eq!(client.get("/api/state").json()["scanned_negatives"], 3);
+        let taken = client.post("/api/negatives/scanned").json();
+        let names: Vec<_> = taken
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|path| {
+                Path::new(path.as_str().unwrap())
+                    .file_name()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(names, ["roll_01.RAF", "roll_02.RAF", "roll_03.RAF"]);
+        assert_eq!(client.get("/api/state").json()["scanned_negatives"], 0);
+        assert_eq!(client.post("/api/negatives/scanned").json(), json!([]));
     }
 
     #[test]

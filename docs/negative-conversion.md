@@ -8,9 +8,13 @@ black-and-white negatives.
 
 Pick **Convert** at the top of the window.
 
-1. **Add RAW files**, or drag them from the file manager onto the window, whichever
-   view is showing. The files themselves are never changed. Each one shows as it was
-   shot: nothing is converted yet.
+1. The RAW files of the latest scan of negatives are already there: they come in by
+   themselves when **Convert** is shown, during the scan as after it. After a scan,
+   **Convert the N negatives**, under **Start scan**, takes you there. Each file comes in
+   once: one you remove stays out. For other files, **Add RAW files**, or drag them
+   from the file manager onto the window, whichever view is showing. The files
+   themselves are never changed. Each one shows as it was shot: nothing is converted
+   yet.
 2. Under the picture, pick **Film base** and click on bare film, in a gap between two
    frames or on the rebate; or drag a rectangle there, bare film and nothing else. A
    click measures a small square around it. It is measured once and serves

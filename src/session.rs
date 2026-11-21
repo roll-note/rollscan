@@ -14,9 +14,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::arduino::{Arduino, Play};
-use crate::camera::{AVERAGE_FRAMES, Camera, Live, LiveState, TetheredCamera};
+use crate::camera::{AVERAGE_FRAMES, Camera, Live, LiveState, TetheredCamera, has_extension};
 use crate::centering::{Calibration, CenterResult, PitchTracker, ScanEvents, ScanJob, scan_strip};
-use crate::detect::{Detection, FilmBase, Status, base_out_of_date, detect_frame_with};
+use crate::detect::{Detection, FilmBase, Polarity, Status, base_out_of_date, detect_frame_with};
 use crate::devices::{self, Port};
 use crate::operations::{self, CAL_STEPS, NUDGE_STEPS};
 use crate::settings::{SettingsStore, expand_user};
@@ -204,6 +204,8 @@ struct Shown {
     arduino: Option<String>, // the port it is connected on
     ports: Vec<Port>,
     progress: Option<(u32, u32)>, // frames saved, frames asked for
+    /// The RAW files the latest scan of negatives saved, until the Convert tab takes them.
+    scanned: Vec<PathBuf>,
     jpeg: Option<Arc<Vec<u8>>>,
     image_version: u64,
     pause: Option<Pause>,
@@ -327,6 +329,7 @@ impl Session {
                 arduino: None,
                 ports: Vec::new(),
                 progress: None,
+                scanned: Vec::new(),
                 jpeg: None,
                 image_version: 0,
                 pause: None,
@@ -576,6 +579,7 @@ impl Session {
             "settings": settings,
             "calibration": calibration,
             "progress": status.progress.map(|(n, of)| json!({ "n": n, "of": of })),
+            "scanned_negatives": status.scanned.len(),
             "image_version": status.image_version,
             "live": lock(&self.live).is_some(),
             "waiting": status.pause.as_ref().map(|p| json!({ "n": p.n, "reason": p.kind.reason(), "kind": p.kind.as_str() })),
@@ -586,6 +590,12 @@ impl Session {
 
     pub fn latest_jpeg(&self) -> Option<Arc<Vec<u8>>> {
         lock(&self.status).jpeg.clone()
+    }
+
+    /// The RAW files the latest scan of negatives saved since they were last taken: each
+    /// is handed over once, so that one taken out of the Convert tab stays out.
+    pub fn take_scanned(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut lock(&self.status).scanned)
     }
 
     /// The live view's newest frame after number `seq`, with what is found in it, waiting
@@ -687,7 +697,10 @@ impl Session {
         if op == Operation::Scan {
             self.check_scan()?;
             self.stop.store(false, Ordering::SeqCst);
-            lock(&self.status).progress = Some((0, self.store.load().frames));
+            let frames = self.store.load().frames;
+            let mut status = lock(&self.status);
+            status.progress = Some((0, frames));
+            status.scanned.clear();
         }
         self.set_state(op.running(), "");
         let session = self.clone();
@@ -871,7 +884,11 @@ impl Session {
                     start: s.start,
                 };
                 let mut tracker = PitchTracker::new(format.pitch_steps());
-                let files = scan_strip(camera, arduino, &job, &mut tracker, &mut ScanReport(self))?;
+                let mut report = ScanReport {
+                    session: self,
+                    negatives: s.polarity == Polarity::Negative,
+                };
+                let files = scan_strip(camera, arduino, &job, &mut tracker, &mut report)?;
                 self.log(&format!(
                     "Done: {} file(s) saved in {}",
                     files.len(),
@@ -994,13 +1011,17 @@ impl Session {
 }
 
 /// A scan's line back to the session.
-struct ScanReport<'a>(&'a Session);
+struct ScanReport<'a> {
+    session: &'a Session,
+    /// The film is negative: its RAW files are kept for the Convert tab.
+    negatives: bool,
+}
 
 impl ScanReport<'_> {
     /// Waits for the user's answer to a question of the scan at frame `n`: true to go on.
     /// Meanwhile the page's arrow buttons move the film, through here.
     fn ask(&mut self, n: u32, kind: PauseKind, arduino: &mut Arduino) -> bool {
-        let session = self.0;
+        let session = self.session;
         let (answer, answers) = mpsc::channel();
         lock(&session.status).pause = Some(Pause { n, answer, kind });
         session.set_state(State::WaitingForUser, kind.reason());
@@ -1053,26 +1074,30 @@ impl ScanEvents for ScanReport<'_> {
     }
 
     fn log(&mut self, text: &str) {
-        self.0.log(text);
+        self.session.log(text);
     }
 
     fn should_stop(&self) -> bool {
-        self.0.stop.load(Ordering::SeqCst)
+        self.session.stop.load(Ordering::SeqCst)
     }
 
     fn on_frame(&mut self, n: u32, files: &[PathBuf], result: &CenterResult) {
         let of = {
-            let mut status = lock(&self.0.status);
+            let mut status = lock(&self.session.status);
             status.progress = status.progress.map(|(saved, of)| (saved + 1, of));
+            if self.negatives {
+                let raws = files.iter().filter(|f| !has_extension(f, &["jpg", "jpeg"]));
+                status.scanned.extend(raws.cloned());
+            }
             status.progress.map(|(_, of)| of)
         };
-        let _ = self.0.show(&result.image, &result.detection); // the scan matters more than its picture
+        let _ = self.session.show(&result.image, &result.detection); // the scan matters more than its picture
         let names: Vec<_> = files
             .iter()
             .filter_map(|f| f.file_name())
             .map(|f| f.to_string_lossy())
             .collect();
-        self.0
+        self.session
             .emit("frame", json!({ "n": n, "of": of, "files": names }));
     }
 }
@@ -1332,7 +1357,7 @@ pub(crate) mod tests {
                     "format": "35mm", "date": date, "matches_selection": true,
                     "matches_camera": true, "matches_film": true, "film_base": null,
                 },
-                "progress": null, "image_version": 0,
+                "progress": null, "scanned_negatives": 0, "image_version": 0,
                 "live": false, "waiting": null, "measured_base": null,
                 "last_event_id": snap["last_event_id"],
             })
