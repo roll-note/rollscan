@@ -34,8 +34,8 @@ jumper wires.
 | Part | Qty | Notes |
 |---|---|---|
 | Screws + nuts for the motor's two mounting ears | 2 | About 10 mm long. M2 with nuts works (the prototype uses them; loose in the 4.2 mm holes, but it holds); M3 or M4 fill the holes better |
-| A 3–4 cm piece of 1.75 mm filament | 1 | The pressure frame's hinge pin |
-| O-rings, 10 mm inner diameter × 2.5 mm thick | 2 | **120 only** |
+| A 6 cm piece of 1.75 mm filament | 1 | Cut into the pressure frame's hinge pin (3 to 4 cm) and, for 35mm, the insert's two locking pins (about 1 cm each) |
+| O-rings, 10 mm inner diameter × 2.5 mm thick | 2 | **120 only**. Wipe them with alcohol: they are often sold oiled, and then slip on the film |
 
 ### Camera side
 
@@ -73,9 +73,10 @@ and the roller. Green: servo and stepper.*
 2. **Stepper.** Bolt the 28BYJ-48 to the back face of the tall motor wall with its two
    mounting ears (M2 screws and nuts are enough), so that its shaft comes through the
    wall towards the front.
-3. **Roller.** Slide the roller's thin front stub into the hole in the small front
-   support, then push its D-shaped back hole onto the motor shaft. It should turn freely
-   in the support and not slip on the shaft.
+3. **Roller.** For 120, first stretch an O-ring into each of the roller's two grooves.
+   Slide the roller's thin front stub into the hole in the small front support, then
+   push its D-shaped back hole onto the motor shaft. It should turn freely in the support
+   and not slip on the shaft.
 
    ![Motor coupling](../hardware/images/detail_motor_coupling.png)
 
@@ -85,8 +86,13 @@ and the roller. Green: servo and stepper.*
 
    ![Servo mount](../hardware/images/detail_servo_mount.png)
 
-5. **Insert.** Slide the insert into the guides on the deck from the left, until it stops
-   against the end stop on the right. Its slots let it pass under the sprocket.
+5. **Insert.** For 120, first lay a leaf spring in each of the insert's two slots, crown
+   up. Slide the insert into the guides on the deck from the left, until it stops against
+   the end stop on the right. Its slots let it pass under the sprocket; on 120 the
+   O-rings press the leaf springs down as they come under them. Then lock it. 35mm: push
+   a locking pin into each of the two small holes at its left end. 120: nothing to do.
+   Its two ears rode over the guides on the way in, and dropped behind their ends when it
+   reached the stop; to take it out, lift its left end until they clear the guides.
 6. **Pressure frame.** Place the frame's hinge barrel between the two hinge blocks on the
    insert and push the piece of 1.75 mm filament through all three. The pin is tight in
    the insert and free in the frame, so the frame swings up and down.

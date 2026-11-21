@@ -41,7 +41,7 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | The film's base measured at the calibration (blank frame, or a gap drawn on the live view) | Run on the real scanner (X-T5, 35mm negatives) |
 | Frame detection and centering | Run on the real scanner (X-T5, 35mm negatives, thin ones included); slides and 120 film tested in a simulated scanner |
 | A full roll scanned end to end | Run end to end on part of a roll (X-T5, 35mm negatives); not yet on a full roll |
-| 120 parts (film bed, frames, O-ring roller) | Designed, **not printed or tested** |
+| 120 parts (film bed, frames, O-ring roller and its leaf springs) | Designed twice. The first version was printed and did not work: the film ran into the locking pins, the roller slipped on it, and the windows hid the gaps between frames. The second is **not printed or tested** |
 | The app | Run with the real camera and Arduino on Arch Linux and Windows 11: calibration, Check framing, scans of a few frames, and on Windows the live view and negative conversion too. **Not run on macOS** |
 | Linux packages (`.deb`, AppImage) | Built; the `.deb` installed and opened on Debian 13 |
 | macOS app | Written, **never run** |

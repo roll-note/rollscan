@@ -9,7 +9,8 @@ in each shot, and tells the Arduino how far to move.
 A 28BYJ-48 stepper turns a 10-tooth sprocket that engages the film's perforations:
 47.5 mm of film per turn, about 2038 motor steps. A full 35mm frame (38 mm, 8
 perforations) is about 1630 steps. For 120, which has no perforations, a roller with two
-O-rings grips the film's margins instead.
+O-rings grips the film's margins instead; under each O-ring a printed leaf spring presses
+the film against it.
 
 Before every move, an SG90 servo lifts the pressure frame off the film. After the move
 it lowers it again and waits half a second for vibrations to settle. The film is never

@@ -19,9 +19,22 @@ firmware runs. Nothing moving means power or ground:
 
 ### The motor moves but the film doesn't
 
-The roller is slipping on the motor shaft. The D-shaped hole should be a push fit:
-reprint the roller with a smaller `SHAFT_D` (see
+**The roller doesn't turn with the motor:** it is slipping on the motor shaft. The
+D-shaped hole should be a push fit: reprint the roller with a smaller `SHAFT_D` (see
 [changing the design](../hardware/README.md#changing-the-design)).
+
+**120: the roller turns and the film stays, or moves only now and then.** The O-rings
+are slipping on the film.
+
+- Both leaf springs are in their slots in the insert, crown up? Without them nothing
+  presses the film against the O-rings.
+- Wipe the O-rings and the film's path with alcohol. O-rings are often sold oiled.
+- Still slipping: print the two leaf springs thicker (`LEAF_T`, 1.3 mm as designed; the
+  force goes with its cube, so try 1.5) or higher (`LEAF_RISE`). See
+  [changing the design](../hardware/README.md#changing-the-design).
+
+**120: the motor hums and nothing turns.** The leaf springs press too hard for the
+motor. Print them thinner (`LEAF_T` 1.1).
 
 ### The pressure frame doesn't lift, or doesn't lie flat
 
