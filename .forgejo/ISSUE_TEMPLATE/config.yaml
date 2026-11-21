@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation
+    url: https://scan.roll-note.com/docs/
+    about: Building the scanner, installing and using the app.
+  - name: Troubleshooting
+    url: https://scan.roll-note.com/docs/troubleshooting/
+    about: What to check when the camera, the Arduino or finding the frames goes wrong.

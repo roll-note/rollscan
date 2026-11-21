@@ -9,6 +9,11 @@ contributions right now are **reports from real builds**:
 - Does it work with **your camera**? Say which model, and whether `rollscan
   calibrate` and `scan` worked.
 
+[New issue](https://forgejo.eliottbidault.fr/RollNote/rollscan/issues/new/choose) offers
+three forms: something that doesn't work, a printed part that's wrong, and something
+you'd like to do. They ask for what is needed to understand the problem: your system,
+camera, film, printer and filament.
+
 ## Development
 
 The app is written in Rust; [building it yourself](docs/installation.md#building-it-yourself)
@@ -52,4 +57,8 @@ run it.
 ## Pull requests
 
 Keep them focused on one change, describe what you tested and on which hardware, and
-make sure the checks above pass.
+make sure the checks above pass. A new pull request starts from a template
+([`.forgejo/PULL_REQUEST_TEMPLATE.md`](.forgejo/PULL_REQUEST_TEMPLATE.md)): a few words
+on what changes for someone using the scanner, the issue it closes, and what was and
+wasn't tested. Its title is the issue number and what changes, as a plain sentence:
+`#12 - Live view in the app, with the detector's findings drawn on it`.
