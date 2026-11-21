@@ -33,12 +33,14 @@ roller and the frame.
 | `frame_35mm_standard.stl` | 1 | 36 × 24 frames |
 | `frame_35mm_panoramic.stl` | optional | 65 × 24 frames (XPan and similar) |
 
-**For 120** (designed, **not yet printed or tested**):
+**For 120** (a first version was printed and did not work; this one is **not yet printed
+or tested**):
 
 | File | Qty | Notes |
 |---|---|---|
-| `insert_120.stl` | 1 | Film bed |
+| `insert_120.stl` | 1 | Film bed, with a slot under each O-ring for its leaf spring |
 | `roller_120.stl` | 1 | Takes two O-rings, 10 mm inner diameter × 2.5 mm thick |
+| `leaf_120.stl` | 2 | Leaf springs: they press the film up against the O-rings. Print them on their side, as exported |
 | `frame_120_6x45.stl`, `frame_120_6x6.stl`, `frame_120_6x7.stl`, `frame_120_6x9.stl` | 1 each needed | One per frame size you shoot |
 
 ## Printing
@@ -53,9 +55,23 @@ roller and the frame.
 - **Fits:** the legs push into the deck firmly, and the roller pushes onto the motor
   shaft. If your printer runs tight or loose, adjust `PEG_GAP` and `SHAFT_D` in the
   CadQuery script rather than forcing the parts.
-- **Locking pins:** cut two pieces of 1.75 mm filament a bit longer than the 5 mm deep
-  holes, so you can pull them out. They go through the insert into blind holes in the
-  deck and stop the insert sliding out.
+- **Locking pins (35mm):** cut two pieces of 1.75 mm filament a bit longer than the 5 mm
+  deep holes, so you can pull them out. They go through the insert into blind holes in
+  the deck and stop the insert sliding out.
+- **Locking ears (120):** 120 film is wider than those two holes are apart, so a pin
+  there would stand in its way. The 120 insert has a flat ear on each side instead, and
+  needs no pins. As it slides in, the ears ride over the deck's guides and lift its left
+  end; once it is against the end stop they drop behind the ends of the guides, and it
+  can't slide back. Lift its left end a little to take it out.
+- **Leaf springs (120):** print them in PLA, on their side as exported: the layers then
+  run along the spring and its thickness comes out exact. Lay one in each slot of the
+  120 insert, crown up. They are what makes the O-rings grip: the roller sits at a fixed
+  height, and no printed part holds that height to the fraction of a millimetre an
+  O-ring needs, so the springs take up the difference. Wipe the O-rings with alcohol
+  before fitting them: they are often sold oiled, and an oiled O-ring slips on film.
+- **A deck printed earlier** has a light opening 8 mm shorter. That only hides the two
+  ends of the 6x9 window; everything else fits it as it is, and its pin holes have not
+  moved.
 
 ## Changing the design
 
@@ -69,6 +85,8 @@ does. The ones you are most likely to change:
 | `LIGHT_GAP` | 12 mm | You want the light closer to or further from the film |
 | `PEG_GAP` | 0.15 mm | Legs too tight or too loose in the deck |
 | `SHAFT_D`, `SHAFT_FLAT` | 5.35 / 3.35 mm | Roller too tight or too loose on the motor shaft |
+| `LEAF_T`, `LEAF_RISE` | 1.3 / 0.6 mm | The 120 roller slips on the film (thicker or higher), or the motor can't turn it (thinner or lower). Only the two leaf springs need printing again |
+| `GAP_SHOW` | 3.5 / 7.5 mm (35mm / 120) | Your camera spaces its frames further apart than the windows show. The deck's light opening (`OPEN_X`) fits the 6x9 window as it is |
 
 Then regenerate every STL and STEP:
 
@@ -89,6 +107,8 @@ writes its files next to itself; move them into `../stl/` and `../step/`.
 | ![Motor coupling](images/detail_motor_coupling.png) | ![Servo mount](images/detail_servo_mount.png) |
 | The roller pushes onto the stepper's shaft through the motor wall | The servo lies on its side in the U-shaped cut-out |
 | ![Locking pins](images/detail_lock_pin_overview.png) | ![Locking pin close-up](images/detail_lock_pin_closeup.png) |
-| Two pieces of 1.75 mm filament through the insert and the deck stop the insert sliding out | Push the insert against its end stop, then drop the pin in; pull it out to swap |
+| 35mm: two pieces of 1.75 mm filament through the insert and the deck stop the insert sliding out | Push the insert against its end stop, then drop the pin in; pull it out to swap |
+| ![Locking ears](images/detail_lock_ear_120.png) | ![Leaf spring](images/detail_leaf_spring.png) |
+| 120: no pins. An ear on each side of the insert drops behind the end of the deck's guide | 120: under each O-ring the bed is cut away, and a leaf spring pushes the film up against it |
 | ![Hold-down lips](images/detail_holddown_lips.png) | |
 | The lips beside the sprocket stop the film following the teeth; both ends are ramped to guide the film's leading edge under | |

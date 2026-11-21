@@ -11,6 +11,8 @@ How it is split
   insert_<film>   the film bed for one film width (35mm or 120). Slides into the deck.
   frame_<format>  pressure frame for one frame size. Its window is also the mask.
   roller_<film>   sprocket for 35mm, O-ring roller for 120 (2 O-rings, 10 x 2.5 mm)
+  leaf_120        x2, a bowed spring that lies in the 120 insert under each O-ring and
+                  presses the film up against it
 
 Axes: X = film travel (left to right), Y = across the film (+Y is the back),
 Z = up. Z = 0 is the top of the deck. The film lies INSERT_T above it.
@@ -29,19 +31,29 @@ LIGHT_GAP = 12.0         # gap between light surface and film (keeps dust out of
 DECK_X0, DECK_X1 = -120.0, 120.0     # 240 mm long: 220 mm clear between the legs for the light
 DECK_Y0, DECK_Y1 = -46.0, 80.0       # 126 mm deep
 DECK_T = 4.0
-OPEN_X, OPEN_Y = 46.0, 31.0          # half sizes of the light opening (fits 6x9)
+OPEN_X, OPEN_Y = 50.0, 31.0          # half sizes of the light opening (fits the 6x9 window)
 
 # Inserts (film beds)
 INSERT_T = 2.0
 BRIDGE = 8.0                         # solid strip kept at the ends and beside the window
 RELIEF_MARGIN = 1.25                 # the relief cut-outs stop this far inside the picture height
 BAND_XS = ((-93.0, -75.0),)          # full-width band on narrow inserts, it runs in the deck guides
-SHIELD_X0, SHIELD_X1 = -48.0, 58.0   # thin full-width skirt on narrow inserts: covers the deck's light opening
+SHIELD_X0, SHIELD_X1 = -52.0, 58.0   # thin full-width skirt on narrow inserts: covers the deck's light opening
 SHIELD_T = 0.8                       # print the inserts in a dark filament so this skirt blocks the light
 INSERT_HALF_W = 35.5
 FILM_GAP_X0, FILM_GAP_X1, FILM_GAP_Y = 97.0, 108.0, 33.0   # openings in the deck past each end of the insert
+GUIDE_X0, GUIDE_X1 = -90.0, -50.0    # the deck's two left guides, one each side of the insert
+GUIDE_W, GUIDE_H, GUIDE_GAP = 2.5, 2.0, 0.25   # their width and height, and their play to the insert
 LOCK_FLOOR = 1.0                     # plastic left under the locking pin holes in the deck
-LOCK_X, LOCK_Y, LOCK_D = -80.0, 29.0, 2.2   # two locking pins (1.75 mm filament) at y = +/-LOCK_Y through insert and deck: stop the insert sliding back out
+# The insert must not slide back out. On 35mm two locking pins (1.75 mm filament) go through
+# the insert into the deck's blind holes at y = +/-LOCK_Y. 120 film is wider than those holes
+# are apart: a pin there stands in its path. So the 120 insert has an ear on each side instead:
+# a flat tab, as thick as the insert and as the deck's guides are high, that sits on the deck
+# right past the end of the guide. Sliding in, the ears ride on top of the guides and lift the
+# insert's left end; home, they drop behind the guides' ends. Lift that end to take it out.
+LOCK_X, LOCK_Y, LOCK_D = -80.0, 29.0, 2.2
+LOCK_PLAY = 0.3                      # room between an ear and the end of its guide, with the insert home
+EAR_LEN, EAR_RAMP = 6.0, 1.5         # ears: length along the film, and the slope under their leading edge that climbs the guide
 INSERT_X0, INSERT_X1 = -95.0, 93.3
 RAIL_W, RAIL_H = 2.5, 1.0
 FILM_T = 0.13
@@ -54,9 +66,11 @@ FLARE_LEN, FLARE = 8.0, 1.2          # rail ends open out like a funnel so the f
 
 # Along the film, each window shows this much beyond both sides of a centered picture:
 # the software finds the frame from the unexposed gaps, so the mask must not hide them.
-# 35mm shows the whole 2 mm gap plus 1.5 mm of the neighbouring frames, so each gap has an
-# edge on both sides: on thin negatives the picture next to a gap can be as clear as the gap.
-GAP_SHOW = {"35mm": 3.5, "120": 1.75}
+# It is the whole gap plus 1.5 mm of the neighbouring frames, so each gap has an edge on
+# both sides: on thin negatives the picture next to a gap can be as clear as the gap, and
+# a whole gap is what the film's base is measured in. 35mm gaps are 2 mm. 120 gaps depend
+# on the camera: the pitches in src/formats.rs count on 4.5 to 6 mm.
+GAP_SHOW = {"35mm": 3.5, "120": 7.5}
 
 FRAMES = {
     # name: (film, window W along the film, window H across)
@@ -69,10 +83,10 @@ FRAMES = {
 }
 FILMS = {
     # film width, largest window (W along film, H across), hinge position, perforated?
-    # The 35mm hinge sits far enough left that the panoramic window stops short of the
+    # Each hinge sits far enough left that the film's widest window stops short of the
     # frame's hinge ramp.
     "35mm": dict(film_w=35.0, win=(FRAMES["35mm_panoramic"][1], 24.5), hinge_x=-46.0, perforated=True),
-    "120": dict(film_w=61.7, win=(FRAMES["120_6x9"][1], 56.5), hinge_x=-52.0, perforated=False),
+    "120": dict(film_w=61.7, win=(FRAMES["120_6x9"][1], 56.5), hinge_x=-58.0, perforated=False),
 }
 
 # Pressure frame
@@ -113,9 +127,21 @@ CORE_R = 4.5
 ROLLER_Y0, ROLLER_Y1 = -31.0, 35.5   # roller body, back end takes the motor shaft
 STUB_R, STUB_Y0 = 2.5, -46.0         # front axle stub, runs in the front support
 ORING_ID, ORING_CS = 10.0, 2.5       # O-rings on the 120 roller: 10 mm inner diameter x 2.5 mm thick
-ORING_SQUEEZE = 0.2                  # how much the O-ring is pressed onto the film
+ORING_SQUEEZE = 0.2                  # how far the O-ring reaches into a film lying flat on the bed
 GROOVE_DEPTH = 1.0                   # how deep the O-ring sits in its wheel
 WHEEL_Y = 29.4                       # 120 O-rings ride on the film margins only
+# Leaf springs of the 120 insert, one under each O-ring. The roller's height above the bed
+# is fixed, and no printed part holds it to a fraction of a millimetre: pressed against
+# the bare bed, an O-ring grips on one scanner and slips on the next. So the bed is cut
+# away under each O-ring and a bowed leaf pushes the film up instead, and gives way by as
+# much as the parts are out. Grip is set here: a thicker or higher leaf presses harder.
+LEAF_L, LEAF_W = 34.0, 3.0           # length along the film, width across it (the margin under the O-ring)
+LEAF_T = 1.3                         # thickness: about 2 N per mm it is pressed down, and it goes with the cube of this.
+                                     # Keep it under INSERT_T - LEDGE_T, or the leaf's ends stand proud of the bed
+LEAF_RISE = 0.6                      # how far the crown of a free leaf stands above the bed
+LEAF_GAP = 0.2                       # play of the leaf in its pocket, on each side
+LEAF_END_GAP = 0.5                   # and at each end: a leaf gets longer as it is pressed flat
+LEDGE_T, LEDGE_LEN = 0.4, 3.5        # ledges left at the ends of each pocket: the leaf's feet stand on them
 MOTOR_WALL_Y0, MOTOR_WALL_Y1 = 36.0, 39.0
 MOTOR_EAR_SPACING = 35.0
 MOTOR_EAR_HOLE = 4.2
@@ -157,10 +183,10 @@ def deck():
     p = p.cut(box(-OPEN_X, OPEN_X, -OPEN_Y, OPEN_Y, -DECK_T - 1, 1))
 
     # guide lips the insert slides between, and an end stop on the right
-    g = INSERT_HALF_W + 0.25
-    p = p.union(box(-90, -50, g, g + 2.5, 0, 2))
-    p = p.union(box(-90, -50, -g - 2.5, -g, 0, 2))
-    p = p.union(box(25, 55, -g - 2.5, -g, 0, 2))
+    g = INSERT_HALF_W + GUIDE_GAP
+    p = p.union(box(GUIDE_X0, GUIDE_X1, g, g + GUIDE_W, 0, GUIDE_H))
+    p = p.union(box(GUIDE_X0, GUIDE_X1, -g - GUIDE_W, -g, 0, GUIDE_H))
+    p = p.union(box(25, 55, -g - GUIDE_W, -g, 0, GUIDE_H))
     p = p.union(box(INSERT_X1 + 0.2, INSERT_X1 + 1.7, -12, 12, 0, INSERT_T - 0.2))   # just below the film bed
     # beyond the insert the deck is opened up and lowered under the film, so the film never drags on it
     for sx in (1, -1):
@@ -259,13 +285,29 @@ def insert(film):
             continue
         prof = [(x0, -INSERT_T - 1), (x1 - 3, -INSERT_T - 1), (x1 - 3, -INSERT_T + 0.6), (x1, 0), (x1, 0.1), (x0, 0.1)]
         p = p.cut(cq.Workplane("XZ").polyline(prof).close().extrude(-2 * relief).translate((0, -relief, 0)))
-    # slots for the sprocket teeth, open to the right so the insert can slide in under the sprocket
     if f["perforated"]:
+        # slots for the sprocket teeth, open to the right so the insert can slide in under the sprocket
         for s in (1, -1):
             p = p.cut(box(ROLLER_X - 12, INSERT_X1 + 1, s * PERF_ROW_Y - 1.6, s * PERF_ROW_Y + 1.6, -INSERT_T - 1, 0.1))
-    # locking pin hole, lines up with the one in the deck when the insert is against its end stop
-    for s in (1, -1):
-        p = p.cut(cyl_z(LOCK_X, s * LOCK_Y, LOCK_D / 2, -INSERT_T - 1, 3))
+    else:
+        # a pocket under each O-ring for its leaf spring: cut through, but for a ledge at each
+        # end that the leaf's feet stand on. Under the O-ring there is the leaf and nothing else.
+        x0, x1 = ROLLER_X - LEAF_L / 2 - LEAF_END_GAP, ROLLER_X + LEAF_L / 2 + LEAF_END_GAP
+        for s in (1, -1):
+            y0, y1 = sorted((s * (WHEEL_Y - LEAF_W / 2 - LEAF_GAP), s * (WHEEL_Y + LEAF_W / 2 + LEAF_GAP)))
+            p = p.cut(box(x0, x1, y0, y1, -INSERT_T + LEDGE_T, 0.1))
+            p = p.cut(box(x0 + LEDGE_LEN, x1 - LEDGE_LEN, y0, y1, -INSERT_T - 1, 0.1))
+    if rail_in + RAIL_W < LOCK_Y - LOCK_D / 2:
+        # locking pin holes, they line up with the ones in the deck when the insert is against its end stop
+        for s in (1, -1):
+            p = p.cut(cyl_z(LOCK_X, s * LOCK_Y, LOCK_D / 2, -INSERT_T - 1, 3))
+    else:
+        # locking ears, resting against the ends of the deck's guides
+        xa, xb = GUIDE_X1 + LOCK_PLAY, GUIDE_X1 + LOCK_PLAY + EAR_LEN
+        prof = [(xa, -INSERT_T), (xb - EAR_RAMP, -INSERT_T), (xb, -INSERT_T + EAR_RAMP), (xb, 0), (xa, 0)]
+        for s in (1, -1):
+            y0, y1 = sorted((s * INSERT_HALF_W, s * (INSERT_HALF_W + GUIDE_GAP + GUIDE_W)))
+            p = p.union(cq.Workplane("XZ").polyline(prof).close().extrude(-(y1 - y0)).translate((0, y0, 0)))
     return p
 
 
@@ -316,7 +358,7 @@ def roller(film):
                 s = s.union(t)
     else:
         # two grooved wheels on the film margins, one O-ring in each groove
-        groove_r = SHAFT_H - FILM_T + ORING_SQUEEZE - ORING_CS   # O-ring outer surface lands on the film
+        groove_r = SHAFT_H - FILM_T + ORING_SQUEEZE - ORING_CS   # the O-ring reaches ORING_SQUEEZE into the film
         groove_w = ORING_CS + 0.2
         for y in (WHEEL_Y, -WHEEL_Y):
             s = s.union(cyl_y(0, 0, groove_r + GROOVE_DEPTH, y - groove_w / 2 - 1.2, y + groove_w / 2 + 1.2))
@@ -327,6 +369,20 @@ def roller(film):
          .translate((0, ROLLER_Y1 - SHAFT_DEPTH, 0)))
     s = s.cut(d)
     return s.cut(cyl_y(0, 0, SHAFT_D / 2 + 0.2, ROLLER_Y1 - SHAFT_ROUND_IN, ROLLER_Y1 + 1))
+
+
+# ---------------------------------------------------------------- leaf springs (120)
+# modelled lying along X, crown up, feet at z = 0: an arc of constant thickness
+def leaf():
+    a = LEAF_L / 2
+    # how much a free leaf is bowed: feet on the pocket's ledges, crown LEAF_RISE above the bed.
+    # The O-ring presses it down by LEAF_RISE + ORING_SQUEEZE, less whatever play the roller has.
+    bow = LEAF_RISE + INSERT_T - LEDGE_T - LEAF_T
+    r = (a * a + bow * bow) / (2 * bow)                      # radius of the underside
+    top = math.sqrt((r + LEAF_T) ** 2 - a * a) - (r - bow)   # height of the upper corners
+    prof = (cq.Workplane("XZ").moveTo(-a, 0).threePointArc((0, bow), (a, 0)).lineTo(a, top)
+            .threePointArc((0, bow + LEAF_T), (-a, top)).close())
+    return prof.extrude(-LEAF_W).translate((0, -LEAF_W / 2, 0))
 
 
 # ---------------------------------------------------------------- legs
@@ -345,6 +401,9 @@ def assembly(film, frame_name):
     out.append(("insert", insert(film).translate((0, 0, INSERT_T))))
     out.append(("frame", pressure_frame(frame_name).translate((0, 0, INSERT_T + FILM_T))))
     out.append(("roller", roller(film).translate((ROLLER_X, 0, SHAFT_Z))))
+    if not FILMS[film]["perforated"]:
+        # shown free: the O-rings, which are not modelled, press them down
+        out += [(f"leaf_{i}", leaf().translate((ROLLER_X, y, LEDGE_T))) for i, y in enumerate((WHEEL_Y, -WHEEL_Y))]
     return out
 
 
@@ -366,6 +425,8 @@ if __name__ == "__main__":
         save(f"roller_{film}", r, r.rotate((0, 0, 0), (1, 0, 0), -90).translate((0, 0, ROLLER_Y1)))
     for name in FRAMES:
         save(f"frame_{name}", pressure_frame(name))
+    # print on its side: the layers then run along the spring, and its thickness is exact
+    save("leaf_120", leaf(), leaf().rotate((0, 0, 0), (1, 0, 0), 90).translate((0, 0, LEAF_W / 2)))
 
     for film, frame_name in (("35mm", "35mm_standard"), ("120", "120_6x6")):
         asm = cq.Assembly()

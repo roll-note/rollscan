@@ -7,9 +7,10 @@ import { repoImage } from '../lib/images';
 import { REPO_URL } from '../lib/nav';
 import { parts } from '../lib/repo';
 
-// The colours of the renders in hardware/images: grey base, teal insert, blue frame and roller.
+// The colours of the renders in hardware/images: grey base, teal insert, blue frame, roller
+// and leaf springs.
 const colour = (file: string) =>
-	file.startsWith('insert') ? '#2b8a87' : /^(frame|roller)/.test(file) ? '#3a5ba8' : '#8a8f9c';
+	file.startsWith('insert') ? '#2b8a87' : /^(frame|roller|leaf)/.test(file) ? '#3a5ba8' : '#8a8f9c';
 const names: Record<string, string> = {
 	deck: 'Deck',
 	leg: 'Leg',
@@ -19,6 +20,7 @@ const names: Record<string, string> = {
 	frame_35mm_panoramic: 'Pressure frame, panoramic',
 	insert_120: 'Insert, 120',
 	roller_120: 'O-ring roller, 120',
+	leaf_120: 'Leaf spring, 120',
 	frame_120_6x45: 'Pressure frame, 6 × 4.5',
 	frame_120_6x6: 'Pressure frame, 6 × 6',
 	frame_120_6x7: 'Pressure frame, 6 × 7',
@@ -38,7 +40,7 @@ const kits = [
 	{
 		kit: '120',
 		title: 'The 120 kit',
-		note: 'Designed, not printed or tested yet: tell us how it fits.',
+		note: 'Designed again after a first print that did not work. This version is not printed or tested yet: tell us how it fits.',
 	},
 ] as const;
 const first = list[0];
