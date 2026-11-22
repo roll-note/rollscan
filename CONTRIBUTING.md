@@ -10,9 +10,9 @@ contributions now are **reports from real builds**:
   worked.
 
 [New issue](https://forgejo.eliottbidault.fr/RollNote/rollscan/issues/new/choose) offers
-three forms: something that doesn't work, a printed part that's wrong, and something
-you'd like to do. They ask for what is needed to understand the problem: your system,
-camera, film, printer and filament.
+four forms: how it went with your camera, something that doesn't work, a printed part
+that's wrong, and something you'd like to do. They ask for what is needed to understand
+the problem: your system, camera, lens, film, printer and filament.
 
 ## Development
 

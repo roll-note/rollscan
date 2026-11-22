@@ -1,0 +1,74 @@
+name: How it went with your camera
+about: Your camera, lens and film, what worked, and what you did to make it work. Whether it worked or not.
+title: "Scan report: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports from real builds are what turn "untested" into "proven" on the [status page](https://scan.roll-note.com/status/). A report of something that didn't work is just as useful: say what you tried.
+  - type: input
+    id: camera
+    attributes:
+      label: Camera
+      description: Make and model, and its firmware version if you know it.
+      placeholder: Fujifilm X-T5, firmware 5.10
+    validations:
+      required: true
+  - type: input
+    id: lens
+    attributes:
+      label: Lens
+      description: The lens, and any adapter, extension tube or close-up filter between it and the camera.
+      placeholder: Fujifilm XF 80mm f/2.8 Macro
+    validations:
+      required: true
+  - type: input
+    id: film
+    attributes:
+      label: Film
+      description: Format, stock, and whether it's a colour negative, black and white or a slide.
+      placeholder: 35mm, Kodak Portra 400, colour negative
+    validations:
+      required: true
+  - type: input
+    id: computer
+    attributes:
+      label: Computer and Rollscan version
+      description: The operating system, how Rollscan was installed, and its version (or the commit, if you built it yourself).
+      placeholder: Debian 13, the .deb, 0.9.0
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: Did it work?
+      options:
+        - Yes, as it came
+        - Yes, after some changes (say which below)
+        - Partly
+        - "No"
+    validations:
+      required: true
+  - type: checkboxes
+    id: worked
+    attributes:
+      label: What worked
+      description: Tick what worked. Leave the rest unticked, and say below whether it failed or wasn't tried.
+      options:
+        - label: The app found the camera
+        - label: Live view
+        - label: Check framing (cameras without a live view)
+        - label: Calibration
+        - label: Scanning frames, each one centered and shot
+        - label: A full roll, start to finish
+        - label: Negative conversion
+  - type: textarea
+    id: problems
+    attributes:
+      label: What went wrong
+      description: At which step, and what the app said (copy the message). When a frame isn't found, attach the `preview.png` that `rollscan preview` saves.
+  - type: textarea
+    id: workarounds
+    attributes:
+      label: What you did to make it work
+      description: Camera settings (USB mode, focus, exposure, shutter, image quality), anything installed or set up for gphoto2 or the drivers, changes to the printed parts or the camera mount. The next person with the same camera will follow this.
