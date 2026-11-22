@@ -32,15 +32,34 @@ Pick **Convert** at the top of the window.
 
 4. **Convert.** The negative becomes a positive, and from then on follows the clipping
    chosen on the left and what is drawn on it. **Show the negative again** goes back.
-5. **Adjustments**: black point, white point, warmth, tint, saturation, brightness.
+5. **Colour layers**, under **Conversion**: how much contrast the film's red and blue
+   layers have, as a share of green's (see [step 2](#2-the-colour-layers) below). They are
+   measured on each negative, and shown greyed in the two fields. To set them for every
+   negative in the list:
+   - type them;
+   - or **Keep for every negative**: the ones measured on the negative shown;
+   - or pick **Greys** under the picture and click on things that were grey in the scene
+     (a grey card, a white wall, a cloud, asphalt), or drag a rectangle over one. One grey
+     is enough, the film's base being another; more, from dark to light, give a surer
+     result. Bare film is refused.
+
+   **Measure on each** goes back to measuring them.
+6. **Adjustments**: black point, white point, the colour of the shadows and of the
+   highlights, warmth, tint, saturation, contrast, brightness, exposure, and curves.
    - Drag a slider or type a value, -100 to 100; 0 changes nothing. Each negative keeps
      its own.
    - The arrow beside a slider, or a double click on it, resets it; **Reset all
      adjustments** resets all.
+   - **Pick a grey**, then click on something that was grey in the scene: warmth and tint
+     are set to make it grey. Escape stops.
+   - **Soft**, **Standard** and **Hard** set the contrast to -30, 0 and 30.
+   - **Curves**: click to add a point, drag it, double-click it to remove it. **All**
+     acts on the three channels, **Red**, **Green** and **Blue** on one, before **All**.
+     **Straighten this curve** removes its points.
    - **Black and white** removes every colour, whatever the film's cast (a
      black-and-white film come out sepia, say), and saves a grey TIFF. Warmth and tint
      then act like a coloured lens filter, changing how light each scene colour turns
-     out in grey. Saturation is greyed out.
+     out in grey. Saturation and the curves of one channel are greyed out.
 
    ![A positive with its adjustments in use, shown cropped to the frame](images/app-convert-adjust.png)
 
@@ -48,16 +67,16 @@ Pick **Convert** at the top of the window.
    warmed, with a deeper black and brighter mid-tones. **On the screen** is ticked, so
    only the frame shows.*
 
-6. **Crop to the frame.** **On the screen** shows only the frame, as kept; untick it to
+7. **Crop to the frame.** **On the screen** shows only the frame, as kept; untick it to
    redraw or move the frame. **In the saved file**, ticked at first, keeps only the frame
    in the TIFF.
-7. **Save this positive**, or **Save all**, converted on the screen or not. Files go to
+8. **Save this positive**, or **Save all**, converted on the screen or not. Files go to
    the scans' folder, named after the RAW file: `DSCF0012_positive.tif`. Saving again
    replaces the file.
 
-The right-hand panel shows the base, white balance, and black and white points used. It
-warns of a channel clipped in the scan, tones too bright to hold, a thin negative, or
-film holder inside the frame area.
+The right-hand panel shows the base, white balance, black and white points, and the
+layers used ("set" when they were not measured). It warns of a channel clipped in the
+scan, a scan shot far too dark, a thin negative, or film holder inside the frame area.
 
 ## From the command line
 
@@ -74,49 +93,83 @@ rollscan convert DSCF0012.RAF \
   a sprocket hole.
 - `--frame x0,x1,y0,y1`: the frame, without rebate, gaps or holes. Default: the middle
   of the picture.
+- `--layers r,b`: red's and blue's layer contrast as a share of green's. Default:
+  measured on the frame. `--layers-from x0,x1,y0,y1`, given once or more, solves them from
+  areas that were grey in the scene.
 - `--clip-shadows 0.5`, `--clip-highlights 0.001`: percent of the frame clipped to black
   and to white, per channel.
 - `--black r,g,b`, `--white r,g,b`: black and white points by hand, as the command
-  prints them (0 to 1). `--black-at`, `--white-at` take an area of the negative instead.
+  prints them. `--black-at`, `--white-at` take an area of the negative instead.
 - `--base-rgb r,g,b`: a base measured before, as the sensor reads it.
-- `--black-point`, `--white-point`, `--warmth`, `--tint`, `--saturation`,
-  `--brightness`: adjust the positive, -1 to 1; 0 changes nothing.
+- `--black-point`, `--white-point`, `--shadow-warmth`, `--shadow-tint`,
+  `--highlight-warmth`, `--highlight-tint`, `--warmth`, `--tint`, `--saturation`,
+  `--contrast`, `--brightness`, `--exposure`: adjust the positive, -1 to 1; 0 changes
+  nothing.
+- `--grey-at x0,x1,y0,y1`: an area to come out grey: sets warmth and tint.
+- `--curve 0.25:0.2,0.75:0.8`: a curve through points `x:y`, 0 to 1, on the three
+  channels; `--curve-red`, `--curve-green`, `--curve-blue` on one.
+- `--black-and-white`: a grey TIFF.
 
-It prints the base, white balance and both points, so a whole roll can share them.
+It prints the base, white balance, layers and both points, so a whole roll can share
+them.
 
 ## What goes in
 
 The RAW file as the sensor measured it: black level removed, scaled so 1.0 is the
 sensor's ceiling, colours filled in at every pixel (Markesteijn's method, one pass, on
 Fujifilm's X-Trans; the reading library's choice on other sensors). No white balance,
-colour matrix or curve, so a value is proportional to the light through the film.
+colour matrix, colour profile or curve, so a value is proportional to the light through
+the film.
 
 ## The steps
 
 Everything is done channel by channel.
 
-### 1. The film's base, and the white balance it gives
+### 1. The film's base
 
 `base = (Rb, Gb, Bb)` is each channel's median over the bare film, unmoved by dust or a
 scratch there.
 
-A colour negative's orange mask scales every pixel by the same amount per channel,
-exposed or not. A white balance turns the base, and the mask, grey: `wb = Gb / base`,
-green unchanged. `n = wb * value` is the balanced value.
+Every value is divided by it: `t = value / base`, 1 on bare film in every channel. A
+colour negative's orange mask scales every pixel by the same amount per channel, exposed
+or not, so this removes it. It also makes how bright the negative was shot not matter: a
+scan two stops darker gives the same `t`.
 
-### 2. The reciprocal
+The white balance shown, `wb = Gb / base` (green unchanged), is the same thing seen from
+the sensor.
 
-`lin = 1.04 * 0.01 * (1/n - 1/n_sat)`, never below 0.
+### 2. The colour layers
+
+`t' = t ^ (1 / layer)`, with `layer = 1` for green.
+
+Each dye layer of a colour film has its own contrast: on a frame of the X-T5 shot on 120
+film, blue's density range was 1.33 times green's and red's 0.81 times. The levels below
+make the darkest and the brightest tones neutral, but not those between: blue rises
+faster than green and the mid-tones turn blue. Bringing each layer to green's contrast
+makes a grey grey all the way.
+
+`layer` is measured on the frame: the slope of the channel's density over the base
+against green's, a straight line fitted across the frame's film that takes neither
+channel for exact. A flat frame (green's densities spreading less than 0.03) is left at 1.
+From greys picked by hand, the line goes through the base, a grey too:
+`layer = Σ d · d_green / Σ d_green²` over the greys.
+
+Both are held between 0.5 and 2. A black-and-white film measures close to 1.
+
+### 3. The reciprocal
+
+`lin = 1.04 * 0.01 * (1/n - 1/n_sat)`, with `n = 0.124 * t'`, never below 0.
 
 Less light through the film means more from the scene: the positive is the negative's
-reciprocal. `n_sat`, the white balance's largest term, is what a sensor at its ceiling
-reads once balanced, so subtracting `1/n_sat` puts the brightest thing it can see at
-exactly black. No light reads as one sensor step, so nothing divides by zero.
+reciprocal. 0.124 is what the base read in green on the scans the constants were measured
+on, so those convert as they did. `n_sat`, the white balance's largest term, puts a
+sensor at its ceiling at exactly black. No light reads as one sensor step, so nothing
+divides by zero.
 
-`lin` above 1 is held at 1. Far above (10 and more), no film is that dense: it is the
-film holder.
+`lin` is not held at 1: the densest parts of a negative stay apart from each other
+until the levels.
 
-### 3. The encoding
+### 4. The encoding
 
 `e = 1.075 * sqrt(lin) - 0.075`, and `3.8521 * lin` below `lin = 0.01947`, where the two
 meet.
@@ -125,15 +178,15 @@ The square root spreads tones the way the eye tells them apart, so the levels ac
 from shadows to highlights. The straight part near black keeps its noise from being
 stretched.
 
-### 4. Levels, channel by channel
+### 5. Levels, channel by channel
 
 Per channel, `lo` is the value 0.5 % of the frame lies below, `hi` the one 0.001 % lies
-above. Then `w = 0.02 + (e - lo) / (hi - lo) * 0.96`, held between 0 and 1: black and
-white points land just inside black and white, with a little room at both ends.
+above. Then `w = 0.02 + (e - lo) / (hi - lo) * 0.96`: black and white points land just
+inside black and white, with a little room at both ends. What lies past them is held at
+black or white at the end, after the adjustments.
 
-This removes the colour cast: each channel's darkest and brightest tones meet the
-others', so they are neutral, whatever is left of the mask and whatever the scene's
-light.
+This removes the colour cast left at both ends, whatever is left of the mask and whatever
+the scene's light.
 
 They are measured:
 
@@ -143,24 +196,22 @@ They are measured:
 - **On a small copy.** Grain is far stronger than the tones under it, most of all in the
   positive's highlights. The picture is shrunk to 2000 pixels on its long side at most
   (4 times for a 40-megapixel camera), each pixel the mean of those it replaces: tones,
-  not grain. The app shows that copy, so what is saved is what was shown.
+  not grain. The app shows that copy, so what is saved is what was shown. The layers are
+  measured on the same copy.
 - **With almost no highlight clipping.** Dust is opaque, so white and small in the
   positive; 0.001 % gets past it only on a clean frame. On a dusty one the white point
   lands on the dust and the picture comes out dark: clip more highlights.
 
-The base still matters: the white balance sets how much room a channel has before it
-reaches 1. With the wrong one, a channel loses its brightest tones and the others don't.
-
 A black or white point forces that tone neutral. On a sunset or under a forest canopy,
 where nothing was neutral, that removes a colour the scene had.
 
-### 5. Decoding
+### 6. Adjustments and curves
 
-`light = w ^ 1.8`.
+See below. The curves come last, on the values held between 0 and 1.
 
-### 6. Output
+### 7. Decoding and output
 
-The sRGB curve is applied last, and the picture is written on 16 bits a channel.
+`light = w ^ 1.8`, then the sRGB curve, written on 16 bits a channel.
 
 ## Adjusting the positive
 
@@ -172,20 +223,27 @@ before the decoding, in this order:
 |---|---|---|
 | Black point | Moves every channel's black point up into the picture: a deeper black | A quarter of the way to the white point |
 | White point | Moves every channel's white point down into the picture: a brighter white | A quarter of the way to the black point |
+| Shadows: warmth, tint | Moves each channel's black point its own way: warmth lowers red's and raises blue's, tint (magenta) raises green's and lowers the others' | A twentieth of the way, red and blue; tint moves green that far and the others half |
+| Highlights: warmth, tint | The same with the white points | The same |
 | Warmth | Raises each channel to its own power: more red and less blue in the mid-tones | Red's exponent 0.71, blue's 1.41 |
 | Tint | The same between green and the two others: more magenta above 0, more green below | Green's exponent 1.41, the others' 0.84 |
 | Saturation | Moves each pixel away from its own grey, or towards it | Twice as far; -1 is no colour at all |
+| Contrast | An S-curve through mid-grey (18 % light): darker below it, brighter above, or the reverse | The slope at mid-grey doubled, or halved |
 | Brightness | Raises the three channels to one power | Exponent 0.5 |
+| Exposure | Multiplies the light, black included | Two stops: four times the light, or a quarter |
+| Curves | Through the points given, smooth and never overshooting them; a channel's own curve, then the one for all | |
 
-Warmth, tint and brightness are powers between the picture's black and white (the
-levels' two targets), which stay put. So unlike a white balance on the negative, warmth
-and tint don't undo the levels: the levels set the ends, these the middle.
+Warmth, tint, contrast and brightness are powers between the picture's black and white
+(the levels' two targets), which stay put. So unlike a white balance on the negative,
+warmth and tint don't undo the levels: the levels set the ends, these the middle. The
+grey picker solves warmth and tint so that the area picked comes out with its three
+channels equal; the adjustments after them keep a grey grey.
 
 Saturation makes up for the missing camera colour profile, which leaves colours less
 saturated than they were.
 
 In the app, adjustments are per negative and forgotten on quit, like the list. The base,
-frame and clipping are shared by the whole list.
+frame, layers and clipping are shared by the whole list.
 
 ## What goes wrong, and what happens then
 
@@ -194,31 +252,34 @@ frame and clipping are shared by the whole list.
 | Brighter than the sensor's ceiling once balanced | Black |
 | No light at all | Read as one step of the sensor: very bright, never infinite |
 | A channel clipped in the scan | Converted anyway, with a warning: shoot with less exposure |
-| Tones brighter than the positive can hold | Held at white, with a warning past 0.1 % of the frame: shoot with more exposure |
+| The base reads under a sixteenth of the sensor's ceiling | Converted anyway, with a warning: shoot with more exposure, the densest parts will be noisy |
 | The film holder in the frame area | Left out of the levels, with a warning: draw the frame |
-| A thin or flat negative | The measured points of a channel are never closer than 0.05, and the app says so |
-| One colour fills the frame | The levels over-correct: give `--black` and `--white` taken from a neutral frame of the same roll |
+| A thin or flat negative | The measured points of a channel are never closer than 0.05, and the app says so; the layers are left at 1 |
+| One colour fills the frame | The levels over-correct, and the layers measured on it are wrong: give `--black`, `--white` and `--layers` taken from a neutral frame of the same roll, or keep that frame's layers for every negative |
+| A grey picked on bare film | Refused: it says nothing of the layers |
 | Dust and scratches | Left out by the clipping, as long as they cover less than it |
 
 ## Not done
 
 - **The camera's colours.** The positive is in the sensor's colours, written as sRGB,
-  with no camera profile. Greys are grey; colours are undersaturated.
-- **The film's own colours.** Each dye also absorbs outside its band, and each layer has
-  its own contrast, so mid-tones can keep a slight cast the levels don't remove.
+  with no camera matrix or colour profile. Greys are grey; colours are undersaturated.
+- **Each dye's colour beyond its contrast.** Each dye also absorbs outside its band;
+  the layers' contrasts are evened out, not that.
 - **Sharpening, noise reduction and lens corrections.**
 
 ## Where the numbers come from
 
-The constants (1.04, the encoding, 1.8, the two targets, the two clippings) come from
-converting real negatives shot with a Fujifilm X-T5. The method doesn't depend on the
-camera, but 1.04 and the clippings may suit another a little less. The clippings are
-settings.
+The constants (1.04, 0.124, the encoding, 1.8, the two targets, the two clippings) come
+from converting real negatives shot with a Fujifilm X-T5. The method doesn't depend on the
+camera, but 1.04 and the clippings may suit another a little less. The clippings and the
+layers are settings.
 
 ## Checking it
 
 - `cargo test negative` converts synthetic step wedges with an orange base: a grey film
-  stays grey from the black target to the white, the levels come from the frame, and
-  dust and the holder don't move them.
+  and a colour film whose three layers have different contrasts both come out grey at
+  every step, the same negative shot two stops darker gives the same positive, its
+  densest steps stay apart, the layers are measured or solved from greys, the levels come
+  from the frame, and dust and the holder don't move them.
 - On real film: convert a shot of a grey card or step wedge, and check it is grey with
   every step told apart.
