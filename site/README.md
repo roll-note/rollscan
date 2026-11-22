@@ -17,7 +17,7 @@ the two never disagree.
 | The assembled scanner in 3D   | [`public/models/`](public/models/), made from the CAD script (see below)                                       |
 | The frame sizes               | `FORMATS` in `src/formats.rs`                                                                                  |
 | What has been proven          | The "Status" table in `README.md`                                                                              |
-| What you need, platforms      | The tables in `docs/build-guide.md` and `docs/installation.md`                                                 |
+| Platforms and their status    | The table in `docs/installation.md`                                                                            |
 | Colours and fonts             | The app's own `ui/tokens.css` and `ui/fonts/`                                                                  |
 | Downloads, changelog, roadmap | Forgejo's API: releases and open issues, read at build time                                                    |
 
@@ -29,7 +29,7 @@ goes to that file on Forgejo. The build stops, naming the file, when:
 - a `docs/*.md` is not listed in `scripts/docs-map.mjs` (add it to a group there);
 - a link or a picture in the docs points to a file that does not exist;
 - a table the website reads (`README.md` "Status", `hardware/README.md` "What to print",
-  the build guide's "What you need") can no longer be found, or an STL file is not in
+  `docs/installation.md` "Platform") can no longer be found, or an STL file is not in
   "What to print".
 
 So writing the docs does not change: edit them in `docs/`, as Markdown that reads well on

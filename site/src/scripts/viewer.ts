@@ -1,5 +1,5 @@
 // A 3D view of a printed part (STL) or of the assembled scanner (glTF): drag to turn it,
-// scroll or pinch to zoom. three.js is only downloaded when a view is about to be seen,
+// Ctrl + scroll or pinch to zoom. three.js is only downloaded when a view is about to be seen,
 // and the view only draws when something moves.
 import {
 	AmbientLight,
@@ -53,6 +53,19 @@ export function createViewer(host: HTMLElement): Viewer {
 	const controls = new OrbitControls(camera, canvas);
 	controls.enableDamping = true;
 	controls.enablePan = false;
+	// The page must still scroll over the view. A plain wheel scrolls the page: it zooms only
+	// with Ctrl or Cmd held (a trackpad pinch sends Ctrl too). The listener runs before
+	// OrbitControls', on the way down to the canvas, and stops the wheel reaching it.
+	host.addEventListener(
+		'wheel',
+		(e) => {
+			if (!e.ctrlKey && !e.metaKey) e.stopPropagation();
+		},
+		{ capture: true },
+	);
+	// A one-finger vertical swipe scrolls the page; a sideways drag still turns the model and
+	// two fingers still zoom. OrbitControls sets "none" on the canvas, which would trap it.
+	canvas.style.touchAction = 'pan-y';
 
 	let model: Object3D | undefined;
 	let grid: GridHelper | undefined;

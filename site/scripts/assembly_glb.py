@@ -7,7 +7,8 @@ Run from the repository root after changing hardware/cad/film_scanner_parts.py:
 
 Writes site/public/models/assembly_35mm.glb and assembly_120.glb. The parts are the
 same as in hardware/step/assembly_*.step, coloured like the renders in hardware/images/:
-grey for the universal base, teal for the insert, blue for the frame and the roller.
+grey for the universal base, teal for the insert, blue for the frame, the roller and the
+120 leaf springs.
 """
 import os
 import sys
@@ -24,6 +25,7 @@ COLOURS = {
     "insert": (0.13, 0.55, 0.55),
     "frame": (0.20, 0.33, 0.70),
     "roller": (0.20, 0.33, 0.70),
+    "leaf": (0.20, 0.33, 0.70),
 }
 
 out = os.path.join(ROOT, "site", "public", "models")
