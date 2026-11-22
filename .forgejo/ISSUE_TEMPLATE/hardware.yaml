@@ -1,0 +1,67 @@
+name: A printed part is wrong
+about: A part doesn't fit, breaks, or doesn't hold or move the film as it should.
+labels:
+  - Kind/Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports from real prints are the most useful thing right now, especially for the 120 parts. The [build guide](https://scan.roll-note.com/docs/build-guide/) says how the parts go together.
+  - type: dropdown
+    id: part
+    attributes:
+      label: Which part
+      multiple: true
+      options:
+        - deck
+        - leg
+        - insert_35mm
+        - roller_35mm
+        - frame_35mm_standard
+        - frame_35mm_panoramic
+        - insert_120
+        - roller_120
+        - frame_120_6x45
+        - frame_120_6x6
+        - frame_120_6x7
+        - frame_120_6x9
+        - Several, or the whole assembly
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What's wrong
+      description: What you expected the part to do, and what it does.
+    validations:
+      required: true
+  - type: input
+    id: printer
+    attributes:
+      label: Printer
+      placeholder: Bambu Lab P1S, 0.4 mm nozzle
+    validations:
+      required: true
+  - type: input
+    id: filament
+    attributes:
+      label: Filament
+      placeholder: Black PETG
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Print settings
+      description: Layer height, infill, supports, orientation on the plate, anything you changed.
+  - type: input
+    id: commit
+    attributes:
+      label: Where the files came from
+      description: The release, or the commit of the STL files you printed.
+      placeholder: "0.9.0"
+  - type: textarea
+    id: pictures
+    attributes:
+      label: Photos
+      description: The part on its own, and in place with the film if that's where it goes wrong. Drag them here.

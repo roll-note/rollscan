@@ -35,6 +35,11 @@ export function watchedFiles() {
 	return [...DOC_PAGES.map((p) => path.join(REPO, p.source)), path.join(REPO, 'README.md')];
 }
 
+/** The repository folders whose files the site reads directly: pictures and STL files. */
+export function watchedFolders() {
+	return ['docs/images', 'hardware/images', 'hardware/stl'].map((dir) => path.join(REPO, dir));
+}
+
 export function sync() {
 	checkEveryDocIsListed();
 

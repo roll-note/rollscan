@@ -133,12 +133,6 @@ export function parts(): Part[] {
 	return out;
 }
 
-/** A table of the build guide's "What you need", by its heading ("Electronics", "Camera side"). */
-export function whatYouNeed(heading: string): string[][] {
-	const file = 'docs/build-guide.md';
-	return tableAfter(file, read(file), new RegExp(`^### ${heading}`)).map((row) => row.map(plain));
-}
-
 /** docs/installation.md: what to install on each system, and how far it has been tried. */
 export function platforms(): { platform: string; install: string; status: string }[] {
 	const file = 'docs/installation.md';

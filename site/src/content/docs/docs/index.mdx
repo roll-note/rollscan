@@ -6,11 +6,7 @@ editUrl: false
 
 import { LinkCard, CardGrid } from '@astrojs/starlight/components';
 
-Everything here is the repository's own documentation, the same files you read on Forgejo.
-New to Rollscan? Read the build guide from top to bottom: it goes from a pile of parts to a
-first scanned roll, and points to the other pages when they are needed.
-
-Press <kbd>Ctrl</kbd> <kbd>K</kbd> (or <kbd>/</kbd>) to search every page.
+New to Rollscan? Start with the [build guide](/docs/build-guide/): it goes from a pile of parts to a first scanned roll.
 
 ## Build it
 
@@ -18,17 +14,22 @@ Press <kbd>Ctrl</kbd> <kbd>K</kbd> (or <kbd>/</kbd>) to search every page.
 	<LinkCard
 		title="Build guide"
 		href="/docs/build-guide/"
-		description="Parts, printing, assembly, wiring, flashing, camera setup, calibration and a first scan."
+		description="Parts, printing, wiring, calibration and a first scan."
+	/>
+	<LinkCard
+		title="Installing the software"
+		href="/docs/installation/"
+		description="The app on Linux, Windows and macOS, or from source."
 	/>
 	<LinkCard
 		title="Printed parts"
 		href="/docs/printed-parts/"
-		description="Which STL files to print for each film, how to print them, and how to change the design."
+		description="Which STL files to print for each film, and how."
 	/>
 	<LinkCard
 		title="Parts in 3D"
 		href="/hardware/"
-		description="Turn every part and the assembled scanner in your browser, and download the files."
+		description="Every part in your browser, with its files."
 	/>
 </CardGrid>
 
@@ -36,39 +37,39 @@ Press <kbd>Ctrl</kbd> <kbd>K</kbd> (or <kbd>/</kbd>) to search every page.
 
 <CardGrid>
 	<LinkCard
-		title="Installing the software"
-		href="/docs/installation/"
-		description="The app on Debian and Ubuntu, other Linux, macOS and Windows, or built from source."
-	/>
-	<LinkCard
 		title="Using the app"
 		href="/docs/using-the-app/"
 		description="The window, then a first roll, step by step."
 	/>
 	<LinkCard
-		title="Turning a negative into a positive"
+		title="Negative to positive"
 		href="/docs/negative-conversion/"
-		description="The Convert tab and the rollscan convert command, and what they do to the RAW file."
+		description="The Convert tab and the rollscan convert command."
+	/>
+	<LinkCard
+		title="From the command line"
+		href="/docs/installation/#from-the-command-line"
+		description="Everything the buttons do, as the rollscan command."
 	/>
 	<LinkCard
 		title="Troubleshooting"
 		href="/docs/troubleshooting/"
-		description="The transport, the camera, the detection and the app, problem by problem."
+		description="Transport, camera, detection and app problems, one by one."
 	/>
 </CardGrid>
 
-## How it works
+## Under the hood
 
 <CardGrid>
 	<LinkCard
 		title="How it works"
 		href="/docs/how-it-works/"
-		description="The film transport, finding the frame, centering, and the safety nets."
+		description="Film transport, finding the frame, centering, safety nets."
 	/>
 	<LinkCard
 		title="Frame detection, in depth"
 		href="/docs/frame-detection/"
-		description="From a photo to an offset in motor steps, with figures."
+		description="From a photo to an offset in motor steps."
 	/>
 </CardGrid>
 
@@ -78,11 +79,11 @@ Press <kbd>Ctrl</kbd> <kbd>K</kbd> (or <kbd>/</kbd>) to search every page.
 	<LinkCard
 		title="Status and roadmap"
 		href="/status/"
-		description="What has been run on the real scanner, what has not, and what is planned."
+		description="What runs on the real scanner, and what is planned."
 	/>
 	<LinkCard
 		title="Contributing"
 		href="/docs/contributing/"
-		description="Reports from real builds, development, and changing the printed parts."
+		description="Build reports, development, and changing the printed parts."
 	/>
 </CardGrid>

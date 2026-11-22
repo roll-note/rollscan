@@ -5,17 +5,26 @@
 @import '../../../ui/tokens.css';
 
 :root {
-	--text-3xl: 2.75rem;
-	--text-display: clamp(2.5rem, 4.5vw + 1rem, 4.5rem);
+	--text-3xl: 2.5rem;
+	--text-display: clamp(2.5rem, 3.5vw + 1rem, 4rem);
 
 	--space-2xl: 4.5rem;
 	--space-3xl: 7rem;
 
-	--measure: 40rem;
+	--measure: 38rem;
 	--page-w: 72rem;
+
+	/* the header, the same on every page (components/SiteHeader.astro) */
 	--nav-h: 4rem;
+	--nav-pad-x: 1rem;
+	--nav-pad-y: 0.5rem;
 
 	/* the 3D views: the parts on a dark stage, coloured like the renders in hardware/images */
 	--color-stage: #0d0d0d;
 	--color-stage-grid: #1f1f1f;
+}
+@media (min-width: 50rem) {
+	:root {
+		--nav-pad-x: 1.5rem;
+	}
 }

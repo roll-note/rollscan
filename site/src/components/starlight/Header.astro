@@ -1,0 +1,9 @@
+---
+// The docs use the site's own header (SiteHeader.astro), so every page has the same one.
+// Pages without a sidebar (the 404) have no Starlight menu button: the header brings its own.
+import SiteHeader from '../SiteHeader.astro';
+
+const { hasSidebar } = Astro.locals.starlightRoute;
+---
+
+<SiteHeader menu={!hasSidebar} />

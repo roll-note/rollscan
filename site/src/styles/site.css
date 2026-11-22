@@ -1,10 +1,13 @@
 /* Hallmark · genre: modern-minimal · macrostructure: Narrative Workflow · theme: custom (the app's tokens)
  * vibe: "soft, utilitarian, neutral darkroom grey" · paper #111111 · accent #3b82f6 · Geist + Geist Mono
- * axes: dark / grotesk-sans / cool · enrichment: E-3D the scanner's own CAD model (three.js, Tier D)
- * nav: N13 inline search pill · footer: Ft2 inline single line
- * Hallmark · pre-emit critique: P4 H4 E4 S5 R4 V4
+ * axes: dark / grotesk-sans / neutral · enrichment: E-3D the scanner's own CAD model (three.js, Tier D)
+ * nav: one header on every page (components/SiteHeader.astro) · footer: Ft2 inline single line
+ *
+ * The base of the pages outside Starlight (the home page). The docs get theirs from
+ * Starlight, dressed in the same tokens by starlight.css.
  */
 @import './tokens.css';
+@import './shared.css';
 
 *,
 *::before,
@@ -40,13 +43,15 @@ h3 {
 	color: var(--color-ink);
 	font-weight: 600;
 	letter-spacing: -0.02em;
-	line-height: 1.1;
+	line-height: 1.15;
 	font-style: normal;
 	overflow-wrap: anywhere;
 	min-width: 0;
+	text-wrap: balance;
 }
 p {
 	margin: 0;
+	text-wrap: pretty;
 }
 a {
 	color: var(--color-accent-hi);
@@ -57,10 +62,6 @@ code,
 kbd {
 	font-family: var(--font-mono);
 	font-size: 0.9em;
-}
-:focus-visible {
-	outline: 2px solid var(--color-focus);
-	outline-offset: 2px;
 }
 .sr-only {
 	position: absolute;
@@ -81,44 +82,6 @@ kbd {
 	}
 }
 
-/* ------------------------------------------------------------------ buttons */
-.btn {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	gap: var(--space-2xs);
-	min-height: var(--control-h);
-	padding: 0 var(--space-md);
-	border: 1px solid transparent;
-	border-radius: var(--radius-pill);
-	font: 600 var(--text-md) / 1 var(--font-body);
-	text-decoration: none;
-	white-space: nowrap;
-	cursor: pointer;
-	transition:
-		background-color var(--dur-short) var(--ease-out),
-		border-color var(--dur-short) var(--ease-out),
-		color var(--dur-short) var(--ease-out);
-}
-.btn:active {
-	transform: translateY(1px);
-}
-.btn--accent {
-	background: var(--color-accent);
-	color: var(--color-accent-ink);
-}
-.btn--accent:hover {
-	background: var(--color-accent-hi);
-}
-.btn--ghost {
-	border-color: var(--color-rule);
-	color: var(--color-ink);
-}
-.btn--ghost:hover {
-	border-color: var(--color-muted);
-	background: var(--color-paper-2);
-}
-
 /* ------------------------------------------------------------------ figures */
 .shot {
 	margin: 0;
@@ -133,13 +96,4 @@ kbd {
 }
 .shot--light {
 	background: var(--color-ink);
-}
-
-@media (prefers-reduced-motion: reduce) {
-	*,
-	*::before,
-	*::after {
-		transition-duration: 1ms !important;
-		animation-duration: 1ms !important;
-	}
 }

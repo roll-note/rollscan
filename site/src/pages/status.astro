@@ -9,9 +9,19 @@ const rows = status();
 const issues = await openIssues();
 const kind = (labels: string[]) => labels.find((l) => l.startsWith('Kind/'))?.slice(5) ?? 'Other';
 const priority = (labels: string[]) => labels.find((l) => l.startsWith('Priority/'))?.slice(9);
-const kinds = [...new Set(issues.map((i) => kind(i.labels)))].sort();
+/** What someone using the scanner looks for first comes first; a kind not listed goes last. */
+const order = ['Feature', 'Enhancement', 'Bug', 'Security', 'Documentation', 'Testing'];
+const rank = (k: string) => (order.includes(k) ? order.indexOf(k) : order.length);
+const kinds = [...new Set(issues.map((i) => kind(i.labels)))].sort(
+	(a, b) => rank(a) - rank(b) || a.localeCompare(b),
+);
+const kindName: Record<string, string> = {
+	Feature: 'Features',
+	Enhancement: 'Improvements',
+	Bug: 'Bugs',
+};
 const proofLabel = {
-	proven: 'Run on real hardware',
+	proven: 'Proven',
 	partial: 'Partly proven',
 	unproven: 'Not proven yet',
 };
@@ -29,8 +39,8 @@ const proofLabel = {
 	]}
 >
 	<p>
-		Rollscan is a working prototype, shared early. This page is built from the repository’s README
-		and its open issues, so it says the same as they do.
+		Rollscan is a working prototype: this page shows what has run on the real scanner and what is
+		planned.
 	</p>
 
 	<h2 id="status">What has been proven</h2>
@@ -38,16 +48,18 @@ const proofLabel = {
 		<table>
 			<thead>
 				<tr>
-					<th scope="col">Part</th>
 					<th scope="col">Status</th>
+					<th scope="col">Part</th>
 				</tr>
 			</thead>
 			<tbody>
 				{rows.map((r) => (
 					<tr>
-						<th scope="row">{r.part}</th>
-						<td>
+						<td class="mark">
 							<span class:list={['proof', `proof--${r.proof}`]}>{proofLabel[r.proof]}</span>
+						</td>
+						<td>
+							<span class="part">{r.part}</span>
 							<span class="detail">{r.status}</span>
 						</td>
 					</tr>
@@ -58,12 +70,12 @@ const proofLabel = {
 
 	<h2 id="roadmap">Roadmap</h2>
 	<p>
-		The open issues on Forgejo: what is planned, or known to be missing. Comment on one if it
-		matters to you, or <a href={`${REPO_URL}/issues/new`}>open a new one</a>.
+		The open issues on Forgejo. Comment on one that matters to you, or{' '}
+		<a href={`${REPO_URL}/issues/new`}>open a new one</a>.
 	</p>
 	{kinds.map((k) => (
 		<>
-			<h3>{k}</h3>
+			<h3>{kindName[k] ?? k}</h3>
 			<ul class="issues not-content">
 				{issues
 					.filter((i) => kind(i.labels) === k)
@@ -71,7 +83,7 @@ const proofLabel = {
 						<li>
 							<a href={i.url}>
 								<span class="num">#{i.number}</span>
-								<span>{i.title}</span>
+								<span class="title">{i.title}</span>
 								{priority(i.labels) && <span class="prio">{priority(i.labels)} priority</span>}
 							</a>
 						</li>
@@ -105,77 +117,93 @@ const proofLabel = {
 		color: var(--color-muted);
 		font-weight: 500;
 	}
-	tbody th {
-		width: 38%;
-		color: var(--color-ink);
-		font-weight: 500;
-	}
 	tbody tr:last-child > * {
 		border-bottom: 0;
 	}
-	.proof {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-3xs);
-		margin-bottom: var(--space-3xs);
-		font-weight: 600;
+	.mark {
+		width: 1%;
 		white-space: nowrap;
 	}
-	.proof::before {
-		font-family: var(--font-mono);
-	}
-	.proof--proven {
-		color: var(--color-ok);
-	}
-	.proof--proven::before {
-		content: '✓' / '';
-	}
-	.proof--partial {
-		color: var(--color-warn);
-	}
-	.proof--partial::before {
-		content: '◐' / '';
-	}
-	.proof--unproven {
-		color: var(--color-muted);
-	}
-	.proof--unproven::before {
-		content: '○' / '';
+	.part {
+		display: block;
+		color: var(--color-ink);
+		font-weight: 500;
 	}
 	.detail {
 		display: block;
-		color: var(--color-ink-2);
+		margin-top: var(--space-3xs);
+		color: var(--color-muted);
+	}
+	/* Narrow screens: the mark above the part, so the part keeps the whole width. */
+	@media (max-width: 30rem) {
+		thead {
+			display: none;
+		}
+		tbody tr {
+			display: block;
+			padding: var(--space-xs) var(--space-sm);
+			border-bottom: 1px solid var(--color-rule-2);
+		}
+		tbody tr:last-child {
+			border-bottom: 0;
+		}
+		tbody td {
+			display: block;
+			width: auto;
+			padding: 0;
+			border: 0;
+		}
+		.mark {
+			margin-bottom: var(--space-3xs);
+		}
 	}
 	.issues {
-		display: grid;
-		gap: var(--space-2xs);
 		margin: var(--space-xs) 0 0;
 		padding: 0;
+		border: 1px solid var(--color-paper-4);
+		border-radius: var(--radius-lg);
 		list-style: none;
+		overflow: hidden;
+	}
+	.issues li + li {
+		border-top: 1px solid var(--color-rule-2);
 	}
 	.issues a {
-		display: flex;
-		flex-wrap: wrap;
+		display: grid;
+		grid-template-columns: 2.5em minmax(0, 1fr) auto;
 		align-items: baseline;
-		gap: var(--space-2xs) var(--space-sm);
+		gap: var(--space-3xs) var(--space-sm);
+		min-height: var(--control-h);
 		padding: var(--space-xs) var(--space-sm);
-		border: 1px solid var(--color-paper-4);
-		border-radius: var(--radius-md);
-		background: var(--color-paper-2);
 		color: var(--color-ink);
 		text-decoration: none;
 	}
 	.issues a:hover {
-		border-color: var(--color-rule);
+		background: var(--color-paper-2);
+	}
+	.issues a:hover .title {
+		text-decoration: underline;
+		text-underline-offset: 0.2em;
+	}
+	.issues a:focus-visible {
+		outline-offset: -2px;
 	}
 	.num {
 		color: var(--color-muted);
-		font-family: var(--font-mono);
 		font-size: var(--text-sm);
+		font-variant-numeric: tabular-nums;
 	}
 	.prio {
-		margin-left: auto;
 		color: var(--color-muted);
-		font-size: var(--text-xs);
+		font-size: var(--text-sm);
+	}
+	/* Narrow screens: the priority under the title, so the title keeps the width. */
+	@media (max-width: 30rem) {
+		.issues a {
+			grid-template-columns: 2.5em minmax(0, 1fr);
+		}
+		.prio {
+			grid-column: 2;
+		}
 	}
 </style>

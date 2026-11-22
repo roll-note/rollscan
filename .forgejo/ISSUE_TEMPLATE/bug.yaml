@@ -1,0 +1,91 @@
+name: Something doesn't work
+about: The app, the camera, the Arduino or finding the frames doesn't do what it should.
+labels:
+  - Kind/Bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report it. [Troubleshooting](https://scan.roll-note.com/docs/troubleshooting/) may already have the answer.
+
+        A printed part that doesn't fit or breaks has its own form: **A printed part is wrong**.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, and what you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen again
+      placeholder: |
+        1. Open the app
+        2. Press Calibrate
+        3. ...
+  - type: input
+    id: version
+    attributes:
+      label: Rollscan version
+      description: The release you downloaded, or the commit if you built it yourself.
+      placeholder: "0.9.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options:
+        - Linux
+        - Windows
+        - macOS
+    validations:
+      required: true
+  - type: input
+    id: os-version
+    attributes:
+      label: Which version of it
+      placeholder: Arch Linux, Windows 11, macOS 15...
+  - type: input
+    id: camera
+    attributes:
+      label: Camera and lens
+      placeholder: Fujifilm X-T5, 60mm macro
+  - type: dropdown
+    id: format
+    attributes:
+      label: Film format
+      options:
+        - 35mm
+        - 35mm panoramic
+        - 120 6x4.5
+        - 120 6x6
+        - 120 6x7
+        - 120 6x9
+        - Not about the film
+  - type: input
+    id: film
+    attributes:
+      label: Film
+      description: The stock, and whether it is a colour negative, a black and white negative or a slide.
+      placeholder: Kodak Portra 400, colour negative
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: |
+        The **Activity** log, or the app's log file: `~/.local/state/rollscan/app.log` on Linux, `~/Library/Logs/rollscan.log` on macOS, `%APPDATA%\rollscan\app.log` on Windows.
+      render: text
+  - type: textarea
+    id: pictures
+    attributes:
+      label: Pictures
+      description: |
+        Screenshots, a photo of the setup or, when frames aren't found, the `preview.png` that `rollscan preview` saved. Drag them here.
