@@ -161,6 +161,9 @@ enum Command {
         /// filter on the lens would
         #[arg(long)]
         black_and_white: bool,
+        /// turn the saved positive clockwise, in degrees: 90, 180 or 270
+        #[arg(long, value_parser = quarter_turns, default_value = "0")]
+        rotate: u8,
         /// an area of the negative to show as black: x0,x1,y0,y1
         #[arg(long, value_parser = area)]
         black_at: Option<negative::Area>,
@@ -243,6 +246,17 @@ fn curve(text: &str) -> std::result::Result<Curve, String> {
         return Err(what.into());
     }
     Ok(points)
+}
+
+/// Degrees clockwise, as quarter turns.
+fn quarter_turns(text: &str) -> std::result::Result<u8, String> {
+    match text.trim() {
+        "0" => Ok(0),
+        "90" => Ok(1),
+        "180" => Ok(2),
+        "270" => Ok(3),
+        _ => Err("give 90, 180 or 270".into()),
+    }
 }
 
 /// What the commands reach the outside world through, so tests can stand in for it.
@@ -538,6 +552,7 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         curve_green,
         curve_blue,
         black_and_white,
+        rotate,
     } = command
     else {
         unreachable!("only called for convert")
@@ -606,7 +621,10 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         options.adjust.tint = tint;
         writeln!(cli.out, "Grey picked: warmth {warmth:.3}, tint {tint:.3}")?;
     }
-    let (positive, report) = negative::convert(&img, &options)?;
+    let (mut positive, report) = negative::convert(&img, &options)?;
+    if *rotate != 0 {
+        positive = positive.oriented(None, *rotate);
+    }
     let out = out.clone().unwrap_or_else(|| path.with_extension("tif"));
     positive.save(&out)?;
     let [r, g, b] = report.base;
@@ -788,6 +806,7 @@ mod tests {
             "--curve-blue=0:0.05,0.5:0.45,1:1",
             "--layers=0.8,1.3",
             "--black-and-white",
+            "--rotate=90",
         ];
         assert_eq!(run(&rig, &dir.join("c.json"), &adjusted, "").0, 1);
         let greys = [
@@ -812,6 +831,7 @@ mod tests {
             &["convert", "a.raf", "--layers", "0,1.2"],
             &["convert", "a.raf", "--layers=0.8,1.2", "--layers-from=1,2,3,4"],
             &["convert", "a.raf", "--warmth=0.2", "--grey-at=1,2,3,4"],
+            &["convert", "a.raf", "--rotate", "45"],
             &[
                 "convert",
                 "a.raf",

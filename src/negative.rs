@@ -950,6 +950,50 @@ impl Positive {
         self.write_tiff(&mut file)?;
         Ok(file.flush()?)
     }
+
+    /// The part of the picture inside `area` (all of it for `None`), turned `quarters`
+    /// quarter turns clockwise: made in one pass, the crop taken in the picture as it was.
+    pub fn oriented(&self, area: Option<Area>, quarters: u8) -> Positive {
+        let (x0, x1, y0, y1) = area.unwrap_or((0, self.w, 0, self.h));
+        let (x1, y1) = (x1.min(self.w), y1.min(self.h));
+        let (x0, y0) = (x0.min(x1), y0.min(y1));
+        let (w, h) = (x1 - x0, y1 - y0);
+        let quarters = quarters % 4;
+        let row = |y: usize| &self.px[((y0 + y) * self.w + x0) * 3..((y0 + y) * self.w + x1) * 3];
+        let mut px = Vec::with_capacity(w * h * 3);
+        let (w, h) = match quarters {
+            0 => {
+                (0..h).for_each(|y| px.extend_from_slice(row(y)));
+                (w, h)
+            }
+            2 => {
+                for y in (0..h).rev() {
+                    px.extend(row(y).as_chunks::<3>().0.iter().rev().flatten());
+                }
+                (w, h)
+            }
+            // a quarter clockwise: each new row is a column read upwards; anticlockwise,
+            // the columns from the right, read downwards
+            _ => {
+                for x in 0..w {
+                    let x = if quarters == 1 { x } else { w - 1 - x };
+                    let pick = |y: usize| &self.px[((y0 + y) * self.w + x0 + x) * 3..][..3];
+                    if quarters == 1 {
+                        (0..h).rev().for_each(|y| px.extend_from_slice(pick(y)));
+                    } else {
+                        (0..h).for_each(|y| px.extend_from_slice(pick(y)));
+                    }
+                }
+                (h, w)
+            }
+        };
+        Positive {
+            w,
+            h,
+            px,
+            grey: self.grey,
+        }
+    }
 }
 
 /// Everything a conversion settles before it touches a pixel: the film, the levels as
@@ -1963,6 +2007,29 @@ mod tests {
             last = g;
         }
         assert!((last as f32 - written(TARGET.1)).abs() < 300.0, "{last}");
+    }
+
+    #[test]
+    fn a_positive_turns_a_quarter_at_a_time_with_or_without_its_crop() {
+        // 3 x 2 pixels, each grey at its own number: 0 1 2 / 3 4 5
+        let picture = Positive {
+            w: 3,
+            h: 2,
+            px: (0..6u16).flat_map(|k| [k; 3]).collect(),
+            grey: false,
+        };
+        let numbers = |p: &Positive| -> (usize, usize, Vec<u16>) {
+            (p.w, p.h, p.px.iter().step_by(3).copied().collect())
+        };
+        assert_eq!(numbers(&picture.oriented(None, 0)), (3, 2, vec![0, 1, 2, 3, 4, 5]));
+        // clockwise: the left column, read upwards, becomes the top row
+        assert_eq!(numbers(&picture.oriented(None, 1)), (2, 3, vec![3, 0, 4, 1, 5, 2]));
+        assert_eq!(numbers(&picture.oriented(None, 2)), (3, 2, vec![5, 4, 3, 2, 1, 0]));
+        assert_eq!(numbers(&picture.oriented(None, 3)), (2, 3, vec![2, 5, 1, 4, 0, 3]));
+        assert_eq!(picture.oriented(None, 4), picture);
+        // the crop is taken first, in the picture as it was
+        assert_eq!(numbers(&picture.oriented(Some((1, 3, 0, 2)), 0)), (2, 2, vec![1, 2, 4, 5]));
+        assert_eq!(numbers(&picture.oriented(Some((1, 3, 0, 2)), 1)), (2, 2, vec![4, 1, 5, 2]));
     }
 
     #[test]

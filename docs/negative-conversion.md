@@ -71,7 +71,10 @@ Pick **Convert** at the top of the window.
 7. **Crop to the frame.** **On the screen** shows only the frame, as kept; untick it to
    redraw or move the frame. **In the saved file**, ticked at first, keeps only the frame
    in the TIFF.
-8. **Save this positive**, or **Save all**, converted on the screen or not. Files go to
+8. **Rotate**: **Left** and **Right** turn the negative shown a quarter turn, on the
+   screen and in the saved file, after the crop. Each negative keeps its own, and what is
+   drawn on it turns with it.
+9. **Save this positive**, or **Save all**, converted on the screen or not. Files go to
    the scans' folder, named after the RAW file: `DSCF0012_positive.tif`. Saving again
    replaces the file.
 
@@ -111,6 +114,7 @@ rollscan convert DSCF0012.RAF \
   flat before its first point and after its last; `--curve-red`, `--curve-green`,
   `--curve-blue` on one.
 - `--black-and-white`: a grey TIFF.
+- `--rotate 90`: turn the saved positive clockwise, 90, 180 or 270 degrees.
 
 It prints the base, white balance, layers and both points, so a whole roll can share
 them.

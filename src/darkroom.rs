@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::negative::{self, Area, Linear, Options, Positive, Report};
+use crate::negative::{self, Area, Linear, Options, Report};
 use crate::operations::Rgb;
 use crate::{Error, Result};
 
@@ -33,6 +33,10 @@ pub struct Recipe {
     /// Keep only the frame in the saved file.
     #[serde(default)]
     pub crop: bool,
+    /// Quarter turns clockwise of the saved file, after the crop. The page turns what it
+    /// shows itself, so the preview is never turned.
+    #[serde(default)]
+    pub rotate: u8,
     /// What is changed on this negative's positive.
     #[serde(default)]
     pub adjust: negative::Adjust,
@@ -285,8 +289,9 @@ impl Darkroom {
         // what is saved is what was shown
         let options = recipe.options(1, scale, &picture);
         let (mut positive, report) = negative::convert(&picture, &options)?;
-        if let (true, Some(frame)) = (recipe.crop, options.frame) {
-            positive = positive.cropped(frame);
+        let crop = if recipe.crop { options.frame } else { None };
+        if crop.is_some() || !recipe.rotate.is_multiple_of(4) {
+            positive = positive.oriented(crop, recipe.rotate);
         }
         std::fs::create_dir_all(folder)?;
         let stem = Path::new(&name)
@@ -307,24 +312,6 @@ impl Darkroom {
 impl Drop for Darkroom {
     fn drop(&mut self) {
         let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
-impl Positive {
-    /// The part of the picture inside `area`.
-    pub fn cropped(&self, (x0, x1, y0, y1): Area) -> Positive {
-        let (x1, y1) = (x1.min(self.w), y1.min(self.h));
-        let (x0, y0) = (x0.min(x1), y0.min(y1));
-        let mut px = Vec::with_capacity((x1 - x0) * (y1 - y0) * 3);
-        for y in y0..y1 {
-            px.extend_from_slice(&self.px[(y * self.w + x0) * 3..(y * self.w + x1) * 3]);
-        }
-        Positive {
-            w: x1 - x0,
-            h: y1 - y0,
-            px,
-            grey: self.grey,
-        }
     }
 }
 
@@ -571,6 +558,17 @@ mod tests {
             );
             assert!((a - b).abs() < 0.01, "{a} saved, {b} seen");
         }
+        // turned a quarter, after the crop: the frame stands up
+        let turned: Recipe = serde_json::from_value(json!({
+            "base_area": [40, 360, 100, 1900], "frame": [400, 4000, 0, 2000],
+            "crop": true, "rotate": 1,
+        }))
+        .unwrap();
+        let saved = room.save(1, &turned, &out).unwrap();
+        assert_eq!(
+            (saved["w"].as_u64(), saved["h"].as_u64()),
+            (Some(2000), Some(3600))
+        );
         drop(room);
         assert!(!dir.join("in").exists());
         let _ = std::fs::remove_dir_all(&dir);

@@ -840,6 +840,7 @@ const room = {
   picking: false,  // the next click on the picture picks a grey for the mid-tones
   converted: new Set(), // the ids of the negatives shown as positives: the others as shot
   cropView: false, // show only the frame, when there is one
+  turns: new Map(), // quarter turns clockwise each negative is shown and saved with: id -> 1..3
   adjust: new Map(), // what is changed on each negative's positive: id -> { black, white, ..., black_and_white, curves }
   picture: null,   // what is shown of the current negative
   report: null,    // what its conversion found, when it is shown converted
@@ -892,6 +893,7 @@ function recipeFor(id) {
   if (room.base && room.base.from === id) recipe.base_area = room.base.area;
   else if (room.base && room.base.rgb) recipe.base = room.base.rgb;
   if (room.layers) recipe.layers = room.layers.rgb;
+  if (turnsOf(id)) recipe.rotate = turnsOf(id);
   // the sliders run from -100 to 100, the conversion counts from -1 to 1; the curves and
   // black and white go as they are
   if (room.adjust.has(id)) {
@@ -900,6 +902,9 @@ function recipeFor(id) {
   }
   return recipe;
 }
+
+// quarter turns clockwise the negative is shown and saved with
+const turnsOf = (id) => room.turns.get(id) || 0;
 
 function drawPositive() {
   const canvas = $("positive");
@@ -917,11 +922,19 @@ function drawPositive() {
     ? [Math.floor(room.frame[0] * scale), Math.floor(room.frame[2] * scale),
       Math.max(1, Math.round((room.frame[1] - room.frame[0]) * scale)), Math.max(1, Math.round((room.frame[3] - room.frame[2]) * scale))]
     : [0, 0, picture.width, picture.height];
-  if (canvas.width !== sw || canvas.height !== sh) {
-    canvas.width = sw;
-    canvas.height = sh;
+  // turned, the canvas is as wide as the picture is high
+  const turns = turnsOf(negative.id);
+  const [cw, ch] = turns % 2 ? [sh, sw] : [sw, sh];
+  if (canvas.width !== cw || canvas.height !== ch) {
+    canvas.width = cw;
+    canvas.height = ch;
   }
   const ctx = canvas.getContext("2d");
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (turns === 1) ctx.translate(cw, 0);
+  else if (turns === 2) ctx.translate(cw, ch);
+  else if (turns === 3) ctx.translate(0, ch);
+  ctx.rotate(turns * Math.PI / 2);
   ctx.drawImage(picture, sx, sy, sw, sh, 0, 0, sw, sh);
   if (cropped) return;
   const outline = (area, color, dashed) => {
@@ -1074,6 +1087,7 @@ function renderRoom() {
   $("save-all").disabled = room.negatives.length < 2 || room.busy;
   $("save-all").textContent = room.negatives.length > 1 ? `Save all ${room.negatives.length}` : "Save all";
   $("add-negatives").disabled = room.busy;
+  for (const id of ["turn-left", "turn-right"]) $(id).disabled = !negative || room.busy;
   drawPositive();
 }
 
@@ -1236,6 +1250,7 @@ async function removeNegative(id) {
   if (room.base && room.base.from === id) room.base = room.base.rgb ? { ...room.base, from: null } : null;
   room.converted.delete(id);
   room.adjust.delete(id);
+  room.turns.delete(id);
   if (room.current === id) selectNegative(room.negatives.length ? room.negatives[0].id : null);
   else renderRoom();
 }
@@ -1278,14 +1293,17 @@ function pictureBox() {
 }
 
 // where in the RAW file's pixels a pointer is: on the whole picture, or on the frame alone
-// when only the frame is shown
+// when only the frame is shown, the turn the picture is shown with undone
 function negativeXY(e) {
   const negative = currentNegative();
   const { left, top, w, h } = pictureBox();
   const [x0, x1, y0, y1] = showsCrop() ? room.frame : [0, negative.w, 0, negative.h];
+  const u = (e.clientX - left) / w;
+  const v = (e.clientY - top) / h;
+  const [fx, fy] = [[u, v], [v, 1 - u], [1 - u, 1 - v], [1 - v, u]][turnsOf(negative.id)];
   return [
-    clamp(Math.round(x0 + (e.clientX - left) / w * (x1 - x0)), x0, x1),
-    clamp(Math.round(y0 + (e.clientY - top) / h * (y1 - y0)), y0, y1),
+    clamp(Math.round(x0 + fx * (x1 - x0)), x0, x1),
+    clamp(Math.round(y0 + fy * (y1 - y0)), y0, y1),
   ];
 }
 
@@ -1307,7 +1325,9 @@ function gripAt(e) {
   if (!area) return null;
   const negative = currentNegative();
   const [x, y] = negativeXY(e);
-  const near = 8 * negative.w / pictureBox().w;
+  // a few pixels of the screen, in the RAW file's: turned, its width is shown upright
+  const box = pictureBox();
+  const near = 8 * negative.w / (turnsOf(negative.id) % 2 ? box.h : box.w);
   const [x0, x1, y0, y1] = area;
   if (x < x0 - near || x > x1 + near || y < y0 - near || y > y1 + near) return null;
   const small = x1 - x0 < 4 * near || y1 - y0 < 4 * near;
@@ -1321,9 +1341,11 @@ function gripCursor(grip) {
   if (!grip) return "crosshair";
   if (grip.move) return "move";
   const [l, r, t, b] = grip.edges;
-  if ((l && t) || (r && b)) return "nwse-resize";
-  if ((r && t) || (l && b)) return "nesw-resize";
-  return l || r ? "ew-resize" : "ns-resize";
+  // on a picture shown a quarter turned, the picture's sides are the screen's ends
+  const turned = turnsOf(room.current) % 2 === 1;
+  if ((l && t) || (r && b)) return turned ? "nesw-resize" : "nwse-resize";
+  if ((r && t) || (l && b)) return turned ? "nwse-resize" : "nesw-resize";
+  return (l || r) !== turned ? "ew-resize" : "ns-resize";
 }
 
 function drawTo(e) {
@@ -1450,6 +1472,16 @@ $("adj-bw").addEventListener("change", (e) => {
   renderRoom();
   developSoon();
 });
+// the negative shown turned a quarter, left or right: on the screen now, in the file saved
+function turn(by) {
+  const id = room.current;
+  if (id == null) return;
+  const turns = (turnsOf(id) + by + 4) % 4;
+  if (turns) room.turns.set(id, turns); else room.turns.delete(id);
+  drawPositive();
+}
+$("turn-left").addEventListener("click", () => turn(-1));
+$("turn-right").addEventListener("click", () => turn(1));
 $("crop-view").addEventListener("change", (e) => {
   room.cropView = e.target.checked;
   renderRoom();
