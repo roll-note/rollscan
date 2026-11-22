@@ -834,7 +834,8 @@ const room = {
   loading: [],     // names of the files being read
   current: null,   // the id of the negative shown
   base: null,      // { area, from, rgb }: drawn on the negative `from`, measured as `rgb`
-  frame: null,     // [x0, x1, y0, y1] in the RAW file's pixels, the same for every negative
+  frame: null,     // [x0, x1, y0, y1] in the RAW file's pixels: the first frame drawn, for every negative without one of its own
+  frames: new Map(), // the negatives' own frames, drawn or moved on them: id -> [x0, x1, y0, y1]
   layers: null,    // { rgb, how, from }: the layers' contrasts set for every negative, or null to measure them on each
   greys: null,     // { from, areas }: what was grey in the scene, picked on the negative `from`
   picking: false,  // the next click on the picture picks a grey for the mid-tones
@@ -855,7 +856,9 @@ let developAgain = false; // a value changed while it was being made
 
 const ADJUSTS = [...document.querySelectorAll("input[data-adjust]")];
 const currentNegative = () => room.negatives.find((n) => n.id === room.current) || null;
-const showsCrop = () => room.cropView && !!room.frame;
+// the frame of a negative: its own, or the one shared by every negative
+const frameOf = (id) => room.frames.get(id) || room.frame;
+const showsCrop = () => room.cropView && !!frameOf(room.current);
 const drawKind = () => document.querySelector("input[name=draw]:checked").value;
 
 function setMode(next) {
@@ -889,7 +892,7 @@ function recipeFor(id) {
     clip_shadows: clamp(Number($("clip-shadows").value) || 0, 0, 10),
     clip_highlights: clamp(Number($("clip-highlights").value) || 0, 0, 1),
     crop: $("crop").checked,
-    frame: room.frame,
+    frame: frameOf(id),
   };
   if (room.base && room.base.from === id) recipe.base_area = room.base.area;
   else if (room.base && room.base.rgb) recipe.base = room.base.rgb;
@@ -921,9 +924,10 @@ function drawPositive() {
   const cropped = showsCrop();
   canvas.classList.toggle("is-drawable", !cropped);
   if (cropped) canvas.style.cursor = "";
+  const frame = frameOf(negative.id);
   const [sx, sy, sw, sh] = cropped
-    ? [Math.floor(room.frame[0] * scale), Math.floor(room.frame[2] * scale),
-      Math.max(1, Math.round((room.frame[1] - room.frame[0]) * scale)), Math.max(1, Math.round((room.frame[3] - room.frame[2]) * scale))]
+    ? [Math.floor(frame[0] * scale), Math.floor(frame[2] * scale),
+      Math.max(1, Math.round((frame[1] - frame[0]) * scale)), Math.max(1, Math.round((frame[3] - frame[2]) * scale))]
     : [0, 0, picture.width, picture.height];
   // turned, the canvas is as wide as the picture is high
   const turns = turnsOf(negative.id);
@@ -948,7 +952,7 @@ function drawPositive() {
     ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
   };
   const drawn = roomDrawing && roomDrawing.area ? roomDrawing.kind : null;
-  if (room.frame && drawn !== "frame") outline(room.frame, DRAWN.frame, false);
+  if (frame && drawn !== "frame") outline(frame, DRAWN.frame, false);
   if (room.base && room.base.from === negative.id && drawn !== "base") outline(room.base.area, DRAWN.base, false);
   if (room.greys && room.greys.from === negative.id) for (const area of room.greys.areas) outline(area, DRAWN.greys, false);
   if (drawn) outline(roomDrawing.area, DRAWN[drawn] || DRAWN.greys, true);
@@ -998,7 +1002,7 @@ function renderRoom() {
 
   $("draw-step").hidden = !negative;
   const from = room.base && room.negatives.find((n) => n.id === room.base.from);
-  $("crop-view").disabled = !room.frame;
+  $("crop-view").disabled = !frameOf(room.current);
   $("crop-view").checked = showsCrop();
   const greysOn = room.greys && room.negatives.find((n) => n.id === room.greys.from);
   $("draw-text").textContent = room.picking
@@ -1019,10 +1023,15 @@ function renderRoom() {
         ? `${room.greys.areas.length} picked${greysOn ? ` on ${greysOn.name}` : ""}.`
         : "None picked yet.")
     : "Drag a rectangle just inside the frame, leaving out the rebate, the gaps and the film holder. "
-      + "The black and white points are measured there, at the same place in every negative here. "
-      + (room.frame ? MOVING : "Not drawn yet: the middle of each picture is used.");
+      + "The black and white points are measured there. "
+      + (room.frames.has(room.current)
+        ? `This negative has a frame of its own. ${MOVING}`
+        : room.frame
+        ? `This is the frame of every negative without one of its own: moving it, or drawing another, gives this one its own. ${MOVING}`
+        : "Not drawn yet: the first one drawn serves every negative, and until then the middle of each picture is used.");
   $("clear-base").disabled = !room.base;
-  $("clear-frame").disabled = !room.frame;
+  $("clear-frame").disabled = !frameOf(room.current);
+  $("share-frame").disabled = !room.frames.has(room.current);
   $("clear-greys").disabled = !room.greys;
 
   const report = room.report;
@@ -1276,6 +1285,7 @@ async function removeNegative(id) {
   room.selected.delete(id);
   room.adjust.delete(id);
   room.turns.delete(id);
+  room.frames.delete(id);
   if (room.current === id) selectNegative(room.negatives.length ? room.negatives[0].id : null);
   else renderRoom();
 }
@@ -1322,7 +1332,7 @@ function pictureBox() {
 function negativeXY(e) {
   const negative = currentNegative();
   const { left, top, w, h } = pictureBox();
-  const [x0, x1, y0, y1] = showsCrop() ? room.frame : [0, negative.w, 0, negative.h];
+  const [x0, x1, y0, y1] = showsCrop() ? frameOf(negative.id) : [0, negative.w, 0, negative.h];
   const u = (e.clientX - left) / w;
   const v = (e.clientY - top) / h;
   const [fx, fy] = [[u, v], [v, 1 - u], [1 - u, 1 - v], [1 - v, u]][turnsOf(negative.id)];
@@ -1336,7 +1346,7 @@ function negativeXY(e) {
 function drawnArea(kind) {
   const negative = currentNegative();
   if (!negative || kind === "greys" || kind === "neutral") return null;
-  if (kind === "frame") return room.frame;
+  if (kind === "frame") return frameOf(negative.id);
   return room.base && room.base.from === negative.id ? room.base.area : null;
 }
 
@@ -1451,7 +1461,9 @@ $("positive").addEventListener("pointerup", (e) => {
     return;
   }
   if (kind === "base") room.base = { area: picked, from: negative.id, rgb: null };
-  else room.frame = picked;
+  // the first frame serves every negative; any drawn or moved after that, this one alone
+  else if (!room.frame) room.frame = picked;
+  else room.frames.set(negative.id, picked);
   renderRoom();
   if (room.converted.has(negative.id)) develop();
   else if (kind === "base") measureBase(negative.id);
@@ -1539,7 +1551,21 @@ $("pick-all").addEventListener("change", (e) => {
 });
 $("recipe").addEventListener("submit", (e) => e.preventDefault());
 $("clear-base").addEventListener("click", () => { room.base = null; renderRoom(); developIfConverted(); });
-$("clear-frame").addEventListener("click", () => { room.frame = null; renderRoom(); developIfConverted(); });
+// this negative's own frame is forgotten, and the shared one serves it again; with none of
+// its own, the shared one is forgotten
+$("clear-frame").addEventListener("click", () => {
+  if (room.frames.has(room.current)) room.frames.delete(room.current); else room.frame = null;
+  renderRoom();
+  developIfConverted();
+});
+// this negative's frame becomes the one shared by every negative without one of its own
+$("share-frame").addEventListener("click", () => {
+  const own = room.frames.get(room.current);
+  if (!own) return;
+  room.frame = own;
+  room.frames.delete(room.current);
+  renderRoom();
+});
 $("clear-greys").addEventListener("click", () => {
   room.greys = null;
   if (room.layers && room.layers.how === "greys") room.layers = null;

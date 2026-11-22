@@ -19,8 +19,13 @@ Pick **Convert** at the top of the window.
    around it. The base serves every negative in the list, so they must be the same film;
    it is kept until the app is quit.
 3. **Frame.** Pick **Frame** and drag a rectangle just inside the frame, without rebate,
-   gaps or film holder. The black and white points are measured there, at the same place
-   in every negative.
+   gaps or film holder. The black and white points are measured there, and it is what
+   **Crop to the frame** keeps.
+
+   The first frame drawn serves every negative. Drawing or moving one after that changes
+   it on the negative shown only, which then has a frame of its own. **Forget the frame**
+   takes that one away (the shared frame serves it again), and **Use this frame for the
+   others** makes it the frame of every negative without one of its own.
 
    Drag inside a rectangle to move it, or an edge or corner to resize it; the film's base
    too. Dragging outside draws a new one.
@@ -251,8 +256,9 @@ channels equal; the adjustments after them keep a grey grey.
 Saturation makes up for the missing camera colour profile, which leaves colours less
 saturated than they were.
 
-In the app, adjustments are per negative and forgotten on quit, like the list. The base,
-frame, layers and clipping are shared by the whole list.
+In the app, adjustments, rotation and the frames of their own are per negative and
+forgotten on quit, like the list. The base, the shared frame, the layers and the clipping
+serve the whole list.
 
 ## What goes wrong, and what happens then
 
