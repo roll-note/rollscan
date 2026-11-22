@@ -21,6 +21,9 @@ pub struct Recipe {
     pub base: Option<[f32; 3]>,
     /// Where the bare base is in this negative.
     pub base_area: Option<[usize; 4]>,
+    /// Each layer's contrast as a share of green's, `[red, 1, blue]`, when set for every
+    /// negative; measured on each frame when not given.
+    pub layers: Option<[f32; 3]>,
     /// The frame: where the levels are measured.
     pub frame: Option<[usize; 4]>,
     /// Percent of the frame left to clip to black, and to white; 0.5 and 0.001 when not
@@ -40,25 +43,29 @@ impl Recipe {
     /// its levels measured on it shrunk `shrink` times more. Areas are rounded inward:
     /// a pixel of the small picture that is half film holder stays out of the frame.
     fn options(&self, scale: usize, shrink: usize, within: &Linear) -> Options {
-        let shrink_area = |area: [usize; 4]| -> Area {
-            let x0 = area[0].div_ceil(scale).min(within.w.saturating_sub(1));
-            let y0 = area[2].div_ceil(scale).min(within.h.saturating_sub(1));
-            let x1 = (area[1] / scale).clamp(x0 + 1, within.w.max(x0 + 1));
-            let y1 = (area[3] / scale).clamp(y0 + 1, within.h.max(y0 + 1));
-            (x0, x1, y0, y1)
-        };
         let defaults = Options::default();
         Options {
             base: self.base,
-            base_area: self.base_area.map(shrink_area),
-            frame: self.frame.map(shrink_area),
+            base_area: self.base_area.map(|area| shrink_area(area, scale, within)),
+            layers: self.layers,
+            frame: self.frame.map(|area| shrink_area(area, scale, within)),
             clip_shadows: self.clip_shadows.unwrap_or(defaults.clip_shadows),
             clip_highlights: self.clip_highlights.unwrap_or(defaults.clip_highlights),
             shrink,
-            adjust: self.adjust,
+            adjust: self.adjust.clone(),
             ..defaults
         }
     }
+}
+
+/// An area of the RAW file in the pixels of a copy `scale` times smaller, rounded inward,
+/// and at least one pixel.
+fn shrink_area(area: [usize; 4], scale: usize, within: &Linear) -> Area {
+    let x0 = area[0].div_ceil(scale).min(within.w.saturating_sub(1));
+    let y0 = area[2].div_ceil(scale).min(within.h.saturating_sub(1));
+    let x1 = (area[1] / scale).clamp(x0 + 1, within.w.max(x0 + 1));
+    let y1 = (area[3] / scale).clamp(y0 + 1, within.h.max(y0 + 1));
+    (x0, x1, y0, y1)
 }
 
 struct Negative {
@@ -91,6 +98,8 @@ fn report_json(report: &Report) -> Value {
     json!({
         "base": report.base,
         "wb": report.wb,
+        "layers": report.layers,
+        "layers_measured": report.layers_measured,
         "black": report.levels.lo,
         "white": report.levels.hi,
         "warnings": report.warnings,
@@ -223,14 +232,17 @@ impl Darkroom {
         .to_jpeg(PREVIEW_QUALITY)
     }
 
+    /// The small copy looked at, and how many times smaller than the RAW file it is.
+    fn small(&self, id: u64) -> Result<(Arc<Linear>, usize)> {
+        let negatives = self.negatives.lock().unwrap();
+        let negative = negatives.1.get(&id).ok_or_else(|| missing(id))?;
+        Ok((negative.small.clone(), negative.scale))
+    }
+
     /// The positive of a negative as the recipe makes it, small, as a JPEG to look at, and
     /// what the conversion found.
     pub fn preview(&self, id: u64, recipe: &Recipe) -> Result<(Vec<u8>, Value)> {
-        let (small, scale) = {
-            let negatives = self.negatives.lock().unwrap();
-            let negative = negatives.1.get(&id).ok_or_else(|| missing(id))?;
-            (negative.small.clone(), negative.scale)
-        };
+        let (small, scale) = self.small(id)?;
         let (positive, report) = negative::convert(&small, &recipe.options(scale, 1, &small))?;
         let picture = Rgb {
             w: positive.w,
@@ -238,6 +250,26 @@ impl Darkroom {
             px: positive.px.iter().map(|v| (v >> 8) as u8).collect(),
         };
         Ok((picture.to_jpeg(PREVIEW_QUALITY)?, report_json(&report)))
+    }
+
+    /// Each layer's contrast as a share of green's, solved from areas of this negative
+    /// that were grey in the scene, the film's base as the recipe gives it.
+    pub fn layers_from(&self, id: u64, recipe: &Recipe, greys: &[[usize; 4]]) -> Result<Value> {
+        let (small, scale) = self.small(id)?;
+        let base = negative::film(&small, &recipe.options(scale, 1, &small))?.base;
+        let greys: Vec<Area> = greys.iter().map(|&a| shrink_area(a, scale, &small)).collect();
+        let layers = negative::layers_from_greys(&small, base, &greys)?;
+        Ok(json!({ "layers": layers }))
+    }
+
+    /// The warmth and the tint, from -1 to 1, that make an area of this negative come out
+    /// grey with the rest of the recipe.
+    pub fn neutral(&self, id: u64, recipe: &Recipe, area: [usize; 4]) -> Result<Value> {
+        let (small, scale) = self.small(id)?;
+        let options = recipe.options(scale, 1, &small);
+        let (warmth, tint) =
+            negative::neutral(&small, &options, shrink_area(area, scale, &small))?;
+        Ok(json!({ "warmth": warmth, "tint": tint }))
     }
 
     /// Converts the whole RAW file and saves the positive in `folder`, named after the
@@ -410,6 +442,37 @@ mod tests {
         let (_, a) = room.preview(1, &plain).unwrap();
         let (_, b) = room.preview(1, &brighter).unwrap();
         assert_eq!(a["black"], b["black"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn greys_picked_on_a_negative_set_the_layers_and_the_mid_tones() {
+        let (room, dir) = darkroom("greys");
+        room.add("a.RAF", b"raw").unwrap();
+        // the ramp's layers have contrasts 0.55, 0.65 and 0.75: as a share of green's
+        let solved = room
+            .layers_from(1, &recipe(), &[[1000, 1200, 500, 1500], [3000, 3200, 500, 1500]])
+            .unwrap();
+        let layers: [f32; 3] = serde_json::from_value(solved["layers"].clone()).unwrap();
+        assert!((layers[0] - 0.55 / 0.65).abs() < 0.01, "{solved}");
+        assert!((layers[2] - 0.75 / 0.65).abs() < 0.01, "{solved}");
+        assert!(room.layers_from(1, &recipe(), &[[40, 360, 100, 1900]]).is_err());
+        // the page sends them back with the recipe, with its curves: they are used as given
+        let given: Recipe = serde_json::from_value(json!({
+            "base_area": [40, 360, 100, 1900], "frame": [400, 4000, 0, 2000],
+            "layers": layers,
+            "adjust": { "contrast": 0.3, "curves": { "master": [[0.5, 0.6]] } },
+        }))
+        .unwrap();
+        let (_, report) = room.preview(1, &given).unwrap();
+        assert_eq!(report["layers_measured"], json!(false));
+        assert_eq!(report["layers"], solved["layers"]);
+        // a grey picked for the mid-tones gives a warmth and a tint, from -1 to 1
+        let picked = room.neutral(1, &recipe(), [2000, 2100, 500, 1500]).unwrap();
+        for key in ["warmth", "tint"] {
+            let v = picked[key].as_f64().unwrap();
+            assert!((-1.0..=1.0).contains(&v), "{picked}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

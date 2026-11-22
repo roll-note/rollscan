@@ -81,6 +81,14 @@ enum Command {
         /// the base as the sensor reads it, 0..1, when it was measured before: r,g,b
         #[arg(long, value_parser = triple)]
         base_rgb: Option<[f32; 3]>,
+        /// each colour layer's contrast as a share of green's, red then blue: r,b
+        /// [default: measured on the frame]
+        #[arg(long, value_parser = pair, conflicts_with = "layers_from")]
+        layers: Option<[f32; 2]>,
+        /// an area of the negative that was grey in the scene, to solve the layers'
+        /// contrasts from: x0,x1,y0,y1; give it again for more greys
+        #[arg(long, value_parser = area)]
+        layers_from: Vec<negative::Area>,
         /// the frame without rebate, gaps or holes, where the levels are measured:
         /// x0,x1,y0,y1 [default: the middle of the picture]
         #[arg(long, value_parser = area)]
@@ -103,18 +111,51 @@ enum Command {
         /// a brighter white above 0, a duller one below: from -1 to 1
         #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
         white_point: f32,
+        /// warmer shadows above 0, cooler below: from -1 to 1
+        #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
+        shadow_warmth: f32,
+        /// more magenta in the shadows above 0, more green below: from -1 to 1
+        #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
+        shadow_tint: f32,
+        /// warmer highlights above 0, cooler below: from -1 to 1
+        #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
+        highlight_warmth: f32,
+        /// more magenta in the highlights above 0, more green below: from -1 to 1
+        #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
+        highlight_tint: f32,
         /// warmer mid-tones above 0, cooler below: from -1 to 1
         #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
         warmth: f32,
         /// more magenta in the mid-tones above 0, more green below: from -1 to 1
         #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
         tint: f32,
+        /// an area of the negative to come out grey: sets the warmth and the tint
+        #[arg(long, value_parser = area, conflicts_with_all = ["warmth", "tint"])]
+        grey_at: Option<negative::Area>,
         /// more colour above 0, none at -1: from -1 to 1
         #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
         saturation: f32,
+        /// more contrast around mid-grey above 0, less below: from -1 to 1
+        #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
+        contrast: f32,
         /// brighter mid-tones above 0, darker below: from -1 to 1
         #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
         brightness: f32,
+        /// more light on the whole picture above 0, less below: 1 is two stops
+        #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
+        exposure: f32,
+        /// a curve through points x:y, 0 to 1, on the three channels: 0.25:0.2,0.75:0.8
+        #[arg(long, value_parser = curve)]
+        curve: Option<Curve>,
+        /// a curve on the red channel alone, as --curve
+        #[arg(long, value_parser = curve)]
+        curve_red: Option<Curve>,
+        /// a curve on the green channel alone, as --curve
+        #[arg(long, value_parser = curve)]
+        curve_green: Option<Curve>,
+        /// a curve on the blue channel alone, as --curve
+        #[arg(long, value_parser = curve)]
+        curve_blue: Option<Curve>,
         /// no colour left at all, saved as a grey TIFF; warmth and tint then work as a
         /// filter on the lens would
         #[arg(long)]
@@ -168,6 +209,34 @@ fn adjustment(text: &str) -> std::result::Result<f32, String> {
 
 fn triple(text: &str) -> std::result::Result<[f32; 3], String> {
     numbers(text, "give three numbers: r,g,b")
+}
+
+fn pair(text: &str) -> std::result::Result<[f32; 2], String> {
+    let what = "give two numbers above 0: red,blue";
+    let pair: [f32; 2] = numbers(text, what)?;
+    if pair.iter().all(|v| v.is_finite() && *v > 0.0) {
+        Ok(pair)
+    } else {
+        Err(what.into())
+    }
+}
+
+/// The points of a curve: `x:y` pairs, 0 to 1.
+type Curve = Vec<[f32; 2]>;
+
+fn curve(text: &str) -> std::result::Result<Curve, String> {
+    let what = "give points x:y from 0 to 1, separated by commas: 0.25:0.2,0.75:0.8";
+    text.split(',')
+        .map(|point| {
+            let (x, y) = point.split_once(':').ok_or(what)?;
+            match (x.trim().parse::<f32>(), y.trim().parse::<f32>()) {
+                (Ok(x), Ok(y)) if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) => {
+                    Ok([x, y])
+                }
+                _ => Err(what.to_string()),
+            }
+        })
+        .collect()
 }
 
 /// What the commands reach the outside world through, so tests can stand in for it.
@@ -436,6 +505,8 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         out,
         base,
         base_rgb,
+        layers,
+        layers_from,
         frame,
         clip_shadows,
         clip_highlights,
@@ -445,10 +516,21 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         white_at,
         black_point,
         white_point,
+        shadow_warmth,
+        shadow_tint,
+        highlight_warmth,
+        highlight_tint,
         warmth,
         tint,
+        grey_at,
         saturation,
+        contrast,
         brightness,
+        exposure,
+        curve,
+        curve_red,
+        curve_green,
+        curve_blue,
         black_and_white,
     } = command
     else {
@@ -458,6 +540,7 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
     let mut options = negative::Options {
         base: *base_rgb,
         base_area: *base,
+        layers: layers.map(|[red, blue]| [red, 1.0, blue]),
         frame: *frame,
         clip_shadows: *clip_shadows,
         clip_highlights: *clip_highlights,
@@ -467,27 +550,42 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         adjust: negative::Adjust {
             black: *black_point,
             white: *white_point,
+            shadow_warmth: *shadow_warmth,
+            shadow_tint: *shadow_tint,
+            highlight_warmth: *highlight_warmth,
+            highlight_tint: *highlight_tint,
             warmth: *warmth,
             tint: *tint,
             saturation: *saturation,
+            contrast: *contrast,
             brightness: *brightness,
+            exposure: *exposure,
             black_and_white: *black_and_white,
+            curves: negative::Curves {
+                master: curve.clone().unwrap_or_default(),
+                red: curve_red.clone().unwrap_or_default(),
+                green: curve_green.clone().unwrap_or_default(),
+                blue: curve_blue.clone().unwrap_or_default(),
+            },
         },
     };
-    if black_at.is_some() || white_at.is_some() {
-        // A point picked on the negative goes through the same sums as the picture:
-        // sensor value, balanced on the base, inverted and encoded.
+    let layers_given = layers.is_some() || !layers_from.is_empty();
+    if !layers_from.is_empty() {
         let film_base = match (options.base, options.base_area) {
             (Some(rgb), _) => rgb,
             (None, Some(area)) => negative::measure_base(&img, area)?,
             (None, None) => negative::guess_base(&img)?,
         };
-        options.base = Some(film_base);
+        options.layers = Some(negative::layers_from_greys(&img, film_base, layers_from)?);
+    }
+    if black_at.is_some() || white_at.is_some() {
+        // A point picked on the negative goes through the same sums as the picture: the
+        // base and the layers settled first, then kept for the conversion.
+        let film = negative::film(&img, &options)?;
+        options.base = Some(film.base);
+        options.layers = Some(film.layers);
         let picked = |area: negative::Area| -> Result<[f32; 3]> {
-            Ok(negative::level(
-                negative::measure_base(&img, area)?,
-                film_base,
-            ))
+            Ok(film.encoded(negative::measure_base(&img, area)?))
         };
         if let Some(area) = black_at {
             options.black = Some(picked(*area)?);
@@ -496,6 +594,12 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
             options.white = Some(picked(*area)?);
         }
     }
+    if let Some(area) = grey_at {
+        let (warmth, tint) = negative::neutral(&img, &options, *area)?;
+        options.adjust.warmth = warmth;
+        options.adjust.tint = tint;
+        writeln!(cli.out, "Grey picked: warmth {warmth:.3}, tint {tint:.3}")?;
+    }
     let (positive, report) = negative::convert(&img, &options)?;
     let out = out.clone().unwrap_or_else(|| path.with_extension("tif"));
     positive.save(&out)?;
@@ -503,6 +607,12 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
     writeln!(cli.out, "Film base: {r:.4} {g:.4} {b:.4}")?;
     let [r, g, b] = report.wb;
     writeln!(cli.out, "White balance: {r:.3} {g:.3} {b:.3}")?;
+    let [red, _, blue] = report.layers;
+    writeln!(
+        cli.out,
+        "Layers: red {red:.3}, blue {blue:.3} of green's contrast ({})",
+        if layers_given { "given" } else { "measured" }
+    )?;
     let (lo, hi) = (report.levels.lo, report.levels.hi);
     writeln!(
         cli.out,
@@ -656,13 +766,32 @@ mod tests {
             not_raw.to_str().unwrap(),
             "--black-point=0.1",
             "--white-point=-0.1",
+            "--shadow-warmth=0.3",
+            "--shadow-tint=-0.3",
+            "--highlight-warmth=-0.2",
+            "--highlight-tint=0.2",
             "--warmth=0.2",
             "--tint=-0.2",
             "--saturation=-1",
+            "--contrast=0.4",
             "--brightness=1",
+            "--exposure=-0.5",
+            "--curve=0.25:0.2,0.75:0.8",
+            "--curve-red=0.5:0.55",
+            "--curve-green=0.5:0.5",
+            "--curve-blue=0.5:0.45",
+            "--layers=0.8,1.3",
             "--black-and-white",
         ];
         assert_eq!(run(&rig, &dir.join("c.json"), &adjusted, "").0, 1);
+        let greys = [
+            "convert",
+            not_raw.to_str().unwrap(),
+            "--layers-from=10,20,10,20",
+            "--layers-from=30,40,10,20",
+            "--grey-at=50,60,10,20",
+        ];
+        assert_eq!(run(&rig, &dir.join("c.json"), &greys, "").0, 1);
         for args in [
             &["convert"][..],
             &["convert", "a.raf", "--base", "1,2,3"],
@@ -670,6 +799,12 @@ mod tests {
             &["convert", "a.raf", "--clip", "0.1"],
             &["convert", "a.raf", "--brightness", "3"],
             &["convert", "a.raf", "--warmth", "warm"],
+            &["convert", "a.raf", "--curve", "0.5,0.6"],
+            &["convert", "a.raf", "--curve", "0.5:1.6"],
+            &["convert", "a.raf", "--layers", "0.8"],
+            &["convert", "a.raf", "--layers", "0,1.2"],
+            &["convert", "a.raf", "--layers=0.8,1.2", "--layers-from=1,2,3,4"],
+            &["convert", "a.raf", "--warmth=0.2", "--grey-at=1,2,3,4"],
             &[
                 "convert",
                 "a.raf",

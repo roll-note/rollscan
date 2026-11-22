@@ -2,22 +2,28 @@
 //!
 //! The picture goes through these steps, in this order, channel by channel:
 //!
-//! 1. The film's bare base is measured: `base = (Rb, Gb, Bb)`. It gives the white balance
-//!    of the negative, `wb = Gb / base`, which makes the base grey: the orange mask goes.
-//! 2. Every balanced value `n` becomes a positive by its reciprocal,
-//!    `lin = GAIN * 0.01 * (1/n - 1/n_sat)`: the less light came through the film, the
-//!    brighter. `n_sat` is what a sensor at its ceiling reads once balanced, so that
-//!    nothing comes out below black.
-//! 3. `lin` is encoded with a square root, `e = 1.075 * sqrt(lin) - 0.075`, which spreads
+//! 1. The film's bare base is measured: `base = (Rb, Gb, Bb)`. Every value is divided by
+//!    it, `t = v / base`: the orange mask goes, and how bright the negative was shot no
+//!    longer counts.
+//! 2. Each dye layer's contrast is brought to green's: `t' = t ^ (1 / layer)`, `layer`
+//!    being how much more contrast the channel's layer has than green's, measured on the
+//!    frame or given. Without it, a grey comes out grey at both ends and coloured between.
+//! 3. Every value becomes a positive by its reciprocal,
+//!    `lin = GAIN * 0.01 * (1/n - 1/n_sat)` with `n = REF_BASE * t'`: the less light came
+//!    through the film, the brighter. `n_sat`, the largest term of the base's white
+//!    balance, keeps a clipped photosite black. Nothing is held at 1: no tone is lost
+//!    before the levels.
+//! 4. `lin` is encoded with a square root, `e = 1.075 * sqrt(lin) - 0.075`, which spreads
 //!    the tones the way the eye tells them apart.
-//! 4. Each channel is stretched between two of its own values, the ones a small share of
+//! 5. Each channel is stretched between two of its own values, the ones a small share of
 //!    the frame lies below and above, onto `TARGET`. Done channel by channel, this makes
 //!    the darkest and the brightest tones neutral.
-//! 5. The result is decoded to light, `w ^ 1.8`.
-//! 6. The sRGB curve is applied last, and the result is kept on 16 bits.
+//! 6. The adjustments, in the order `Adjust` gives, then the curves.
+//! 7. The result is decoded to light, `w ^ 1.8`, the sRGB curve applied last, and kept on
+//!    16 bits.
 //!
-//! The constants were measured with a Fujifilm X-T5 and may differ a little on other
-//! cameras.
+//! No camera colour profile is used: the sensor's colours are written as they are. The
+//! constants were measured with a Fujifilm X-T5 and may differ a little on other cameras.
 use std::io::Write;
 use std::path::Path;
 
@@ -30,6 +36,9 @@ use crate::{Error, Result};
 /// How much brighter the positive is than the bare reciprocal of the light.
 pub const GAIN: f32 = 1.04;
 const SCALE: f32 = 0.01;
+/// What the film's base read in green on the scans the constants were measured on. Every
+/// scan is brought to it, so how bright a negative was shot changes nothing.
+pub const REF_BASE: f32 = 0.124;
 /// The least light told apart from none: one step of a 16-bit sensor.
 const FLOOR: f32 = 1.0 / 65535.0;
 /// Where the black and the white points of a channel land, once stretched.
@@ -41,18 +50,27 @@ const DECODE: f32 = 1.8;
 pub const MIN_SPAN: f32 = 0.05;
 /// The levels are measured on the picture shrunk until its long side is this at most.
 pub const LEVELS_SIDE: usize = 2000;
-/// No film is this bright once inverted: what lets so little light through in a channel
-/// is the film holder, and is left out of the levels.
+/// No film is this bright once inverted, the sensor's values taken as they are: what lets
+/// so little light through in a channel is the film holder, and is left out of the levels.
 const HOLDER: f32 = 10.0;
 /// A channel is read as clipped when more than this share of the frame sits at the
-/// sensor's ceiling, and its brightest tones as lost when more than this share of it is
-/// brighter than the positive can hold.
+/// sensor's ceiling.
 const CLIPPED_SHARE: f64 = 0.001;
 const CEILING: f32 = 0.995;
 /// The share of the frame's area that can be film holder before it is told.
 const HOLDER_SHARE: f64 = 0.005;
-/// Encoded values are counted in bins this wide.
+/// Encoded values are counted in bins this wide, up to `E_MAX`; brighter ones fall in
+/// the last bin.
 const BIN: f32 = 0.0005;
+const E_MAX: f32 = 16.0;
+/// A layer's contrast, as a share of green's, is held between these.
+pub const LAYER_RANGE: (f32, f32) = (0.5, 2.0);
+/// The layers are measured on a frame only when its green densities spread at least this
+/// much (their standard deviation): on a flatter one, what would be measured is grain.
+const LAYER_SPREAD: f64 = 0.03;
+/// A base whose brightest channel reads less than this share of the sensor's ceiling was
+/// shot too dark: 4 stops below it.
+const DARK_BASE: f32 = 1.0 / 16.0;
 
 /// A part of a picture: columns `x0..x1` of rows `y0..y1`.
 pub type Area = (usize, usize, usize, usize);
@@ -114,7 +132,7 @@ impl Linear {
     }
 }
 
-/// The values a channel is stretched between, encoded, 0 to 1: `lo` lands on the black
+/// The values a channel is stretched between, encoded, from 0: `lo` lands on the black
 /// target, `hi` on the white one.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Levels {
@@ -122,100 +140,359 @@ pub struct Levels {
     pub hi: [f32; 3],
 }
 
-/// What a person changes on the positive, once it is converted. Every value is 0 for
+/// The film a negative is on: its bare base and the contrast of its dye layers, which
+/// together turn what the sensor saw into a positive.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Film {
+    pub base: [f32; 3],
+    /// The white balance that makes the base grey: green is kept as it is.
+    pub wb: [f32; 3],
+    /// Each layer's contrast as a share of green's: `[red, 1, blue]`.
+    pub layers: [f32; 3],
+    n_sat: f32,
+    evened: [f32; 3],
+}
+
+impl Film {
+    pub fn new(base: [f32; 3], layers: [f32; 3]) -> Film {
+        let wb = white_balance(base);
+        Film {
+            base,
+            wb,
+            layers,
+            n_sat: wb.into_iter().fold(f32::MIN_POSITIVE, f32::max),
+            evened: layers.map(|l| 1.0 / l),
+        }
+    }
+
+    /// The positive of a sensor value `v` of channel `c`, in linear light: the reciprocal
+    /// of the light the film let through, its base counted as `REF_BASE`, its layer's
+    /// contrast brought to green's. Never below 0, and not held at 1. No light at all
+    /// reads as one step of the sensor.
+    pub fn positive(&self, v: f32, c: usize) -> f32 {
+        let t = v.max(FLOOR) / self.base[c];
+        let t = if self.evened[c] == 1.0 {
+            t
+        } else {
+            t.powf(self.evened[c])
+        };
+        (GAIN * SCALE * (1.0 / (REF_BASE * t) - 1.0 / self.n_sat)).max(0.0)
+    }
+
+    /// The encoded positive of a colour on the negative: what to give as a black or a
+    /// white point.
+    pub fn encoded(&self, rgb: [f32; 3]) -> [f32; 3] {
+        std::array::from_fn(|c| encode(self.positive(rgb[c], c)))
+    }
+
+    /// Film holder rather than film: a channel lets almost no light through. Judged on
+    /// the sensor's values as they are, balanced on the base.
+    fn holds_back(&self, v: [f32; 3]) -> bool {
+        (0..3).any(|c| {
+            GAIN * SCALE * (1.0 / (self.wb[c] * v[c].max(FLOOR)) - 1.0 / self.n_sat) >= HOLDER
+        })
+    }
+}
+
+/// What a person changes on the positive, once it is converted. Every number is 0 for
 /// "no change" and is held between -1 and 1; one that is not a number counts as 0.
-/// `black_and_white` is off for "no change".
-#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+/// `black_and_white` is off and the curves are empty for "no change".
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Adjust {
     /// Above 0, a deeper black: the black point moves up into the picture.
     pub black: f32,
     /// Above 0, a brighter white: the white point moves down into the picture.
     pub white: f32,
+    /// Above 0, warmer shadows; below, cooler: each channel's black point moves its own way.
+    pub shadow_warmth: f32,
+    /// Above 0, more magenta in the shadows; below, more green.
+    pub shadow_tint: f32,
+    /// Above 0, warmer highlights; below, cooler: each channel's white point moves its own way.
+    pub highlight_warmth: f32,
+    /// Above 0, more magenta in the highlights; below, more green.
+    pub highlight_tint: f32,
     /// Above 0, warmer mid-tones: more red, less blue.
     pub warmth: f32,
     /// Above 0, more magenta in the mid-tones; below, more green.
     pub tint: f32,
     /// -1 is no colour at all, 1 twice as much.
     pub saturation: f32,
+    /// Above 0, more contrast around mid-grey; below, less.
+    pub contrast: f32,
     /// Above 0, brighter mid-tones.
     pub brightness: f32,
+    /// Above 0, more light on the whole picture, its black included: 1 is two stops more.
+    pub exposure: f32,
     /// No colour left at all, whatever cast the film had. Warmth and tint still change
     /// how bright each colour comes out in grey, as a filter on the lens would;
-    /// saturation has nothing left to do.
+    /// saturation and the channels' own curves have nothing left to do.
     pub black_and_white: bool,
+    pub curves: Curves,
+}
+
+/// Curves through points `[x, y]` between 0 and 1, applied last to the picture's values,
+/// 0 its black and 1 its white. A curve goes from x = 0 to x = 1; the ends are added at
+/// (0, 0) and (1, 1) when missing, and an empty curve changes nothing. A channel's own
+/// curve comes first, then the master one.
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct Curves {
+    pub master: Vec<[f32; 2]>,
+    pub red: Vec<[f32; 2]>,
+    pub green: Vec<[f32; 2]>,
+    pub blue: Vec<[f32; 2]>,
 }
 
 /// How far the black or the white point moves when its adjustment is at 1, as a share
 /// of what lies between the two.
 const POINT_REACH: f32 = 0.25;
+/// How far a channel's black or white point moves for the shadows' or the highlights'
+/// colour at 1, the same way.
+const SHADE_REACH: f32 = 0.05;
 /// How much warmth and tint bend a channel: at 1, its exponent is 2 to this power.
 const COLOUR_REACH: f32 = 0.5;
+/// At 1, contrast makes the slope at mid-grey 2 to this power.
+const CONTRAST_REACH: f32 = 1.0;
+/// Exposure at 1, in stops.
+const EXPOSURE_STOPS: f32 = 2.0;
+/// The most points a curve keeps.
+const CURVE_POINTS: usize = 16;
+
+/// How much more of each channel a colour shift gives: warmth trades red for blue, tint
+/// (magenta above 0) green for the two others.
+fn shift(warmth: f32, tint: f32) -> [f32; 3] {
+    [warmth + tint / 2.0, -tint, -warmth + tint / 2.0]
+}
+
+/// Mid-grey, 18 % of white in light, as a share of what lies between the two targets:
+/// where the contrast curve turns.
+fn pivot() -> f32 {
+    (0.18f32.powf(1.0 / DECODE) - TARGET.0) / (TARGET.1 - TARGET.0)
+}
+
+/// A value between 0 and 1 on an S-curve that keeps 0, `pivot` and 1 where they are, its
+/// slope `slope` at the pivot. Outside 0..1 it is left as it is.
+fn s_curve(u: f32, pivot: f32, slope: f32) -> f32 {
+    if u <= 0.0 || u >= 1.0 {
+        u
+    } else if u < pivot {
+        pivot * (u / pivot).powf(slope)
+    } else {
+        1.0 - (1.0 - pivot) * ((1.0 - u) / (1.0 - pivot)).powf(slope)
+    }
+}
+
+/// A curve's points as they are used: in 0..1, in order, at most `CURVE_POINTS` given,
+/// ends added. Empty when it changes nothing.
+fn held_curve(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    let mut held: Vec<[f32; 2]> = points
+        .iter()
+        .filter(|p| p.iter().all(|v| v.is_finite()))
+        .map(|p| p.map(|v| v.clamp(0.0, 1.0)))
+        .collect();
+    held.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    held.dedup_by(|later, earlier| later[0] - earlier[0] < 1e-4);
+    held.truncate(CURVE_POINTS);
+    if held.is_empty() {
+        return held;
+    }
+    if held[0][0] > 0.0 {
+        held.insert(0, [0.0, 0.0]);
+    }
+    if held[held.len() - 1][0] < 1.0 {
+        held.push([1.0, 1.0]);
+    }
+    if held == [[0.0, 0.0], [1.0, 1.0]] {
+        held.clear();
+    }
+    held
+}
+
+/// A smooth curve through points, never overshooting them between two (a monotone
+/// cubic); the points as `held_curve` gives them.
+struct Curve {
+    x: Vec<f32>,
+    y: Vec<f32>,
+    slope: Vec<f32>,
+}
+
+impl Curve {
+    fn new(points: &[[f32; 2]]) -> Curve {
+        let (x, y): (Vec<f32>, Vec<f32>) = points.iter().map(|p| (p[0], p[1])).unzip();
+        let n = x.len();
+        if n < 2 {
+            return Curve {
+                x: Vec::new(),
+                y: Vec::new(),
+                slope: Vec::new(),
+            };
+        }
+        let d: Vec<f32> = (0..n - 1)
+            .map(|k| (y[k + 1] - y[k]) / (x[k + 1] - x[k]))
+            .collect();
+        let mut m = vec![0.0; n];
+        m[0] = d[0];
+        m[n - 1] = d[n - 2];
+        for k in 1..n - 1 {
+            m[k] = if d[k - 1] * d[k] <= 0.0 {
+                0.0
+            } else {
+                (d[k - 1] + d[k]) / 2.0
+            };
+        }
+        for k in 0..n - 1 {
+            if d[k] == 0.0 {
+                m[k] = 0.0;
+                m[k + 1] = 0.0;
+                continue;
+            }
+            let (a, b) = (m[k] / d[k], m[k + 1] / d[k]);
+            let r = a * a + b * b;
+            if r > 9.0 {
+                let t = 3.0 / r.sqrt();
+                m[k] = t * a * d[k];
+                m[k + 1] = t * b * d[k];
+            }
+        }
+        Curve { x, y, slope: m }
+    }
+
+    fn at(&self, v: f32) -> f32 {
+        let n = self.x.len();
+        if n == 0 {
+            return v;
+        }
+        if v <= self.x[0] {
+            return self.y[0];
+        }
+        if v >= self.x[n - 1] {
+            return self.y[n - 1];
+        }
+        let k = self.x.partition_point(|&x| x <= v) - 1;
+        let h = self.x[k + 1] - self.x[k];
+        let t = (v - self.x[k]) / h;
+        let (t2, t3) = (t * t, t * t * t);
+        let y = (2.0 * t3 - 3.0 * t2 + 1.0) * self.y[k]
+            + (t3 - 2.0 * t2 + t) * h * self.slope[k]
+            + (-2.0 * t3 + 3.0 * t2) * self.y[k + 1]
+            + (t3 - t2) * h * self.slope[k + 1];
+        y.clamp(0.0, 1.0)
+    }
+}
 
 impl Adjust {
     /// The same adjustments, each one held in its range.
-    pub fn held(self) -> Adjust {
+    pub fn held(&self) -> Adjust {
         let hold = |v: f32| if v.is_nan() { 0.0 } else { v.clamp(-1.0, 1.0) };
         Adjust {
             black: hold(self.black),
             white: hold(self.white),
+            shadow_warmth: hold(self.shadow_warmth),
+            shadow_tint: hold(self.shadow_tint),
+            highlight_warmth: hold(self.highlight_warmth),
+            highlight_tint: hold(self.highlight_tint),
             warmth: hold(self.warmth),
             tint: hold(self.tint),
             saturation: hold(self.saturation),
+            contrast: hold(self.contrast),
             brightness: hold(self.brightness),
+            exposure: hold(self.exposure),
             black_and_white: self.black_and_white,
+            curves: Curves {
+                master: held_curve(&self.curves.master),
+                red: held_curve(&self.curves.red),
+                green: held_curve(&self.curves.green),
+                blue: held_curve(&self.curves.blue),
+            },
         }
     }
 
-    /// The levels once the black and the white points are moved, all channels alike.
+    /// The levels once the black and the white points are moved: all channels alike for
+    /// the black and white points, each its own way for the shadows' and the highlights'
+    /// colours.
     pub fn levels(&self, levels: Levels) -> Levels {
         let it = self.held();
+        let shadows = shift(it.shadow_warmth, it.shadow_tint);
+        let highlights = shift(it.highlight_warmth, it.highlight_tint);
         let mut moved = levels;
         for c in 0..3 {
             let span = levels.hi[c] - levels.lo[c];
-            moved.lo[c] += it.black * POINT_REACH * span;
-            moved.hi[c] -= it.white * POINT_REACH * span;
+            // more of a channel in the shadows: its black point lower, so it rises sooner;
+            // in the highlights: its white point lower, so it reaches white sooner
+            moved.lo[c] += (it.black * POINT_REACH - shadows[c] * SHADE_REACH) * span;
+            moved.hi[c] -= (it.white * POINT_REACH + highlights[c] * SHADE_REACH) * span;
         }
         moved
     }
 
-    /// A stretched colour, 0..1 in each channel, once adjusted: warmth and tint, then
-    /// saturation, then brightness. The picture's black and white stay where they are.
+    /// A stretched colour once adjusted, the adjustments already held: warmth and tint,
+    /// then saturation, contrast, brightness and exposure. Warmth, tint, contrast and
+    /// brightness are powers between the picture's black and white (the two targets),
+    /// which stay put; exposure moves everything. Not held between 0 and 1.
     pub fn apply(&self, w: [f32; 3]) -> [f32; 3] {
-        let it = self.held();
-        if it
-            == (Adjust {
-                black: it.black,
-                white: it.white,
-                ..Adjust::default()
-            })
+        if !self.black_and_white
+            && [
+                self.warmth,
+                self.tint,
+                self.saturation,
+                self.contrast,
+                self.brightness,
+                self.exposure,
+            ]
+            .iter()
+            .all(|&v| v == 0.0)
         {
             return w;
         }
-        // Everything is done between the picture's black and white, the two targets,
-        // counted as 0 and 1: raised to a power, the two ends stay and the middle moves.
-        // What was clipped past them is left as it is.
+        // Counted between the two targets as 0 and 1: raised to a power, the two ends stay
+        // and the middle moves. What was clipped past them is left as it is.
         let span = TARGET.1 - TARGET.0;
         let bend = |u: f32, power: f32| {
-            if u > 0.0 && u < 1.0 { u.powf(power) } else { u }
+            if u > 0.0 && u < 1.0 && power != 1.0 {
+                u.powf(power)
+            } else {
+                u
+            }
         };
-        let colour = [
-            -COLOUR_REACH * it.warmth - COLOUR_REACH / 2.0 * it.tint,
-            COLOUR_REACH * it.tint,
-            COLOUR_REACH * it.warmth - COLOUR_REACH / 2.0 * it.tint,
-        ];
-        let u: [f32; 3] =
-            std::array::from_fn(|c| bend((w[c] - TARGET.0) / span, 2f32.powf(colour[c])));
-        let grey = 0.299 * u[0] + 0.587 * u[1] + 0.114 * u[2];
-        let brightness = 2f32.powf(-it.brightness);
-        let saturation = if it.black_and_white {
+        let colour = shift(self.warmth, self.tint);
+        let mut u: [f32; 3] = std::array::from_fn(|c| {
+            bend((w[c] - TARGET.0) / span, 2f32.powf(-COLOUR_REACH * colour[c]))
+        });
+        let saturation = if self.black_and_white {
             -1.0
         } else {
-            it.saturation
+            self.saturation
         };
-        u.map(|v| {
-            let v = bend(grey + (1.0 + saturation) * (v - grey), brightness);
-            (TARGET.0 + v * span).clamp(0.0, 1.0)
+        if saturation != 0.0 {
+            let grey = 0.299 * u[0] + 0.587 * u[1] + 0.114 * u[2];
+            u = u.map(|v| grey + (1.0 + saturation) * (v - grey));
+        }
+        if self.contrast != 0.0 {
+            let (at, slope) = (pivot(), 2f32.powf(CONTRAST_REACH * self.contrast));
+            u = u.map(|v| s_curve(v, at, slope));
+        }
+        let brightness = 2f32.powf(-self.brightness);
+        // more light by a gain: on the encoded value, the gain on light to the 1/1.8
+        let gain = 2f32.powf(EXPOSURE_STOPS * self.exposure / DECODE);
+        u.map(|v| (TARGET.0 + bend(v, brightness) * span) * gain)
+    }
+
+    /// What each channel's value, 0..1 in 65536 steps, is written as: through its curves,
+    /// decoded and given the sRGB curve. On adjustments already held.
+    fn tables(&self) -> [Vec<u16>; 3] {
+        let master = Curve::new(&self.curves.master);
+        let own = [&self.curves.red, &self.curves.green, &self.curves.blue].map(|points| {
+            let points: &[[f32; 2]] = if self.black_and_white { &[] } else { points };
+            Curve::new(points)
+        });
+        std::array::from_fn(|c| {
+            (0..=u16::MAX)
+                .map(|i| {
+                    let y = master.at(own[c].at(i as f32 / 65535.0));
+                    (srgb(decode(y)).clamp(0.0, 1.0) * 65535.0).round() as u16
+                })
+                .collect()
         })
     }
 }
@@ -226,6 +503,10 @@ pub struct Report {
     pub base: [f32; 3],
     /// The white balance of the negative: what each channel is multiplied by.
     pub wb: [f32; 3],
+    /// Each layer's contrast as a share of green's, as used.
+    pub layers: [f32; 3],
+    /// The layers were measured on the frame, not given.
+    pub layers_measured: bool,
     pub levels: Levels,
     /// Things that make the result doubtful, each one a sentence.
     pub warnings: Vec<String>,
@@ -239,6 +520,9 @@ pub struct Options {
     pub base: Option<[f32; 3]>,
     /// Where the bare base is in the picture: a gap between frames, the rebate.
     pub base_area: Option<Area>,
+    /// Each layer's contrast as a share of green's, `[red, 1, blue]`; `None` to measure
+    /// it on the frame.
+    pub layers: Option<[f32; 3]>,
     /// The frame, without rebate, gaps or holes: where the levels are measured.
     /// `None` for the middle of the picture.
     pub frame: Option<Area>,
@@ -250,7 +534,7 @@ pub struct Options {
     /// `levels_shrink` gives for a RAW file as it is, 1 for a copy already that much
     /// smaller, so that both get the same.
     pub shrink: usize,
-    /// Encoded values, 0 to 1, to use as black and white instead of the measured ones.
+    /// Encoded values, from 0, to use as black and white instead of the measured ones.
     pub black: Option<[f32; 3]>,
     pub white: Option<[f32; 3]>,
     /// What is changed on the positive after that.
@@ -262,6 +546,7 @@ impl Default for Options {
         Options {
             base: None,
             base_area: None,
+            layers: None,
             frame: None,
             clip_shadows: 0.5,
             clip_highlights: 0.001,
@@ -278,18 +563,9 @@ pub fn white_balance(base: [f32; 3]) -> [f32; 3] {
     base.map(|b| base[1] / b)
 }
 
-/// The positive of a sensor value `v`, in linear light: the reciprocal of the balanced
-/// value, less that of a sensor at its ceiling (`n_sat`, the largest term of the white
-/// balance). Never below 0, and not held at 1: the film holder is told by how far above
-/// it is. No light at all reads as one step of the sensor.
-pub fn positive(v: f32, wb: f32, n_sat: f32) -> f32 {
-    let n = wb * v.max(FLOOR);
-    (GAIN * SCALE * (1.0 / n - 1.0 / n_sat)).max(0.0)
-}
-
-/// A positive held in 0..1 and encoded: a square root with a straight toe.
+/// A positive, from 0, encoded: a square root with a straight toe. Not held at 1.
 pub fn encode(lin: f32) -> f32 {
-    let lin = lin.clamp(0.0, 1.0);
+    let lin = lin.max(0.0);
     if lin > 0.01947 {
         1.075 * lin.sqrt() - 0.075
     } else {
@@ -297,14 +573,15 @@ pub fn encode(lin: f32) -> f32 {
     }
 }
 
-/// A stretched value, 0..1, turned back into linear light.
+/// A stretched value, held in 0..1, turned back into linear light.
 pub fn decode(w: f32) -> f32 {
     w.clamp(0.0, 1.0).powf(DECODE)
 }
 
-/// Where an encoded value `e` lands when its channel is stretched between `lo` and `hi`.
+/// Where an encoded value `e` lands when its channel is stretched between `lo` and `hi`:
+/// on the black target at `lo`, the white one at `hi`, and past them beyond.
 pub fn stretch(e: f32, lo: f32, hi: f32) -> f32 {
-    (TARGET.0 + (e - lo) / (hi - lo) * (TARGET.1 - TARGET.0)).clamp(0.0, 1.0)
+    TARGET.0 + (e - lo) / (hi - lo) * (TARGET.1 - TARGET.0)
 }
 
 /// How many times a picture of `w` by `h` is shrunk before its levels are measured:
@@ -313,29 +590,27 @@ pub fn levels_shrink(w: usize, h: usize) -> usize {
     w.max(h).div_ceil(LEVELS_SIDE).max(1)
 }
 
-/// The encoded value of a colour picked on the negative, the film's base being `base`:
-/// what to give as a black or a white point.
-pub fn level(rgb: [f32; 3], base: [f32; 3]) -> [f32; 3] {
-    let wb = white_balance(base);
-    let n_sat = wb.into_iter().fold(f32::MIN_POSITIVE, f32::max);
-    std::array::from_fn(|c| encode(positive(rgb[c], wb[c], n_sat)))
-}
-
 fn median(values: &mut [f32]) -> f32 {
     let mid = values.len() / 2;
     *values.select_nth_unstable_by(mid, f32::total_cmp).1
 }
 
-/// The bare base in an area of nothing else: the median of each channel, which a speck
-/// of dust or a scratch in the area does not move.
-pub fn measure_base(img: &Linear, area: Area) -> Result<[f32; 3]> {
-    img.check(area, "base")?;
-    let mut base = [0.0; 3];
-    for (c, level) in base.iter_mut().enumerate() {
+/// The colour of an area, each channel's median: a speck of dust or a scratch in it does
+/// not move it.
+fn median_of(img: &Linear, area: Area, what: &str) -> Result<[f32; 3]> {
+    img.check(area, what)?;
+    let mut colour = [0.0; 3];
+    for (c, level) in colour.iter_mut().enumerate() {
         let mut values: Vec<f32> = img.pixels(area).map(|p| p[c]).collect();
         *level = median(&mut values);
     }
-    usable_base(base)
+    Ok(colour)
+}
+
+/// The bare base in an area of nothing else: the median of each channel, which a speck
+/// of dust or a scratch in the area does not move.
+pub fn measure_base(img: &Linear, area: Area) -> Result<[f32; 3]> {
+    usable_base(median_of(img, area, "base")?)
 }
 
 /// The bare base when nobody pointed at it: the clearest film in the picture, in each
@@ -365,61 +640,105 @@ fn usable_base(base: [f32; 3]) -> Result<[f32; 3]> {
     }
 }
 
-/// What the frame holds, measured once: its levels and what is doubtful about it.
+/// A layer contrast as used: held in `LAYER_RANGE`, 1 when it is not a number.
+fn held_layer(layer: f32) -> f32 {
+    if layer.is_finite() {
+        layer.clamp(LAYER_RANGE.0, LAYER_RANGE.1)
+    } else {
+        1.0
+    }
+}
+
+/// How dense the film is over its base in each channel, in log units.
+fn density(v: [f32; 3], base: [f32; 3]) -> [f64; 3] {
+    std::array::from_fn(|c| (base[c] as f64 / v[c].max(FLOOR) as f64).log10())
+}
+
+/// Each layer's contrast as a share of green's, as the frame shows it: the slope of the
+/// channel's density against green's, fitted across the frame's film (a total least
+/// squares line, which takes neither channel for exact). 1 when the frame's greens spread
+/// too little to tell.
+fn layers_of(px: &[[f32; 3]], base: [f32; 3]) -> [f32; 3] {
+    // the count, then the sums of r, g, b, r², g², b², g·r and g·b
+    let sums = px
+        .par_iter()
+        .filter(|v| v.iter().all(|&x| x < CEILING))
+        .map(|&v| {
+            let [r, g, b] = density(v, base);
+            [1.0, r, g, b, r * r, g * g, b * b, g * r, g * b]
+        })
+        .reduce(|| [0.0; 9], |a, b| std::array::from_fn(|i| a[i] + b[i]));
+    let n = sums[0];
+    if n < 2.0 {
+        return [1.0; 3];
+    }
+    let mean = |i: usize| sums[i] / n;
+    let covariance = |sum: usize, a: usize, b: usize| sums[sum] / n - mean(a) * mean(b);
+    let gg = covariance(5, 2, 2);
+    if gg.max(0.0).sqrt() < LAYER_SPREAD {
+        return [1.0; 3];
+    }
+    let slope = |cc: f64, gc: f64| {
+        if gc <= 0.0 {
+            return 1.0;
+        }
+        let diff = cc - gg;
+        ((diff + (diff * diff + 4.0 * gc * gc).sqrt()) / (2.0 * gc)) as f32
+    };
+    [
+        held_layer(slope(covariance(4, 1, 1), covariance(7, 2, 1))),
+        1.0,
+        held_layer(slope(covariance(6, 3, 3), covariance(8, 2, 3))),
+    ]
+}
+
+/// Each layer's contrast as a share of green's, from areas of the negative that were grey
+/// in the scene. A grey is as dense in every layer once their contrasts are evened out,
+/// and so is the bare base: the line goes through it, `layer = Σ d·d_g / Σ d_g²`.
+pub fn layers_from_greys(img: &Linear, base: [f32; 3], greys: &[Area]) -> Result<[f32; 3]> {
+    if greys.is_empty() {
+        return Err(Error::Invalid(
+            "Pick at least one area that was grey in the scene.".into(),
+        ));
+    }
+    let mut sums = [0.0f64; 3];
+    for &area in greys {
+        let d = density(median_of(img, area, "grey")?, base);
+        if d[1] < 0.05 {
+            return Err(Error::Invalid(
+                "That is about as clear as the film's base: pick greys of the scene, from \
+                 a mid-grey to a white, not bare film."
+                    .into(),
+            ));
+        }
+        for c in 0..3 {
+            sums[c] += d[c] * d[1];
+        }
+    }
+    Ok([
+        held_layer((sums[0] / sums[1]) as f32),
+        1.0,
+        held_layer((sums[2] / sums[1]) as f32),
+    ])
+}
+
+/// What the frame holds, measured once: its levels, its layers and what is doubtful.
 struct Measured {
     levels: Levels,
+    layers: [f32; 3],
     /// The share of the frame that is film holder.
     holder: f64,
-    /// For each channel, the share of the film at the sensor's ceiling, and the share
-    /// brighter than the positive can hold.
+    /// For each channel, the share of the film at the sensor's ceiling.
     clipped: [f64; 3],
-    lost: [f64; 3],
-}
-
-/// What `measure` counts over the blocks of a frame: a histogram per channel, the blocks
-/// of film and of holder, and the film's clipped and lost ones.
-struct Tally {
-    counts: Vec<[u32; 3]>,
-    film: u64,
-    holder: u64,
-    clipped: [u64; 3],
-    lost: [u64; 3],
-}
-
-impl Tally {
-    fn new(bins: usize) -> Tally {
-        Tally {
-            counts: vec![[0; 3]; bins],
-            film: 0,
-            holder: 0,
-            clipped: [0; 3],
-            lost: [0; 3],
-        }
-    }
-
-    fn add(mut self, other: Tally) -> Tally {
-        for (mine, theirs) in self.counts.iter_mut().zip(&other.counts) {
-            for c in 0..3 {
-                mine[c] += theirs[c];
-            }
-        }
-        self.film += other.film;
-        self.holder += other.holder;
-        for c in 0..3 {
-            self.clipped[c] += other.clipped[c];
-            self.lost[c] += other.lost[c];
-        }
-        self
-    }
 }
 
 fn measure(
     img: &Linear,
     base: [f32; 3],
     frame: Area,
-    clip_shadows: f32,
-    clip_highlights: f32,
+    (clip_shadows, clip_highlights): (f32, f32),
     shrink: usize,
+    layers: Option<[f32; 3]>,
 ) -> Result<Measured> {
     img.check(frame, "frame")?;
     for clip in [clip_shadows, clip_highlights] {
@@ -442,58 +761,70 @@ fn measure(
         (x0, y0)
     };
     let (w, h) = ((x1 - x0) / k, (y1 - y0) / k);
-    let wb = white_balance(base);
-    let n_sat = wb.into_iter().fold(f32::MIN_POSITIVE, f32::max);
-    let bins = (1.0 / BIN) as usize + 1;
-    // Each row of blocks is counted on whichever core is free, and the counts added up:
-    // the same counts whatever the order.
-    let Tally {
-        counts,
-        film,
-        holder,
-        clipped,
-        lost,
-    } = (0..h)
+    // each block's mean, rows on whichever core is free
+    let blocks: Vec<[f32; 3]> = (0..h)
         .into_par_iter()
-        .fold(
-            || Tally::new(bins),
-            |mut tally, y| {
-                for x in 0..w {
-                    let mut sum = [0.0f32; 3];
-                    for yy in 0..k {
-                        let row = (y0 + y * k + yy) * img.w + x0 + x * k;
-                        for p in &img.px[row..row + k] {
-                            for c in 0..3 {
-                                sum[c] += p[c];
-                            }
+        .flat_map_iter(|y| {
+            (0..w).map(move |x| {
+                let mut sum = [0.0f32; 3];
+                for yy in 0..k {
+                    let row = (y0 + y * k + yy) * img.w + x0 + x * k;
+                    for p in &img.px[row..row + k] {
+                        for c in 0..3 {
+                            sum[c] += p[c];
                         }
                     }
-                    let v = sum.map(|s| s / (k * k) as f32);
-                    let lin: [f32; 3] = std::array::from_fn(|c| positive(v[c], wb[c], n_sat));
-                    if lin.iter().any(|&l| l >= HOLDER) {
-                        tally.holder += 1; // the holder, not the film
-                        continue;
-                    }
-                    tally.film += 1;
-                    for (c, &l) in lin.iter().enumerate() {
-                        tally.counts[((encode(l) / BIN) as usize).min(bins - 1)][c] += 1;
-                        tally.clipped[c] += (v[c] >= CEILING) as u64;
-                        tally.lost[c] += (l >= 1.0) as u64;
-                    }
                 }
-                tally
-            },
-        )
-        .reduce(|| Tally::new(bins), Tally::add);
-    if film == 0 {
+                sum.map(|s| s / (k * k) as f32)
+            })
+        })
+        .collect();
+    let probe = Film::new(base, [1.0; 3]);
+    let film_px: Vec<[f32; 3]> = blocks
+        .par_iter()
+        .copied()
+        .filter(|&v| !probe.holds_back(v))
+        .collect();
+    if film_px.is_empty() {
         return Err(Error::Invalid(
             "No light comes through the frame: there is no film to convert there.".into(),
         ));
     }
+    let layers = layers
+        .map(|l| l.map(held_layer))
+        .unwrap_or_else(|| layers_of(&film_px, base));
+    let film = Film::new(base, layers);
+    let bins = (E_MAX / BIN) as usize + 1;
+    let empty = || (vec![[0u32; 3]; bins], [0u64; 3]);
+    // a histogram per chunk of blocks, added up: the same counts whatever the order
+    let (counts, clipped) = film_px
+        .par_chunks(1 << 16)
+        .map(|chunk| {
+            let (mut counts, mut clipped) = empty();
+            for &v in chunk {
+                for (c, e) in film.encoded(v).into_iter().enumerate() {
+                    counts[((e / BIN) as usize).min(bins - 1)][c] += 1;
+                    clipped[c] += (v[c] >= CEILING) as u64;
+                }
+            }
+            (counts, clipped)
+        })
+        .reduce(empty, |(mut counts, mut clipped), (more, more_clipped)| {
+            for (mine, theirs) in counts.iter_mut().zip(&more) {
+                for c in 0..3 {
+                    mine[c] += theirs[c];
+                }
+            }
+            for c in 0..3 {
+                clipped[c] += more_clipped[c];
+            }
+            (counts, clipped)
+        });
+    let film_n = film_px.len() as u64;
     // The bin where `percent` of the frame is left behind in channel `c`, counting from
     // the bottom or from the top.
     let at = |c: usize, percent: f32, from_top: bool| {
-        let target = (film as f64 * percent as f64 / 100.0) as u64;
+        let target = (film_n as f64 * percent as f64 / 100.0) as u64;
         let mut seen = 0u64;
         let mut found = |i: &usize| {
             seen += counts[*i][c] as u64;
@@ -514,9 +845,9 @@ fn measure(
     let share = |n: u64, of: u64| n as f64 / of as f64;
     Ok(Measured {
         levels,
-        holder: share(holder, film + holder),
-        clipped: clipped.map(|n| share(n, film)),
-        lost: lost.map(|n| share(n, film)),
+        layers,
+        holder: share(blocks.len() as u64 - film_n, blocks.len() as u64),
+        clipped: clipped.map(|n| share(n, film_n)),
     })
 }
 
@@ -524,7 +855,7 @@ fn measure(
 /// shrunk `shrink` times: `clip_shadows` percent of it left out below, `clip_highlights`
 /// percent above, and the film holder left out altogether. Specks of dust (opaque, so
 /// white in the positive) and scratches fall in what is left out, as long as they cover
-/// less than that.
+/// less than that. The layers' contrasts are measured there too when not given.
 pub fn auto_levels(
     img: &Linear,
     base: [f32; 3],
@@ -532,8 +863,10 @@ pub fn auto_levels(
     clip_shadows: f32,
     clip_highlights: f32,
     shrink: usize,
+    layers: Option<[f32; 3]>,
 ) -> Result<Levels> {
-    Ok(measure(img, base, frame, clip_shadows, clip_highlights, shrink)?.levels)
+    let clips = (clip_shadows, clip_highlights);
+    Ok(measure(img, base, frame, clips, shrink, layers)?.levels)
 }
 
 /// The sRGB curve: linear light, 0..1, to the value written in a file.
@@ -622,8 +955,15 @@ impl Positive {
     }
 }
 
-/// The positive of a negative, and what was found on the way.
-pub fn convert(img: &Linear, options: &Options) -> Result<(Positive, Report)> {
+/// Everything a conversion settles before it touches a pixel: the film, the levels as
+/// used (moved by the adjustments) and the report.
+struct Prepared {
+    film: Film,
+    used: Levels,
+    report: Report,
+}
+
+fn prepare(img: &Linear, options: &Options) -> Result<Prepared> {
     let mut warnings = Vec::new();
     let base = match (options.base, options.base_area) {
         (Some(base), _) => usable_base(base)?,
@@ -642,9 +982,9 @@ pub fn convert(img: &Linear, options: &Options) -> Result<(Positive, Report)> {
         img,
         base,
         frame,
-        options.clip_shadows,
-        options.clip_highlights,
+        (options.clip_shadows, options.clip_highlights),
         options.shrink,
+        options.layers,
     )?;
     let mut levels = measured.levels;
     let names = ["red", "green", "blue"];
@@ -664,12 +1004,14 @@ pub fn convert(img: &Linear, options: &Options) -> Result<(Positive, Report)> {
                  lost there. Shoot the negative with less exposure."
             ));
         }
-        if measured.lost[c] > CLIPPED_SHARE {
-            warnings.push(format!(
-                "The brightest tones are lost in the {name} channel: the film lets too \
-                 little light through there. Shoot the negative with more exposure."
-            ));
-        }
+    }
+    if base.iter().all(|&b| b < DARK_BASE) {
+        warnings.push(
+            "The scan is dark: the film's base reads less than a sixteenth of what the \
+             sensor holds. Shoot the negatives with more exposure: the densest parts of \
+             the film would show less noise."
+                .into(),
+        );
     }
     if let Some(black) = options.black {
         levels.lo = black;
@@ -708,15 +1050,59 @@ pub fn convert(img: &Linear, options: &Options) -> Result<(Positive, Report)> {
             }
         }
     }
+    let film = Film::new(base, measured.layers);
+    Ok(Prepared {
+        film,
+        used: options.adjust.levels(levels),
+        report: Report {
+            base,
+            wb: film.wb,
+            layers: film.layers,
+            layers_measured: options.layers.is_none(),
+            levels,
+            warnings,
+        },
+    })
+}
 
-    let wb = white_balance(base);
-    let n_sat = wb.into_iter().fold(f32::MIN_POSITIVE, f32::max);
-    // Decoding and the sRGB curve, read from a table: 65536 steps of stretched value.
-    let table: Vec<u16> = (0..=u16::MAX)
-        .map(|i| (srgb(decode(i as f32 / 65535.0)).clamp(0.0, 1.0) * 65535.0).round() as u16)
-        .collect();
+/// The film a conversion would use: its base and its layers, measured as `convert`
+/// measures them when not given.
+pub fn film(img: &Linear, options: &Options) -> Result<Film> {
+    Ok(prepare(img, options)?.film)
+}
+
+/// The warmth and the tint that make an area of the negative come out grey, with
+/// everything else as asked: what the grey picker sets. Warmth and tint come first among
+/// the adjustments, and the others keep a grey grey. Held between -1 and 1.
+pub fn neutral(img: &Linear, options: &Options, area: Area) -> Result<(f32, f32)> {
+    let Prepared { film, used, .. } = prepare(img, options)?;
+    let e = film.encoded(median_of(img, area, "grey")?);
+    let u: [f32; 3] = std::array::from_fn(|c| {
+        (stretch(e[c], used.lo[c], used.hi[c]) - TARGET.0) / (TARGET.1 - TARGET.0)
+    });
+    if u.iter().any(|u| !(0.001..0.999).contains(u)) {
+        return Err(Error::Invalid(
+            "That comes out black or white in the positive: pick a mid-tone that was grey \
+             in the scene."
+                .into(),
+        ));
+    }
+    // Each channel raised to 2^x, the three made equal: x = (mean - a) / ln 2 with
+    // a = ln(-ln u). Warmth and tint give x = -COLOUR_REACH * shift(warmth, tint).
+    let a = u.map(|u| (-u.ln()).ln());
+    let mean = (a[0] + a[1] + a[2]) / 3.0;
+    let x = a.map(|a| (mean - a) / std::f32::consts::LN_2);
+    let tint = x[1] / COLOUR_REACH;
+    let warmth = (x[2] - x[0]) / (2.0 * COLOUR_REACH);
+    Ok((warmth.clamp(-1.0, 1.0), tint.clamp(-1.0, 1.0)))
+}
+
+/// The positive of a negative, and what was found on the way.
+pub fn convert(img: &Linear, options: &Options) -> Result<(Positive, Report)> {
+    let Prepared { film, used, report } = prepare(img, options)?;
     let adjust = options.adjust.held();
-    let used = adjust.levels(levels);
+    // the curves, the decoding and the sRGB curve, read from a table per channel
+    let tables = adjust.tables();
     let mut px = vec![0u16; img.px.len() * 3];
     // row by row, on whichever core is free
     let width = img.w.max(1);
@@ -724,11 +1110,10 @@ pub fn convert(img: &Linear, options: &Options) -> Result<(Positive, Report)> {
         .zip(img.px.par_chunks(width))
         .for_each(|(out, row)| {
             for (o, p) in out.as_chunks_mut::<3>().0.iter_mut().zip(row) {
-                let w = std::array::from_fn(|c| {
-                    stretch(encode(positive(p[c], wb[c], n_sat)), used.lo[c], used.hi[c])
-                });
-                for (o, v) in o.iter_mut().zip(adjust.apply(w)) {
-                    *o = table[(v * 65535.0).round() as usize];
+                let e = film.encoded(*p);
+                let w = std::array::from_fn(|c| stretch(e[c], used.lo[c], used.hi[c]));
+                for (c, (o, v)) in o.iter_mut().zip(adjust.apply(w)).enumerate() {
+                    *o = tables[c][(v.clamp(0.0, 1.0) * 65535.0).round() as usize];
                 }
             }
         });
@@ -738,15 +1123,7 @@ pub fn convert(img: &Linear, options: &Options) -> Result<(Positive, Report)> {
         px,
         grey: adjust.black_and_white,
     };
-    Ok((
-        positive,
-        Report {
-            base,
-            wb,
-            levels,
-            warnings,
-        },
-    ))
+    Ok((positive, report))
 }
 
 #[cfg(test)]
@@ -754,9 +1131,8 @@ mod tests {
     use super::*;
 
     const BASE: [f32; 3] = [0.60, 0.30, 0.15];
-    /// What a sensor at its ceiling reads once balanced on `BASE`: the white balance is
-    /// `[0.5, 1, 2]`.
-    const N_SAT: f32 = 2.0;
+    /// The layers taken as they are, for tests of something else than their contrast.
+    const EVEN: Option<[f32; 3]> = Some([1.0; 3]);
     const GAMMA: [f32; 3] = [0.55, 0.65, 0.75];
 
     /// What the sensor sees of a film exposed to `log_h` (0 for none), through an orange
@@ -843,14 +1219,23 @@ mod tests {
 
     #[test]
     fn the_positive_is_the_reciprocal_of_the_light_and_never_infinite() {
-        // n = 0.1, n_sat = 2: 1.04 * 0.01 * (10 - 0.5)
-        assert!((positive(0.1, 1.0, 2.0) - 0.0988).abs() < 1e-6);
-        assert_eq!(positive(2.0, 1.0, 2.0), 0.0); // a clipped photosite is black
-        assert_eq!(positive(5.0, 1.0, 2.0), 0.0); // brighter still: never negative
+        // a grey base read as REF_BASE: t = v / REF_BASE, n = v, n_sat = 1
+        let film = Film::new([REF_BASE; 3], [1.0; 3]);
+        // 1.04 * 0.01 * (1 / (REF_BASE * 0.1) - 1)
+        let lin = film.positive(0.1 * REF_BASE, 1);
+        assert!((lin - 0.0104 * (1.0 / (REF_BASE * 0.1) - 1.0)).abs() < 1e-6, "{lin}");
+        assert!(lin > 0.8, "not held at 1 nor anywhere near it: {lin}");
+        assert_eq!(film.positive(1.0, 1), 0.0); // a clipped photosite is black
+        assert_eq!(film.positive(5.0, 1), 0.0); // brighter still: never negative
         for v in [0.0, -0.01] {
-            let lin = positive(v, 1.0, 2.0); // noise under the black level
+            let lin = film.positive(v, 1); // noise under the black level
             assert!(lin.is_finite() && lin > 100.0);
         }
+        // a layer of twice green's contrast is as bright at a hundredth of the light as
+        // green at a tenth
+        let layered = Film::new([REF_BASE; 3], [2.0, 1.0, 1.0]);
+        let (red, green) = (layered.positive(0.01 * REF_BASE, 0), film.positive(0.1 * REF_BASE, 1));
+        assert!((red - green).abs() < 1e-4, "{red} {green}");
     }
 
     #[test]
@@ -859,7 +1244,7 @@ mod tests {
         assert!((encode(0.01) - 0.038521).abs() < 1e-6);
         assert!((encode(0.25) - 0.4625).abs() < 1e-6);
         assert!((encode(1.0) - 1.0).abs() < 1e-6);
-        assert_eq!(encode(7.0), encode(1.0)); // held at the brightest
+        assert!(encode(7.0) > 2.7); // not held at the brightest
         assert!((encode(0.01947) - (1.075 * 0.01947f32.sqrt() - 0.075)).abs() < 1e-4); // the two parts meet
         assert!((decode(0.5) - 0.5f32.powf(1.8)).abs() < 1e-6);
         assert_eq!(decode(1.5), 1.0);
@@ -867,44 +1252,103 @@ mod tests {
     }
 
     #[test]
-    fn a_colour_picked_on_the_negative_is_its_encoded_positive() {
-        let picked = level(film(1.0), BASE);
-        let wb = white_balance(BASE);
-        for (c, &value) in picked.iter().enumerate() {
-            assert_eq!(value, encode(positive(film(1.0)[c], wb[c], N_SAT)));
+    fn layers_are_measured_on_the_frame_and_held_when_given() {
+        // GAMMA over green's: 0.846 and 1.154
+        let (_, report) = convert(&wedge(), &options()).unwrap();
+        assert!(report.layers_measured);
+        assert!((report.layers[0] - 0.55 / 0.65).abs() < 0.01, "{:?}", report.layers);
+        assert_eq!(report.layers[1], 1.0);
+        assert!((report.layers[2] - 0.75 / 0.65).abs() < 0.01, "{:?}", report.layers);
+        // a grey film measures as even
+        let (_, grey) = convert(&grey_wedge(), &options()).unwrap();
+        for l in grey.layers {
+            assert!((l - 1.0).abs() < 1e-3, "{:?}", grey.layers);
         }
+        // given by hand, they are used as they are, out of range held
+        let given = Options {
+            layers: Some([0.9, 1.0, 7.0]),
+            ..options()
+        };
+        let (_, report) = convert(&wedge(), &given).unwrap();
+        assert!(!report.layers_measured);
+        assert_eq!(report.layers, [0.9, 1.0, LAYER_RANGE.1]);
     }
+
+    #[test]
+    fn layers_are_solved_from_greys_picked_on_the_negative() {
+        let img = wedge();
+        let greys = [(55, 65, 0, 40), (155, 165, 0, 40)];
+        let layers = layers_from_greys(&img, BASE, &greys).unwrap();
+        assert!((layers[0] - 0.55 / 0.65).abs() < 1e-3, "{layers:?}");
+        assert!((layers[2] - 0.75 / 0.65).abs() < 1e-3, "{layers:?}");
+        // one grey is enough: the base is the other
+        let one = layers_from_greys(&img, BASE, &greys[..1]).unwrap();
+        assert!((one[2] - layers[2]).abs() < 1e-3, "{one:?}");
+        assert!(layers_from_greys(&img, BASE, &[GAP]).is_err(), "bare film is no grey");
+        assert!(
+            layers_from_greys(&img, BASE, &[greys[0], GAP]).is_err(),
+            "nor is it among real greys"
+        );
+        assert!(layers_from_greys(&img, BASE, &[]).is_err());
+    }
+
+    #[test]
+    fn the_grey_picker_makes_what_it_picks_come_out_grey() {
+        // a film read with even layers comes out tinted in its mid-tones
+        let tinted = Options {
+            layers: EVEN,
+            ..options()
+        };
+        let step = (105, 115, 0, 40);
+        let (warmth, tint) = neutral(&wedge(), &tinted, step).unwrap();
+        assert!(warmth.abs() > 0.01 || tint.abs() > 0.01, "{warmth} {tint}");
+        let picked = Options {
+            adjust: Adjust {
+                warmth,
+                tint,
+                ..Adjust::default()
+            },
+            ..tinted.clone()
+        };
+        let (positive, _) = convert(&wedge(), &picked).unwrap();
+        let [r, g, b] = at(&positive, 110);
+        let spread = r.max(g).max(b) - r.min(g).min(b);
+        assert!(spread < 150, "the step picked is not grey: {r} {g} {b}");
+        // black or white is no mid-tone
+        assert!(neutral(&wedge(), &tinted, (215, 220, 0, 40)).is_err());
+    }
+
 
     #[test]
     fn levels_are_the_ends_of_each_channel_of_the_frame() {
         let img = wedge();
-        let levels = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 1).unwrap();
-        let wb = white_balance(BASE);
-        for (c, &balance) in wb.iter().enumerate() {
-            let at = |log_h| encode(positive(film(log_h)[c], balance, N_SAT));
+        let levels = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 1, EVEN).unwrap();
+        let even = Film::new(BASE, [1.0; 3]);
+        for c in 0..3 {
+            let at = |log_h| even.encoded(film(log_h))[c];
             assert!((levels.lo[c] - at(0.2)).abs() < 2e-3, "{levels:?}");
             assert!((levels.hi[c] - at(2.2)).abs() < 2e-3, "{levels:?}");
         }
-        assert!(auto_levels(&img, BASE, STEPS, 50.0, 0.0, 1).is_err());
-        assert!(auto_levels(&img, BASE, STEPS, 0.0, 50.0, 1).is_err());
+        assert!(auto_levels(&img, BASE, STEPS, 50.0, 0.0, 1, EVEN).is_err());
+        assert!(auto_levels(&img, BASE, STEPS, 0.0, 50.0, 1, EVEN).is_err());
     }
 
     #[test]
     fn dust_smaller_than_the_clipping_does_not_move_the_levels() {
         let mut img = wedge();
-        let clean = auto_levels(&img, BASE, STEPS, 0.5, 0.5, 1).unwrap();
+        let clean = auto_levels(&img, BASE, STEPS, 0.5, 0.5, 1, EVEN).unwrap();
         for x in 100..104 {
             img.px[20 * img.w + x] = [0.9, 0.9, 0.9]; // clear specks
             img.px[21 * img.w + x] = [0.004, 0.004, 0.004]; // and dense ones
         }
-        assert_eq!(auto_levels(&img, BASE, STEPS, 0.5, 0.5, 1).unwrap(), clean);
+        assert_eq!(auto_levels(&img, BASE, STEPS, 0.5, 0.5, 1, EVEN).unwrap(), clean);
     }
 
     #[test]
     fn levels_are_found_in_a_frame_too_small_to_shrink() {
         let img = wedge();
         let tiny = (100, 103, 10, 12); // 3 x 2 pixels, to shrink 4 times
-        let levels = auto_levels(&img, BASE, tiny, 0.1, 0.001, 4).unwrap();
+        let levels = auto_levels(&img, BASE, tiny, 0.1, 0.001, 4, None).unwrap();
         assert!(levels.lo.iter().chain(&levels.hi).all(|v| v.is_finite()));
         for c in 0..3 {
             assert!(levels.hi[c] > levels.lo[c]);
@@ -922,8 +1366,8 @@ mod tests {
             };
             *p = p.map(|v| v * grain);
         }
-        let fine = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 1).unwrap();
-        let shrunk = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 2).unwrap();
+        let fine = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 1, EVEN).unwrap();
+        let shrunk = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 2, EVEN).unwrap();
         assert!(shrunk.hi[1] < fine.hi[1] && shrunk.lo[1] > fine.lo[1]);
     }
 
@@ -935,9 +1379,10 @@ mod tests {
             *p = p.map(|v| v * grain);
         }
         // a frame that does not start on a multiple of 3, measured on the whole picture
-        // shrunk 3 times, and on a copy 3 times smaller with the frame rounded inward
-        let whole = auto_levels(&img, BASE, (13, 207, 4, 38), 0.5, 0.5, 3).unwrap();
-        let copy = auto_levels(&img.shrunk(3), BASE, (5, 69, 2, 12), 0.5, 0.5, 1).unwrap();
+        // shrunk 3 times, and on a copy 3 times smaller with the frame rounded inward: the
+        // same levels, from the same layers
+        let whole = auto_levels(&img, BASE, (13, 207, 4, 38), 0.5, 0.5, 3, None).unwrap();
+        let copy = auto_levels(&img.shrunk(3), BASE, (5, 69, 2, 12), 0.5, 0.5, 1, None).unwrap();
         assert_eq!(whole, copy);
         assert_eq!(levels_shrink(7752, 5184), 4);
         assert_eq!(levels_shrink(6000, 4000), 3);
@@ -956,7 +1401,7 @@ mod tests {
         let img = Linear {
             w: 8,
             h: 8,
-            px: vec![[0.069, 0.0345, 0.01725]; 64], // encodes to 0.51
+            px: vec![[0.167, 0.0835, 0.04175]; 64], // encodes to 0.51
         };
         let (_, report) = convert(&img, &flat).unwrap();
         assert_eq!(report.levels.lo, [0.5; 3]);
@@ -970,14 +1415,14 @@ mod tests {
 
     #[test]
     fn the_holder_is_left_out_of_the_levels() {
-        let film_only = auto_levels(&wedge(), BASE, (10, 200, 0, 40), 0.0, 0.0, 1).unwrap();
+        let film_only = auto_levels(&wedge(), BASE, (10, 200, 0, 40), 0.0, 0.0, 1, EVEN).unwrap();
         let mut img = wedge();
         for y in 0..40 {
             for x in 200..220 {
                 img.px[y * img.w + x] = [1e-5; 3]; // the holder
             }
         }
-        let with_holder = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 1).unwrap();
+        let with_holder = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 1, EVEN).unwrap();
         assert_eq!(with_holder, film_only);
         let (_, report) = convert(&img, &options()).unwrap();
         assert!(report.warnings.iter().any(|w| w.contains("the holder")));
@@ -986,15 +1431,16 @@ mod tests {
             h: 4,
             px: vec![[0.0; 3]; 16],
         };
-        assert!(auto_levels(&nothing, BASE, (0, 4, 0, 4), 0.1, 0.1, 1).is_err());
+        assert!(auto_levels(&nothing, BASE, (0, 4, 0, 4), 0.1, 0.1, 1, None).is_err());
     }
 
     #[test]
     fn stretching_puts_the_ends_on_the_targets() {
         assert!((stretch(0.2, 0.2, 0.7) - 0.02).abs() < 1e-6);
         assert!((stretch(0.7, 0.2, 0.7) - 0.98).abs() < 1e-6);
-        assert_eq!(stretch(5.0, 0.2, 0.7), 1.0);
-        assert_eq!(stretch(-5.0, 0.2, 0.7), 0.0);
+        // past them, beyond: what is held at black or white is held at the very end
+        assert!(stretch(5.0, 0.2, 0.7) > 1.0);
+        assert!(stretch(-5.0, 0.2, 0.7) < 0.0);
     }
 
     #[test]
@@ -1020,7 +1466,7 @@ mod tests {
     #[test]
     fn a_flat_negative_is_told_and_not_stretched_to_grain() {
         let px = (0..400)
-            .map(|i| film(1.0 + 0.0005 * (i % 20) as f32))
+            .map(|i| film(1.0 + 0.0002 * (i % 20) as f32))
             .collect();
         let img = Linear { w: 20, h: 20, px };
         let flat = Options {
@@ -1088,26 +1534,15 @@ mod tests {
     }
 
     #[test]
-    fn tones_brighter_than_the_positive_can_hold_are_told() {
-        let mut img = grey_wedge();
-        let (_, report) = convert(&img, &options()).unwrap();
-        assert!(
-            !report
-                .warnings
-                .iter()
-                .any(|w| w.contains("brightest tones"))
-        );
-        for y in 0..40 {
-            for x in 180..220 {
-                let p = &mut img.px[y * img.w + x];
-                *p = p.map(|v| v * 0.3); // a film too dense for the light behind it
-            }
-        }
-        let (_, report) = convert(&img, &options()).unwrap();
-        for name in ["red", "green", "blue"] {
-            let lost = format!("brightest tones are lost in the {name} channel");
-            assert!(report.warnings.iter().any(|w| w.contains(&lost)), "{name}");
-        }
+    fn a_scan_shot_far_too_dark_is_told() {
+        let (_, usual) = convert(&wedge(), &options()).unwrap();
+        assert!(!usual.warnings.iter().any(|w| w.contains("scan is dark")));
+        let dark = Linear {
+            px: wedge().px.iter().map(|p| p.map(|v| v * 0.1)).collect(),
+            ..wedge()
+        };
+        let (_, report) = convert(&dark, &options()).unwrap();
+        assert!(report.warnings.iter().any(|w| w.contains("scan is dark")), "{:?}", report.warnings);
     }
 
     #[test]
@@ -1178,6 +1613,151 @@ mod tests {
     }
 
     #[test]
+    fn exposure_lights_the_whole_picture_and_contrast_turns_on_mid_grey() {
+        let plain = |w: f32| [w; 3];
+        // one stop more is twice the light everywhere, black included
+        let brighter = Adjust {
+            exposure: 0.5,
+            ..Adjust::default()
+        };
+        for w in [TARGET.0, 0.3, 0.6] {
+            let [v, _, _] = brighter.apply(plain(w));
+            assert!((decode(v) / decode(w) - 2.0).abs() < 1e-3, "{w} became {v}");
+        }
+        // contrast keeps mid-grey, black and white, and pushes the rest away from it
+        let mid = TARGET.0 + pivot() * (TARGET.1 - TARGET.0);
+        let harder = Adjust {
+            contrast: 0.5,
+            ..Adjust::default()
+        };
+        let softer = Adjust {
+            contrast: -0.5,
+            ..Adjust::default()
+        };
+        for end in [TARGET.0, mid, TARGET.1] {
+            assert!((harder.apply(plain(end))[0] - end).abs() < 1e-5, "{end}");
+        }
+        assert!(harder.apply(plain(mid - 0.1))[0] < mid - 0.1);
+        assert!(harder.apply(plain(mid + 0.1))[0] > mid + 0.1);
+        assert!(softer.apply(plain(mid - 0.1))[0] > mid - 0.1);
+        assert!(softer.apply(plain(mid + 0.1))[0] < mid + 0.1);
+    }
+
+    #[test]
+    fn the_shadows_and_the_highlights_take_their_own_colour() {
+        let levels = Levels {
+            lo: [0.2; 3],
+            hi: [0.6; 3],
+        };
+        let moved = |adjust: Adjust| adjust.levels(levels);
+        // warmer shadows: red's black point lower, blue's higher, green's where it was
+        let warm_shadows = moved(Adjust {
+            shadow_warmth: 1.0,
+            ..Adjust::default()
+        });
+        assert!(warm_shadows.lo[0] < 0.2 && warm_shadows.lo[1] == 0.2 && warm_shadows.lo[2] > 0.2);
+        assert_eq!(warm_shadows.hi, levels.hi);
+        // greener highlights: green's white point lower, the others' higher
+        let green_highlights = moved(Adjust {
+            highlight_tint: -1.0,
+            ..Adjust::default()
+        });
+        assert!(green_highlights.hi[1] < 0.6 && green_highlights.hi[0] > 0.6);
+        assert_eq!(green_highlights.lo, levels.lo);
+        // in the picture: the darkest step of a grey film turns warm, its brightest stays grey
+        let (positive, _) = convert(
+            &grey_wedge(),
+            &Options {
+                adjust: Adjust {
+                    shadow_warmth: 1.0,
+                    ..Adjust::default()
+                },
+                ..options()
+            },
+        )
+        .unwrap();
+        let [r, _, b] = at(&positive, 15);
+        assert!(r > b + 500, "{r} {b}");
+        let [r, _, b] = at(&positive, 215);
+        assert!(r.abs_diff(b) < 300, "{r} {b}");
+    }
+
+    #[test]
+    fn curves_bend_the_picture_last_channel_by_channel() {
+        let with = |curves: Curves| {
+            let options = Options {
+                adjust: Adjust {
+                    curves,
+                    ..Adjust::default()
+                },
+                ..options()
+            };
+            convert(&grey_wedge(), &options).unwrap().0
+        };
+        let plain = convert(&grey_wedge(), &options()).unwrap().0;
+        // a straight line changes nothing
+        let straight = with(Curves {
+            master: vec![[0.0, 0.0], [1.0, 1.0]],
+            red: vec![[0.5, 0.5]],
+            ..Curves::default()
+        });
+        assert_eq!(straight, plain);
+        // a raised middle brightens the mid-tones and keeps the ends
+        let lifted = with(Curves {
+            master: vec![[0.5, 0.65]],
+            ..Curves::default()
+        });
+        assert!(at(&lifted, 105)[1] > at(&plain, 105)[1] + 1000);
+        assert_eq!(at(&lifted, 1)[1], 0);
+        // a curve on red moves red alone
+        let redder = with(Curves {
+            red: vec![[0.5, 0.65]],
+            ..Curves::default()
+        });
+        let ([r, g, b], [r0, g0, b0]) = (at(&redder, 105), at(&plain, 105));
+        assert!(r > r0 + 1000 && g == g0 && b == b0);
+        // and nothing in black and white, where there is no channel left of its own
+        let grey = |curves: Curves| {
+            let options = Options {
+                adjust: Adjust {
+                    black_and_white: true,
+                    curves,
+                    ..Adjust::default()
+                },
+                ..options()
+            };
+            convert(&grey_wedge(), &options).unwrap().0
+        };
+        let red_in_grey = grey(Curves {
+            red: vec![[0.5, 0.65]],
+            ..Curves::default()
+        });
+        assert_eq!(red_in_grey, grey(Curves::default()));
+    }
+
+    #[test]
+    fn a_curve_is_held_whatever_points_it_is_given() {
+        assert!(held_curve(&[]).is_empty());
+        assert!(held_curve(&[[0.0, 0.0], [1.0, 1.0]]).is_empty());
+        assert_eq!(
+            held_curve(&[[0.7, 2.0], [f32::NAN, 0.1], [0.3, -1.0], [0.3, 0.4]]),
+            vec![[0.0, 0.0], [0.3, 0.0], [0.7, 1.0], [1.0, 1.0]]
+        );
+        let many: Vec<[f32; 2]> = (0..40).map(|i| [i as f32 / 40.0, 0.5]).collect();
+        let kept = held_curve(&many);
+        assert_eq!(kept.len(), CURVE_POINTS + 1);
+        assert_eq!(kept[kept.len() - 1], [1.0, 1.0], "the white end is never dropped");
+        // a curve through points never overshoots them
+        let curve = Curve::new(&held_curve(&[[0.2, 0.1], [0.3, 0.9], [0.8, 0.95]]));
+        for i in 0..=100 {
+            let y = curve.at(i as f32 / 100.0);
+            assert!((0.0..=1.0).contains(&y));
+        }
+        assert!((curve.at(0.3) - 0.9).abs() < 1e-6);
+        assert!(curve.at(0.55) <= 0.95 && curve.at(0.55) >= 0.9);
+    }
+
+    #[test]
     fn black_and_white_leaves_no_colour_whatever_the_cast() {
         let sepia = [0.6, 0.5, 0.35];
         let grey = |adjust: Adjust| {
@@ -1241,13 +1821,12 @@ mod tests {
     #[test]
     fn the_black_and_the_white_of_the_picture_stay_where_they_are() {
         let all = Adjust {
-            black: 0.0,
-            white: 0.0,
             warmth: 0.7,
             tint: -0.4,
             saturation: 0.9,
+            contrast: 0.6,
             brightness: 0.8,
-            black_and_white: false,
+            ..Adjust::default()
         };
         // the two targets are the picture's black and white: neither moves, in any channel
         for end in [TARGET.0, TARGET.1] {
@@ -1326,6 +1905,53 @@ mod tests {
                 ..Adjust::default()
             }
         );
+    }
+
+    #[test]
+    fn a_colour_film_comes_out_grey_in_its_mid_tones_too() {
+        // three layers of contrasts 0.55, 0.65 and 0.75: grey in the scene, grey on paper
+        let (positive, _) = convert(&wedge(), &options()).unwrap();
+        for step in 1..22 {
+            let [r, g, b] = at(&positive, step * 10 + 5);
+            let spread = r.max(g).max(b) - r.min(g).min(b);
+            assert!(spread < 600, "step {step} is not neutral: {r} {g} {b}");
+        }
+    }
+
+    #[test]
+    fn a_negative_shot_darker_gives_the_same_positive() {
+        let darker = |img: Linear, by: f32| Linear {
+            px: img.px.iter().map(|p| p.map(|v| v * by)).collect(),
+            ..img
+        };
+        let (plain, _) = convert(&wedge(), &options()).unwrap();
+        let (two_stops, _) = convert(&darker(wedge(), 0.25), &options()).unwrap();
+        for (a, b) in plain.px.iter().zip(&two_stops.px) {
+            assert!(a.abs_diff(*b) <= 1, "{a} shot as usual, {b} two stops darker");
+        }
+    }
+
+    #[test]
+    fn nothing_dense_is_cut_before_the_levels() {
+        // a film far too dense for the light behind it: its densest steps are still told
+        // apart, and the white point lands on the densest one
+        let img = Linear {
+            px: grey_wedge().px.iter().map(|p| p.map(|v| v * 0.2)).collect(),
+            ..grey_wedge()
+        };
+        let (positive, report) = convert(&img, &options()).unwrap();
+        assert!(
+            !report.warnings.iter().any(|w| w.contains("lost")),
+            "{:?}",
+            report.warnings
+        );
+        let mut last = 0;
+        for step in 15..22 {
+            let g = at(&positive, step * 10 + 5)[1];
+            assert!(g > last, "step {step} is no brighter than the one before");
+            last = g;
+        }
+        assert!((last as f32 - written(TARGET.1)).abs() < 300.0, "{last}");
     }
 
     #[test]
