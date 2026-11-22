@@ -828,16 +828,22 @@ $("use-folder").addEventListener("click", async () => {
 // The other half of the app: RAW files of colour negatives come in, each is shown as a
 // positive, and what is drawn on one (the film's base, the frame) serves for all of them.
 let mode = "scan";
-const DRAWN = { base: "#ffd60a", frame: "#30d158" };
+const DRAWN = { base: "#ffd60a", frame: "#30d158", greys: "#64d2ff" };
 const room = {
   negatives: [],   // what the app holds: { id, name, w, h }
   loading: [],     // names of the files being read
   current: null,   // the id of the negative shown
   base: null,      // { area, from, rgb }: drawn on the negative `from`, measured as `rgb`
-  frame: null,     // [x0, x1, y0, y1] in the RAW file's pixels, the same for every negative
+  frame: null,     // [x0, x1, y0, y1] in the RAW file's pixels: the first frame drawn, for every negative without one of its own
+  frames: new Map(), // the negatives' own frames, drawn or moved on them: id -> [x0, x1, y0, y1]
+  layers: null,    // { rgb, how, from }: the layers' contrasts set for every negative, or null to measure them on each
+  greys: null,     // { from, areas }: what was grey in the scene, picked on the negative `from`
+  picking: false,  // the next click on the picture picks a grey for the mid-tones
   converted: new Set(), // the ids of the negatives shown as positives: the others as shot
+  selected: new Set(), // the ids ticked in the list: Convert and Save act on all of them
   cropView: false, // show only the frame, when there is one
-  adjust: new Map(), // what is changed on each negative's positive: id -> { black, white, ..., black_and_white }
+  turns: new Map(), // quarter turns clockwise each negative is shown and saved with: id -> 1..3
+  adjust: new Map(), // what is changed on each negative's positive: id -> { black, white, ..., black_and_white, curves }
   picture: null,   // what is shown of the current negative
   report: null,    // what its conversion found, when it is shown converted
   seq: 0,          // only the last conversion asked for is shown
@@ -850,7 +856,9 @@ let developAgain = false; // a value changed while it was being made
 
 const ADJUSTS = [...document.querySelectorAll("input[data-adjust]")];
 const currentNegative = () => room.negatives.find((n) => n.id === room.current) || null;
-const showsCrop = () => room.cropView && !!room.frame;
+// the frame of a negative: its own, or the one shared by every negative
+const frameOf = (id) => room.frames.get(id) || room.frame;
+const showsCrop = () => room.cropView && !!frameOf(room.current);
 const drawKind = () => document.querySelector("input[name=draw]:checked").value;
 
 function setMode(next) {
@@ -884,17 +892,25 @@ function recipeFor(id) {
     clip_shadows: clamp(Number($("clip-shadows").value) || 0, 0, 10),
     clip_highlights: clamp(Number($("clip-highlights").value) || 0, 0, 1),
     crop: $("crop").checked,
-    frame: room.frame,
+    frame: frameOf(id),
   };
   if (room.base && room.base.from === id) recipe.base_area = room.base.area;
   else if (room.base && room.base.rgb) recipe.base = room.base.rgb;
-  // the sliders run from -100 to 100, the conversion counts from -1 to 1
+  if (room.layers) recipe.layers = room.layers.rgb;
+  if (turnsOf(id)) recipe.rotate = turnsOf(id);
+  // the sliders run from -100 to 100, the conversion counts from -1 to 1; the curves and
+  // black and white go as they are
   if (room.adjust.has(id)) {
     recipe.adjust = Object.fromEntries(Object.entries(room.adjust.get(id))
       .map(([k, v]) => [k, typeof v === "number" ? v / 100 : v]));
   }
   return recipe;
 }
+
+// quarter turns clockwise the negative is shown and saved with
+const turnsOf = (id) => room.turns.get(id) || 0;
+// the negatives ticked in the list, in its order
+const pickedIds = () => room.negatives.filter((n) => room.selected.has(n.id)).map((n) => n.id);
 
 function drawPositive() {
   const canvas = $("positive");
@@ -908,15 +924,24 @@ function drawPositive() {
   const cropped = showsCrop();
   canvas.classList.toggle("is-drawable", !cropped);
   if (cropped) canvas.style.cursor = "";
+  const frame = frameOf(negative.id);
   const [sx, sy, sw, sh] = cropped
-    ? [Math.floor(room.frame[0] * scale), Math.floor(room.frame[2] * scale),
-      Math.max(1, Math.round((room.frame[1] - room.frame[0]) * scale)), Math.max(1, Math.round((room.frame[3] - room.frame[2]) * scale))]
+    ? [Math.floor(frame[0] * scale), Math.floor(frame[2] * scale),
+      Math.max(1, Math.round((frame[1] - frame[0]) * scale)), Math.max(1, Math.round((frame[3] - frame[2]) * scale))]
     : [0, 0, picture.width, picture.height];
-  if (canvas.width !== sw || canvas.height !== sh) {
-    canvas.width = sw;
-    canvas.height = sh;
+  // turned, the canvas is as wide as the picture is high
+  const turns = turnsOf(negative.id);
+  const [cw, ch] = turns % 2 ? [sh, sw] : [sw, sh];
+  if (canvas.width !== cw || canvas.height !== ch) {
+    canvas.width = cw;
+    canvas.height = ch;
   }
   const ctx = canvas.getContext("2d");
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (turns === 1) ctx.translate(cw, 0);
+  else if (turns === 2) ctx.translate(cw, ch);
+  else if (turns === 3) ctx.translate(0, ch);
+  ctx.rotate(turns * Math.PI / 2);
   ctx.drawImage(picture, sx, sy, sw, sh, 0, 0, sw, sh);
   if (cropped) return;
   const outline = (area, color, dashed) => {
@@ -927,9 +952,10 @@ function drawPositive() {
     ctx.strokeRect(x0, y0, x1 - x0, y1 - y0);
   };
   const drawn = roomDrawing && roomDrawing.area ? roomDrawing.kind : null;
-  if (room.frame && drawn !== "frame") outline(room.frame, DRAWN.frame, false);
+  if (frame && drawn !== "frame") outline(frame, DRAWN.frame, false);
   if (room.base && room.base.from === negative.id && drawn !== "base") outline(room.base.area, DRAWN.base, false);
-  if (drawn) outline(roomDrawing.area, DRAWN[drawn], true);
+  if (room.greys && room.greys.from === negative.id) for (const area of room.greys.areas) outline(area, DRAWN.greys, false);
+  if (drawn) outline(roomDrawing.area, DRAWN[drawn] || DRAWN.greys, true);
 }
 
 function renderRoom() {
@@ -937,6 +963,15 @@ function renderRoom() {
   const items = room.negatives.map((n) => {
     const li = document.createElement("li");
     li.classList.toggle("is-current", n.id === room.current);
+    const pick = Object.assign(document.createElement("input"), { type: "checkbox", className: "negative-pick" });
+    pick.checked = room.selected.has(n.id);
+    pick.disabled = room.busy;
+    pick.setAttribute("aria-label", `Select ${n.name}`);
+    pick.title = "Select it: Convert and Save then act on every negative selected";
+    pick.addEventListener("change", () => {
+      if (pick.checked) room.selected.add(n.id); else room.selected.delete(n.id);
+      renderRoom();
+    });
     const name = Object.assign(document.createElement("button"), { type: "button", className: "negative-name", textContent: n.name });
     name.title = `${n.name}, ${n.w} × ${n.h}`;
     if (n.id === room.current) name.setAttribute("aria-current", "true");
@@ -947,9 +982,14 @@ function renderRoom() {
     remove.disabled = room.busy;
     remove.append(icon("close"));
     remove.addEventListener("click", () => removeNegative(n.id));
-    li.append(name, remove);
+    li.append(pick, name, remove);
     return li;
   });
+  const picked = pickedIds();
+  $("pick-all-row").hidden = room.negatives.length < 2;
+  $("pick-all").checked = picked.length > 0 && picked.length === room.negatives.length;
+  $("pick-all").indeterminate = picked.length > 0 && picked.length < room.negatives.length;
+  $("pick-all").disabled = room.busy;
   for (const name of room.loading) {
     const li = document.createElement("li");
     li.className = "is-loading";
@@ -962,9 +1002,12 @@ function renderRoom() {
 
   $("draw-step").hidden = !negative;
   const from = room.base && room.negatives.find((n) => n.id === room.base.from);
-  $("crop-view").disabled = !room.frame;
+  $("crop-view").disabled = !frameOf(room.current);
   $("crop-view").checked = showsCrop();
-  $("draw-text").textContent = showsCrop()
+  const greysOn = room.greys && room.negatives.find((n) => n.id === room.greys.from);
+  $("draw-text").textContent = room.picking
+    ? "Click on something that was grey in the scene, or drag a rectangle over it: its warmth and tint are set to make it grey. Escape to stop."
+    : showsCrop()
     ? "Only the frame is shown. Untick Crop to the frame, On the screen, to draw on the picture or to move what is drawn."
     : drawKind() === "base"
     ? "Click on bare film, in a gap between two frames or on the rebate, or drag a rectangle there: bare film and nothing else. "
@@ -972,11 +1015,24 @@ function renderRoom() {
       + (room.base
         ? (room.base.rgb ? `Measured${from ? ` in ${from.name}` : ""}. ` : "Measuring… ") + (drawnArea("base") ? MOVING : "")
         : "Not drawn yet: the clearest film in each picture is taken for it.")
+    : drawKind() === "greys"
+    ? "Click on things that were grey in the scene (a grey card, a white wall, a cloud, asphalt), or drag a rectangle over one. "
+      + "The colour layers' contrasts are solved from them and serve for every negative here. One grey is enough, the film's base "
+      + "being another; more, from dark to light, give a surer result. "
+      + (room.greys
+        ? `${room.greys.areas.length} picked${greysOn ? ` on ${greysOn.name}` : ""}.`
+        : "None picked yet.")
     : "Drag a rectangle just inside the frame, leaving out the rebate, the gaps and the film holder. "
-      + "The black and white points are measured there, at the same place in every negative here. "
-      + (room.frame ? MOVING : "Not drawn yet: the middle of each picture is used.");
+      + "The black and white points are measured there. "
+      + (room.frames.has(room.current)
+        ? `This negative has a frame of its own. ${MOVING}`
+        : room.frame
+        ? `This is the frame of every negative without one of its own: moving it, or drawing another, gives this one its own. ${MOVING}`
+        : "Not drawn yet: the first one drawn serves every negative, and until then the middle of each picture is used.");
   $("clear-base").disabled = !room.base;
-  $("clear-frame").disabled = !room.frame;
+  $("clear-frame").disabled = !frameOf(room.current);
+  $("share-frame").disabled = !room.frames.has(room.current);
+  $("clear-greys").disabled = !room.greys;
 
   const report = room.report;
   $("measured").hidden = !report;
@@ -986,6 +1042,7 @@ function renderRoom() {
     $("m-wb").textContent = numbers(report.wb, 2);
     $("m-black").textContent = numbers(report.black, 2);
     $("m-white").textContent = numbers(report.white, 2);
+    $("m-layers").textContent = numbers(report.layers, 2) + (report.layers_measured ? "" : "  set");
   }
   const warnings = report ? report.warnings : [];
   const checks = warnings.map((text) => [false, text]);
@@ -997,12 +1054,34 @@ function renderRoom() {
     return li;
   }));
 
+  // the layers: set for every negative, or measured on each and shown as such
+  const measuredLayers = report && report.layers_measured ? report.layers : null;
+  for (const [id, c] of [["layer-red", 0], ["layer-blue", 2]]) {
+    if (document.activeElement !== $(id)) $(id).value = room.layers ? room.layers.rgb[c].toFixed(2) : "";
+    $(id).placeholder = measuredLayers ? measuredLayers[c].toFixed(2) : "measured";
+    $(id).disabled = room.busy;
+  }
+  const keptFrom = room.layers && room.layers.from ? ` on ${room.layers.from}` : "";
+  $("layers-text").textContent = !room.layers
+    ? `Measured on each negative${measuredLayers ? ", as shown greyed for this one" : ""}.`
+    : room.layers.how === "hand" ? "Set by hand, for every negative."
+    : room.layers.how === "kept" ? `Measured${keptFrom}, kept for every negative.`
+    : `Solved from greys picked${keptFrom}, for every negative.`;
+  $("layers-keep").disabled = room.busy || !!room.layers || !measuredLayers;
+  $("layers-auto").disabled = room.busy || !room.layers;
+
+  // what the adjustments and Save this positive act on is still the negative shown
   const converted = !!negative && room.converted.has(negative.id);
-  $("convert-one").disabled = !negative || room.busy;
-  $("convert-one").className = converted ? "btn btn-block" : "btn btn-primary btn-big";
-  $("convert-one").replaceChildren(...(converted
-    ? [document.createTextNode("Show the negative again")]
-    : [icon("play"), Object.assign(document.createElement("span"), { textContent: "Convert" })]));
+  // with negatives selected, Convert turns them all into positives, or all back
+  const allPicked = picked.length > 0 && picked.every((id) => room.converted.has(id));
+  const back = picked.length ? allPicked : converted;
+  const many = picked.length ? ` ${picked.length} selected` : "";
+  $("convert-one").disabled = (!negative && !picked.length) || room.busy;
+  $("convert-one").className = back ? "btn btn-block" : "btn btn-primary btn-big";
+  $("convert-one").replaceChildren(...(back
+    ? [document.createTextNode(picked.length > 1 ? `Show the${many} as negatives again`
+      : picked.length ? "Show the one selected as a negative again" : "Show the negative again")]
+    : [icon("play"), Object.assign(document.createElement("span"), { textContent: `Convert${many}` })]));
   // the adjustments are the shown negative's own, and move nothing until it is converted
   const adjusted = (negative && room.adjust.get(negative.id)) || {};
   const locked = !converted || room.busy;
@@ -1023,11 +1102,25 @@ function renderRoom() {
     document.querySelector(`[data-adjust-reset="${key}"]`).disabled = off || !value;
   }
   $("adj-reset").disabled = locked || !Object.values(adjusted).some((v) => v);
+  if (locked) room.picking = false;
+  $("pick-grey").disabled = locked;
+  $("pick-grey").setAttribute("aria-pressed", String(room.picking));
+  document.querySelectorAll("[data-contrast]").forEach((b) => { b.disabled = locked; });
+  // in black and white, only the curve of all three channels is left
+  if (grey && curveChannel() !== "master") document.querySelector("input[name=curve-channel][value=master]").checked = true;
+  document.querySelectorAll("input[name=curve-channel]").forEach((r) => {
+    r.disabled = locked || (grey && r.value !== "master");
+  });
+  $("curve").classList.toggle("is-locked", locked);
+  $("curve-reset").disabled = locked || !(adjusted.curves && adjusted.curves[curveChannel()]);
+  drawCurve(adjusted.curves || {});
   $("save-one").classList.toggle("btn-primary", converted);
   $("save-one").disabled = !negative || room.busy;
-  $("save-all").disabled = room.negatives.length < 2 || room.busy;
-  $("save-all").textContent = room.negatives.length > 1 ? `Save all ${room.negatives.length}` : "Save all";
+  $("save-all").disabled = (!picked.length && room.negatives.length < 2) || room.busy;
+  $("save-all").textContent = picked.length ? `Save${many}`
+    : room.negatives.length > 1 ? `Save all ${room.negatives.length}` : "Save all";
   $("add-negatives").disabled = room.busy;
+  for (const id of ["turn-left", "turn-right"]) $(id).disabled = !negative || room.busy;
   drawPositive();
 }
 
@@ -1189,7 +1282,10 @@ async function removeNegative(id) {
   // what was measured on it still holds for the others
   if (room.base && room.base.from === id) room.base = room.base.rgb ? { ...room.base, from: null } : null;
   room.converted.delete(id);
+  room.selected.delete(id);
   room.adjust.delete(id);
+  room.turns.delete(id);
+  room.frames.delete(id);
   if (room.current === id) selectNegative(room.negatives.length ? room.negatives[0].id : null);
   else renderRoom();
 }
@@ -1231,21 +1327,26 @@ function pictureBox() {
   return { left: box.left + (box.width - w) / 2, top: box.top + (box.height - h) / 2, w, h };
 }
 
-// where in the RAW file's pixels a pointer is
+// where in the RAW file's pixels a pointer is: on the whole picture, or on the frame alone
+// when only the frame is shown, the turn the picture is shown with undone
 function negativeXY(e) {
   const negative = currentNegative();
   const { left, top, w, h } = pictureBox();
+  const [x0, x1, y0, y1] = showsCrop() ? frameOf(negative.id) : [0, negative.w, 0, negative.h];
+  const u = (e.clientX - left) / w;
+  const v = (e.clientY - top) / h;
+  const [fx, fy] = [[u, v], [v, 1 - u], [1 - u, 1 - v], [1 - v, u]][turnsOf(negative.id)];
   return [
-    clamp(Math.round((e.clientX - left) / w * negative.w), 0, negative.w),
-    clamp(Math.round((e.clientY - top) / h * negative.h), 0, negative.h),
+    clamp(Math.round(x0 + fx * (x1 - x0)), x0, x1),
+    clamp(Math.round(y0 + fy * (y1 - y0)), y0, y1),
   ];
 }
 
-// the rectangle of the kind being drawn, when it shows on this negative
+// the rectangle of the kind being drawn, when it shows on this negative and can be moved
 function drawnArea(kind) {
   const negative = currentNegative();
-  if (!negative) return null;
-  if (kind === "frame") return room.frame;
+  if (!negative || kind === "greys" || kind === "neutral") return null;
+  if (kind === "frame") return frameOf(negative.id);
   return room.base && room.base.from === negative.id ? room.base.area : null;
 }
 
@@ -1259,7 +1360,9 @@ function gripAt(e) {
   if (!area) return null;
   const negative = currentNegative();
   const [x, y] = negativeXY(e);
-  const near = 8 * negative.w / pictureBox().w;
+  // a few pixels of the screen, in the RAW file's: turned, its width is shown upright
+  const box = pictureBox();
+  const near = 8 * negative.w / (turnsOf(negative.id) % 2 ? box.h : box.w);
   const [x0, x1, y0, y1] = area;
   if (x < x0 - near || x > x1 + near || y < y0 - near || y > y1 + near) return null;
   const small = x1 - x0 < 4 * near || y1 - y0 < 4 * near;
@@ -1273,9 +1376,11 @@ function gripCursor(grip) {
   if (!grip) return "crosshair";
   if (grip.move) return "move";
   const [l, r, t, b] = grip.edges;
-  if ((l && t) || (r && b)) return "nwse-resize";
-  if ((r && t) || (l && b)) return "nesw-resize";
-  return l || r ? "ew-resize" : "ns-resize";
+  // on a picture shown a quarter turned, the picture's sides are the screen's ends
+  const turned = turnsOf(room.current) % 2 === 1;
+  if ((l && t) || (r && b)) return turned ? "nesw-resize" : "nwse-resize";
+  if ((r && t) || (l && b)) return turned ? "nwse-resize" : "nesw-resize";
+  return (l || r) !== turned ? "ew-resize" : "ns-resize";
 }
 
 function drawTo(e) {
@@ -1306,13 +1411,16 @@ function drawTo(e) {
 }
 
 $("positive").addEventListener("pointerdown", (e) => {
-  if (!currentNegative() || room.busy || e.button !== 0 || showsCrop()) return;
+  if (!currentNegative() || room.busy || e.button !== 0 || (showsCrop() && !room.picking)) return;
   $("positive").setPointerCapture(e.pointerId);
-  roomDrawing = { kind: drawKind(), from: negativeXY(e), area: null, grip: gripAt(e) };
+  const kind = room.picking ? "neutral" : drawKind();
+  roomDrawing = { kind, from: negativeXY(e), area: null, grip: room.picking ? null : gripAt(e) };
 });
 $("positive").addEventListener("pointermove", (e) => {
   if (roomDrawing) drawTo(e);
-  else if (currentNegative()) $("positive").style.cursor = room.busy || showsCrop() ? "" : gripCursor(gripAt(e));
+  else if (currentNegative()) {
+    $("positive").style.cursor = room.picking ? "crosshair" : room.busy || showsCrop() ? "" : gripCursor(gripAt(e));
+  }
 });
 $("positive").addEventListener("pointerup", (e) => {
   if (!roomDrawing) return;
@@ -1330,19 +1438,32 @@ $("positive").addEventListener("pointerup", (e) => {
       return;
     }
   } else if (area[1] - area[0] < least || area[3] - area[2] < least) {
-    if (kind !== "base") {
+    if (kind === "frame") {
       drawPositive();
       return;
     }
-    // for the base, a click is enough: a small square around it, a few thousand pixels
-    // whose median no grain, dust or single pixel moves
+    // for the base and the greys, a click is enough: a small square around it, a few
+    // thousand pixels whose median no grain, dust or single pixel moves
     const side = Math.round(least);
     const x0 = clamp(Math.round((area[0] + area[1]) / 2 - side / 2), 0, negative.w - side);
     const y0 = clamp(Math.round((area[2] + area[3]) / 2 - side / 2), 0, negative.h - side);
     picked = [x0, x0 + side, y0, y0 + side];
   }
+  if (kind === "neutral") {
+    pickNeutral(negative.id, picked);
+    return;
+  }
+  if (kind === "greys") {
+    const before = room.greys && room.greys.from === negative.id ? room.greys.areas : [];
+    room.greys = { from: negative.id, areas: [...before, picked] };
+    renderRoom();
+    solveLayers(negative.id);
+    return;
+  }
   if (kind === "base") room.base = { area: picked, from: negative.id, rgb: null };
-  else room.frame = picked;
+  // the first frame serves every negative; any drawn or moved after that, this one alone
+  else if (!room.frame) room.frame = picked;
+  else room.frames.set(negative.id, picked);
   renderRoom();
   if (room.converted.has(negative.id)) develop();
   else if (kind === "base") measureBase(negative.id);
@@ -1388,6 +1509,16 @@ $("adj-bw").addEventListener("change", (e) => {
   renderRoom();
   developSoon();
 });
+// the negative shown turned a quarter, left or right: on the screen now, in the file saved
+function turn(by) {
+  const id = room.current;
+  if (id == null) return;
+  const turns = (turnsOf(id) + by + 4) % 4;
+  if (turns) room.turns.set(id, turns); else room.turns.delete(id);
+  drawPositive();
+}
+$("turn-left").addEventListener("click", () => turn(-1));
+$("turn-right").addEventListener("click", () => turn(1));
 $("crop-view").addEventListener("change", (e) => {
   room.cropView = e.target.checked;
   renderRoom();
@@ -1399,15 +1530,320 @@ $("adj-reset").addEventListener("click", () => {
   developIfConverted();
 });
 $("convert-one").addEventListener("click", () => {
-  if (room.current == null) return;
-  if (room.converted.has(room.current)) room.converted.delete(room.current);
+  const picked = pickedIds();
+  if (picked.length) {
+    const back = picked.every((id) => room.converted.has(id));
+    for (const id of picked) if (back) room.converted.delete(id); else room.converted.add(id);
+    // the one shown is among them, or the first of them is shown
+    if (!picked.includes(room.current)) {
+      selectNegative(picked[0]);
+      return;
+    }
+  } else if (room.current == null) return;
+  else if (room.converted.has(room.current)) room.converted.delete(room.current);
   else room.converted.add(room.current);
   renderRoom();
   develop();
 });
+$("pick-all").addEventListener("change", (e) => {
+  room.selected = new Set(e.target.checked ? room.negatives.map((n) => n.id) : []);
+  renderRoom();
+});
 $("recipe").addEventListener("submit", (e) => e.preventDefault());
 $("clear-base").addEventListener("click", () => { room.base = null; renderRoom(); developIfConverted(); });
-$("clear-frame").addEventListener("click", () => { room.frame = null; renderRoom(); developIfConverted(); });
+// this negative's own frame is forgotten, and the shared one serves it again; with none of
+// its own, the shared one is forgotten
+$("clear-frame").addEventListener("click", () => {
+  if (room.frames.has(room.current)) room.frames.delete(room.current); else room.frame = null;
+  renderRoom();
+  developIfConverted();
+});
+// this negative's frame becomes the one shared by every negative without one of its own
+$("share-frame").addEventListener("click", () => {
+  const own = room.frames.get(room.current);
+  if (!own) return;
+  room.frame = own;
+  room.frames.delete(room.current);
+  renderRoom();
+});
+$("clear-greys").addEventListener("click", () => {
+  room.greys = null;
+  if (room.layers && room.layers.how === "greys") room.layers = null;
+  renderRoom();
+  developIfConverted();
+});
+
+// The colour layers' contrasts, solved from the greys picked: set for every negative. A
+// pick the app refuses (bare film, say) is taken back.
+async function solveLayers(id) {
+  try {
+    const solved = await api("POST", `/api/negatives/${id}/layers`, { recipe: recipeFor(id), greys: room.greys.areas });
+    const negative = room.negatives.find((n) => n.id === id);
+    room.layers = { rgb: solved.layers, how: "greys", from: negative ? negative.name : null };
+  } catch (e) {
+    if (room.greys) room.greys.areas.pop();
+    if (room.greys && !room.greys.areas.length) room.greys = null;
+    toast(e.message);
+  }
+  renderRoom();
+  developIfConverted();
+}
+
+// The layers typed: both fields empty measures them on each negative again; one left
+// empty keeps what was measured for it.
+function layersTyped() {
+  const [red, blue] = ["layer-red", "layer-blue"].map((id) => $(id).value.trim());
+  if (!red && !blue) room.layers = null;
+  else {
+    const measured = room.report && room.report.layers_measured ? room.report.layers : [1, 1, 1];
+    const value = (text, c) => clamp(Number(text) || measured[c], 0.5, 2);
+    room.layers = { rgb: [value(red, 0), 1, value(blue, 2)], how: "hand", from: null };
+  }
+  renderRoom();
+  developIfConverted();
+}
+for (const id of ["layer-red", "layer-blue"]) $(id).addEventListener("change", layersTyped);
+$("layers-keep").addEventListener("click", () => {
+  if (!room.report || !room.report.layers_measured) return;
+  const negative = currentNegative();
+  room.layers = { rgb: room.report.layers, how: "kept", from: negative ? negative.name : null };
+  renderRoom();
+  developIfConverted();
+});
+$("layers-auto").addEventListener("click", () => {
+  room.layers = null;
+  room.greys = null;
+  renderRoom();
+  developIfConverted();
+});
+
+// The grey picker: the next click on the positive sets warmth and tint so that what is
+// under it comes out grey.
+async function pickNeutral(id, area) {
+  room.picking = false;
+  try {
+    const { warmth, tint } = await api("POST", `/api/negatives/${id}/neutral`, { recipe: recipeFor(id), area });
+    const mine = { ...room.adjust.get(id) };
+    for (const [key, v] of [["warmth", warmth], ["tint", tint]]) {
+      const held = Math.round(v * 100);
+      if (held) mine[key] = held; else delete mine[key];
+    }
+    if (Object.keys(mine).length) room.adjust.set(id, mine); else room.adjust.delete(id);
+  } catch (e) {
+    toast(e.message);
+  }
+  renderRoom();
+  developIfConverted();
+}
+$("pick-grey").addEventListener("click", () => {
+  if (!room.converted.has(room.current)) return;
+  room.picking = !room.picking;
+  renderRoom();
+});
+window.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !room.picking) return;
+  room.picking = false;
+  renderRoom();
+});
+document.querySelectorAll("[data-contrast]").forEach((b) =>
+  b.addEventListener("click", () => adjustTo("contrast", Number(b.dataset.contrast))));
+
+// ------------------------------------------------------------------ curves
+// One curve per channel and one for all, each a list of points [x, y] from 0 to 1, flat
+// before its first point and after its last; a straight one is not kept.
+const CURVE_COLOURS = { red: "#ff453a", green: "#30d158", blue: "#0a84ff" };
+const CURVE_PAD = 12; // in the canvas's own pixels
+const STRAIGHT = [[0, 0], [1, 1]];
+let curveDrag = null; // while a point is dragged: { channel, index, points }
+
+function curveChannel() {
+  return document.querySelector("input[name=curve-channel]:checked").value;
+}
+
+function curvePoints(channel) {
+  const adjusted = room.adjust.get(room.current) || {};
+  return ((adjusted.curves || {})[channel] || STRAIGHT).map((p) => [...p]);
+}
+
+// the curve through points as the conversion draws it: a monotone cubic, which never
+// overshoots a point
+function curveThrough(points) {
+  const n = points.length;
+  const x = points.map((p) => p[0]);
+  const y = points.map((p) => p[1]);
+  const d = x.slice(0, -1).map((_, k) => (y[k + 1] - y[k]) / (x[k + 1] - x[k]));
+  const m = x.map((_, k) => (k === 0 ? d[0] : k === n - 1 ? d[n - 2]
+    : d[k - 1] * d[k] <= 0 ? 0 : (d[k - 1] + d[k]) / 2));
+  for (let k = 0; k < n - 1; k++) {
+    if (d[k] === 0) {
+      m[k] = 0;
+      m[k + 1] = 0;
+      continue;
+    }
+    const a = m[k] / d[k];
+    const b = m[k + 1] / d[k];
+    const r = a * a + b * b;
+    if (r > 9) {
+      const t = 3 / Math.sqrt(r);
+      m[k] = t * a * d[k];
+      m[k + 1] = t * b * d[k];
+    }
+  }
+  return (v) => {
+    if (v <= x[0]) return y[0];
+    if (v >= x[n - 1]) return y[n - 1];
+    let k = 0;
+    while (x[k + 1] <= v) k++;
+    const h = x[k + 1] - x[k];
+    const t = (v - x[k]) / h;
+    const t2 = t * t;
+    const t3 = t2 * t;
+    return clamp((2 * t3 - 3 * t2 + 1) * y[k] + (t3 - 2 * t2 + t) * h * m[k]
+      + (-2 * t3 + 3 * t2) * y[k + 1] + (t3 - t2) * h * m[k + 1], 0, 1);
+  };
+}
+
+function drawCurve(curves) {
+  const canvas = $("curve");
+  const ctx = canvas.getContext("2d");
+  const side = canvas.width;
+  const span = side - 2 * CURVE_PAD;
+  const style = getComputedStyle(document.documentElement);
+  const ink = style.getPropertyValue("--color-ink").trim() || "#fff";
+  const rule = style.getPropertyValue("--color-rule").trim() || "#555";
+  const at = ([x, y]) => [CURVE_PAD + x * span, side - CURVE_PAD - y * span];
+  ctx.clearRect(0, 0, side, side);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = rule;
+  ctx.beginPath();
+  for (const q of [0.25, 0.5, 0.75]) {
+    const [gx, gy] = at([q, q]);
+    ctx.moveTo(gx, CURVE_PAD);
+    ctx.lineTo(gx, side - CURVE_PAD);
+    ctx.moveTo(CURVE_PAD, gy);
+    ctx.lineTo(side - CURVE_PAD, gy);
+  }
+  ctx.stroke();
+  ctx.setLineDash([6, 6]);
+  ctx.beginPath();
+  ctx.moveTo(...at([0, 0]));
+  ctx.lineTo(...at([1, 1]));
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // the other curves faint, the one picked on top with its points
+  const picked = curveChannel();
+  for (const name of ["master", "red", "green", "blue"].filter((n) => n !== picked).concat(picked)) {
+    if (name !== picked && !curves[name]) continue;
+    const points = curves[name] || STRAIGHT;
+    const f = curveThrough(points);
+    ctx.globalAlpha = name === picked ? 1 : 0.35;
+    ctx.strokeStyle = CURVE_COLOURS[name] || ink;
+    ctx.lineWidth = name === picked ? 3 : 2;
+    ctx.beginPath();
+    for (let i = 0; i <= 200; i++) {
+      const [cx, cy] = at([i / 200, f(i / 200)]);
+      if (i) ctx.lineTo(cx, cy); else ctx.moveTo(cx, cy);
+    }
+    ctx.stroke();
+    if (name === picked) {
+      ctx.fillStyle = CURVE_COLOURS[name] || ink;
+      for (const p of points) {
+        ctx.beginPath();
+        ctx.arc(...at(p), 7, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+// the curve of a channel set for the negative shown, and the positive made again
+function setCurve(channel, points) {
+  const id = room.current;
+  if (!room.converted.has(id)) return;
+  const mine = { ...room.adjust.get(id) };
+  const curves = { ...(mine.curves || {}) };
+  const straight = points.length === 2 && points.every((p, i) => p[0] === i && p[1] === i);
+  if (straight) delete curves[channel]; else curves[channel] = points;
+  if (Object.keys(curves).length) mine.curves = curves; else delete mine.curves;
+  if (Object.keys(mine).length) room.adjust.set(id, mine); else room.adjust.delete(id);
+  renderRoom();
+  developSoon();
+}
+
+// where on the curve a pointer is, from 0 to 1 both ways
+function curveXY(e) {
+  const canvas = $("curve");
+  const box = canvas.getBoundingClientRect();
+  const span = canvas.width - 2 * CURVE_PAD;
+  const cx = (e.clientX - box.left) / box.width * canvas.width;
+  const cy = (e.clientY - box.top) / box.height * canvas.height;
+  return [clamp((cx - CURVE_PAD) / span, 0, 1), clamp((canvas.height - CURVE_PAD - cy) / span, 0, 1)];
+}
+
+// the point under the pointer, within a few pixels of the screen: its index, or -1
+function curvePointAt(points, [x, y]) {
+  const near = 12 / $("curve").getBoundingClientRect().width;
+  let found = -1;
+  let best = near;
+  points.forEach(([px, py], i) => {
+    const d = Math.hypot(px - x, py - y);
+    if (d < best) {
+      best = d;
+      found = i;
+    }
+  });
+  return found;
+}
+
+const curveLocked = () => room.busy || !room.converted.has(room.current);
+$("curve").addEventListener("pointerdown", (e) => {
+  if (curveLocked() || e.button !== 0) return;
+  const channel = curveChannel();
+  const points = curvePoints(channel);
+  const p = curveXY(e);
+  let index = curvePointAt(points, p);
+  if (index < 0) {
+    // a new point between the two around it, never on top of either
+    index = points.findIndex((q) => q[0] > p[0]);
+    if (index <= 0 || p[0] - points[index - 1][0] < 0.02 || points[index][0] - p[0] < 0.02) return;
+    points.splice(index, 0, p);
+  }
+  $("curve").setPointerCapture(e.pointerId);
+  curveDrag = { channel, index, points };
+  setCurve(channel, points.map((q) => [...q]));
+});
+$("curve").addEventListener("pointermove", (e) => {
+  if (!curveDrag) return;
+  // a press let go where the canvas did not hear it: the drag is over
+  if (!e.buttons) {
+    curveDrag = null;
+    return;
+  }
+  const { channel, index, points } = curveDrag;
+  const [x, y] = curveXY(e);
+  const last = points.length - 1;
+  // every point stays between its neighbours: the first one moved right clips the
+  // shadows, the last one moved left the highlights
+  const kept = clamp(x, index === 0 ? 0 : points[index - 1][0] + 0.01,
+    index === last ? 1 : points[index + 1][0] - 0.01);
+  points[index] = [kept, y];
+  setCurve(channel, points.map((q) => [...q]));
+});
+for (const done of ["pointerup", "pointercancel", "lostpointercapture"]) {
+  $("curve").addEventListener(done, () => { curveDrag = null; });
+}
+$("curve").addEventListener("dblclick", (e) => {
+  if (curveLocked()) return;
+  const channel = curveChannel();
+  const points = curvePoints(channel);
+  const index = curvePointAt(points, curveXY(e));
+  if (index <= 0 || index >= points.length - 1) return;
+  points.splice(index, 1);
+  setCurve(channel, points);
+});
+$("curve-reset").addEventListener("click", () => setCurve(curveChannel(), STRAIGHT.map((p) => [...p])));
+document.querySelectorAll("input[name=curve-channel]").forEach((r) => r.addEventListener("change", renderRoom));
 $("add-negatives").addEventListener("click", () => $("raw-files").click());
 $("raw-files").addEventListener("change", (e) => {
   const files = [...e.target.files];
@@ -1415,7 +1851,10 @@ $("raw-files").addEventListener("change", (e) => {
   addNegatives(files);
 });
 $("save-one").addEventListener("click", () => room.current != null && saveNegatives([room.current]));
-$("save-all").addEventListener("click", () => saveNegatives(room.negatives.map((n) => n.id)));
+$("save-all").addEventListener("click", () => {
+  const picked = pickedIds();
+  saveNegatives(picked.length ? picked : room.negatives.map((n) => n.id));
+});
 
 // files dropped anywhere on the page, in a browser (the app's window tells the page itself)
 const carriesFiles = (e) => !room.busy && e.dataTransfer

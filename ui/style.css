@@ -437,6 +437,11 @@ input[type="range"]:focus-visible { outline: 2px solid var(--color-accent); outl
 }
 .negatives li.is-current { border-color: var(--color-accent-rule); background: var(--color-accent-bg); }
 .negatives button { border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.negatives .negative-pick {
+  flex: none; width: 1.1rem; min-height: 0; height: 1.1rem; padding: 0; margin: 0 0 0 var(--space-xs);
+  accent-color: var(--color-accent); cursor: pointer;
+}
+.negatives .negative-pick:disabled { cursor: default; }
 .negatives .negative-name {
   flex: 1; min-width: 0; min-height: 2.25rem; padding: 0 var(--space-xs); text-align: left;
   font: 400 var(--text-sm)/1.4 var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -447,10 +452,23 @@ input[type="range"]:focus-visible { outline: 2px solid var(--color-accent); outl
 .negatives .negative-remove:hover { color: var(--color-ink); background: var(--color-paper-3); }
 .negatives .negative-remove .icon { width: 1rem; height: 1rem; }
 .negatives button:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 1px; }
-.draw-what { max-width: 22rem; }
+.draw-what { max-width: 30rem; }
 .draw-what span .key { flex: none; height: 0.5rem; min-height: 0; padding: 0; margin-right: var(--space-2xs); }
 .key-base { border: 1.5px solid #ffd60a; }
 .key-frame { border: 1.5px solid #30d158; }
+.key-greys { border: 1.5px solid #64d2ff; }
+.group-sub { margin-top: var(--space-2xs); }
+.group-sub h3 { font-size: var(--text-sm); }
+.layers { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2xs); }
+.presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-3xs); }
+.turn { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2xs); }
+#pick-grey[aria-pressed="true"] { background: var(--color-accent-bg); color: var(--color-accent-hi); box-shadow: inset 0 0 0 1px var(--color-accent-rule); }
+.curve-channels { grid-template-columns: repeat(4, 1fr); }
+.curve {
+  width: 100%; aspect-ratio: 1; border-radius: var(--radius-sm); background: var(--color-paper-2);
+  box-shadow: inset 0 0 0 1px var(--color-rule); cursor: crosshair; touch-action: none;
+}
+.curve.is-locked { opacity: 0.5; cursor: default; }
 .measured { margin: 0; display: grid; gap: var(--space-3xs); font-size: var(--text-sm); }
 .measured div { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: var(--space-2xs); align-items: baseline; }
 .measured dt { color: var(--color-muted); }

@@ -610,6 +610,39 @@ async fn save_negative(
     .await
 }
 
+/// `{"recipe": ..., "greys": [[x0, x1, y0, y1], ...]}`: areas of the negative that were
+/// grey in the scene, to solve the layers' contrasts from.
+#[derive(Deserialize)]
+struct Greys {
+    recipe: Recipe,
+    greys: Vec<[usize; 4]>,
+}
+
+async fn negative_layers(
+    State(app): State<App>,
+    InPath(id): InPath<u64>,
+    Json(body): Json<Greys>,
+) -> Response {
+    app.answer(move |app| Ok(app.darkroom.layers_from(id, &body.recipe, &body.greys)?))
+        .await
+}
+
+/// `{"recipe": ..., "area": [x0, x1, y0, y1]}`: an area to come out grey in the mid-tones.
+#[derive(Deserialize)]
+struct Grey {
+    recipe: Recipe,
+    area: [usize; 4],
+}
+
+async fn negative_neutral(
+    State(app): State<App>,
+    InPath(id): InPath<u64>,
+    Json(body): Json<Grey>,
+) -> Response {
+    app.answer(move |app| Ok(app.darkroom.neutral(id, &body.recipe, body.area)?))
+        .await
+}
+
 async fn quit(State(app): State<App>) -> Response {
     if !app.session.quit_allowed() {
         return error(StatusCode::CONFLICT, "Stop the scan first");
@@ -713,6 +746,8 @@ pub fn create_app(session: Arc<Session>, shell: Shell, log: Arc<Log>) -> Router 
         .route("/api/negatives/{id}/negative.jpg", get(show_negative))
         .route("/api/negatives/{id}/preview", post(preview_negative))
         .route("/api/negatives/{id}/save", post(save_negative))
+        .route("/api/negatives/{id}/layers", post(negative_layers))
+        .route("/api/negatives/{id}/neutral", post(negative_neutral))
         .route("/api/quit", post(quit))
         .route("/api/show", post(show))
         .fallback(get(page))
@@ -1147,11 +1182,29 @@ mod tests {
             400
         );
         assert_eq!(client.get("/api/negatives").json(), json!([]));
-        for (method, path) in [
-            (Method::POST, "/api/negatives/7/preview"),
-            (Method::POST, "/api/negatives/7/save"),
+        for (method, path, body) in [
+            (
+                Method::POST,
+                "/api/negatives/7/preview",
+                json!({ "clip": 0.1 }),
+            ),
+            (
+                Method::POST,
+                "/api/negatives/7/save",
+                json!({ "clip": 0.1 }),
+            ),
+            (
+                Method::POST,
+                "/api/negatives/7/layers",
+                json!({ "recipe": {}, "greys": [[0, 10, 0, 10]] }),
+            ),
+            (
+                Method::POST,
+                "/api/negatives/7/neutral",
+                json!({ "recipe": {}, "area": [0, 10, 0, 10] }),
+            ),
         ] {
-            let gone = client.send(method, path, Some(json!({ "clip": 0.1 })), &[]);
+            let gone = client.send(method, path, Some(body), &[]);
             assert_eq!(gone.status, 400, "{path}");
             assert!(
                 gone.json()["error"]
