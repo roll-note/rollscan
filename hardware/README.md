@@ -33,14 +33,15 @@ roller and the frame.
 | `frame_35mm_standard.stl` | 1 | 36 × 24 frames |
 | `frame_35mm_panoramic.stl` | optional | 65 × 24 frames (XPan and similar) |
 
-**For 120** (a first version was printed and did not work; this one is **not yet printed
-or tested**):
+**For 120** (printed twice. The second print's insert, locking ears and frames work; its
+roller slipped on the film with 2 mm O-rings. The leaf springs below are new and **not
+yet printed or tested**):
 
 | File | Qty | Notes |
 |---|---|---|
 | `insert_120.stl` | 1 | Film bed, with a slot under each O-ring for its leaf spring |
-| `roller_120.stl` | 1 | Takes two O-rings, 10 mm inner diameter × 2.5 mm thick |
-| `leaf_120.stl` | 2 | Leaf springs: they press the film up against the O-rings. Print them on their side, as exported |
+| `roller_120.stl` | 1 | Takes two O-rings, 10 mm inner diameter (9 works too), 2 or 2.5 mm thick |
+| `leaf_120_oring2.stl`, `leaf_120_oring2_5.stl` | 2 of the one for your O-rings | Leaf springs: they press the film up against the O-rings. `oring2` for 2 mm thick O-rings, `oring2_5` for 2.5 mm. Print them on their side, as exported |
 | `frame_120_6x45.stl`, `frame_120_6x6.stl`, `frame_120_6x7.stl`, `frame_120_6x9.stl` | 1 each needed | One per frame size you shoot |
 
 ## Printing
@@ -63,12 +64,15 @@ or tested**):
   needs no pins. As it slides in, the ears ride over the deck's guides and lift its left
   end; once it is against the end stop they drop behind the ends of the guides, and it
   can't slide back. Lift its left end a little to take it out.
-- **Leaf springs (120):** print them in PLA, on their side as exported: the layers then
-  run along the spring and its thickness comes out exact. Lay one in each slot of the
-  120 insert, crown up. They are what makes the O-rings grip: the roller sits at a fixed
-  height, and no printed part holds that height to the fraction of a millimetre an
-  O-ring needs, so the springs take up the difference. Wipe the O-rings with alcohol
-  before fitting them: they are often sold oiled, and an oiled O-ring slips on film.
+- **Leaf springs (120):** print the pair for your O-rings' thickness in PLA, on their
+  side as exported: the layers then run along the spring and its thickness comes out
+  exact. Lay one in each slot of the 120 insert, crown up. They are what makes the
+  O-rings grip: the roller sits at a fixed height, and no printed part holds that height
+  to the fraction of a millimetre an O-ring needs, so the springs take up the difference.
+  A thinner O-ring stands higher above the film, so its leaf is higher: each leaf is
+  pressed down 1.3 mm by its own O-rings, about 0.6 N. The wrong pair presses half a
+  millimetre too hard or too little. Wipe the O-rings with alcohol before fitting them:
+  they are often sold oiled, and an oiled O-ring slips on film.
 - **A deck printed earlier** has a light opening 8 mm shorter. That only hides the two
   ends of the 6x9 window; everything else fits it as it is, and its pin holes have not
   moved.
@@ -85,7 +89,8 @@ does. The ones you are most likely to change:
 | `LIGHT_GAP` | 12 mm | You want the light closer to or further from the film |
 | `PEG_GAP` | 0.15 mm | Legs too tight or too loose in the deck |
 | `SHAFT_D`, `SHAFT_FLAT` | 5.35 / 3.35 mm | Roller too tight or too loose on the motor shaft |
-| `LEAF_T`, `LEAF_RISE` | 1.3 / 0.6 mm | The 120 roller slips on the film (thicker or higher), or the motor can't turn it (thinner or lower). Only the two leaf springs need printing again |
+| `LEAF_PRESS`, `LEAF_T` | 1.3 / 0.8 mm | The 120 roller slips on the film (press more), or the motor can't turn it (press less, or a thinner leaf). Only the two leaf springs need printing again |
+| `LEAF_ORINGS` | 2 and 2.5 mm | Your O-rings have another thickness: add it, and a leaf is made for it. Up to 2.5 mm, the width of the roller's grooves |
 | `GAP_SHOW` | 3.5 / 7.5 mm (35mm / 120) | Your camera spaces its frames further apart than the windows show. The deck's light opening (`OPEN_X`) fits the 6x9 window as it is |
 
 Then regenerate every STL and STEP:

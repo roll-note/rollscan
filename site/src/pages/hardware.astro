@@ -20,7 +20,8 @@ const names: Record<string, string> = {
 	frame_35mm_panoramic: 'Pressure frame, panoramic',
 	insert_120: 'Insert, 120',
 	roller_120: 'O-ring roller, 120',
-	leaf_120: 'Leaf spring, 120',
+	leaf_120_oring2: 'Leaf spring, 120, for 2 mm O-rings',
+	leaf_120_oring2_5: 'Leaf spring, 120, for 2.5 mm O-rings',
 	frame_120_6x45: 'Pressure frame, 6 × 4.5',
 	frame_120_6x6: 'Pressure frame, 6 × 6',
 	frame_120_6x7: 'Pressure frame, 6 × 7',
@@ -40,7 +41,7 @@ const kits = [
 	{
 		kit: '120',
 		title: 'The 120 kit',
-		note: 'Designed again after a first print that did not work. This version is not printed or tested yet: tell us how it fits.',
+		note: 'Printed twice: the insert and the frames work, the roller slipped on the film. Its new leaf springs are not printed or tested yet: tell us how it fits.',
 	},
 ] as const;
 const first = list[0];
