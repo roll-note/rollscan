@@ -10,8 +10,8 @@ or the **[Arduino IDE](https://www.arduino.cc/en/software)**.
 
 | Platform | What you install | Status |
 |---|---|---|
-| [Debian, Ubuntu](#debian-and-ubuntu) | the `.deb` package | Installed and opened on Debian 13; not yet used with the scanner |
-| [Other Linux](#other-linux-appimage) | the AppImage | Built; not yet used with the scanner |
+| [Debian, Ubuntu](#debian-and-ubuntu) | the `.deb` package | Run on Debian 13 and Ubuntu with the scanner |
+| [Other Linux](#other-linux-appimage) | the AppImage | Run with the scanner |
 | [macOS](#macos) | the `.dmg` | **Untested**: never built or run |
 | [Windows](#windows) | the `-setup.exe` installer | Run on Windows 11 with the scanner (X-T5, Arduino Uno); not tried on Windows 10 |
 
