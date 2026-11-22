@@ -32,14 +32,14 @@ Swapping formats takes a minute: slide the insert out, change the roller and the
 | `frame_35mm_standard.stl` | 1 | 36 × 24 frames |
 | `frame_35mm_panoramic.stl` | optional | 65 × 24 frames (XPan and similar) |
 
-**For 120** (a first version was printed and did not work; this one is **not yet printed
-or tested**):
+**For 120** (printed and tested with 10×2 mm O-rings and their leaf springs; the leaf
+springs for 2.5 mm O-rings are **not printed**):
 
 | File | Qty | Notes |
 |---|---|---|
 | `insert_120.stl` | 1 | Film bed, with a slot under each O-ring for its leaf spring |
-| `roller_120.stl` | 1 | Takes two O-rings, 10 mm inner diameter × 2.5 mm thick |
-| `leaf_120.stl` | 2 | Leaf springs: they press the film up against the O-rings. Print them on their side, as exported |
+| `roller_120.stl` | 1 | Takes two O-rings, 10 mm inner diameter (9 works too), 2 or 2.5 mm thick |
+| `leaf_120_oring2.stl`, `leaf_120_oring2_5.stl` | 2 | Leaf springs: they press the film up against the O-rings. Print the pair for your O-rings: `oring2` for 2 mm thick, `oring2_5` for 2.5 mm. On their side, as exported |
 | `frame_120_6x45.stl`, `frame_120_6x6.stl`, `frame_120_6x7.stl`, `frame_120_6x9.stl` | 1 each needed | One per frame size you shoot |
 
 ## Printing
@@ -58,10 +58,11 @@ or tested**):
 - **Locking ears (120):** 120 film is wider than the pin holes are apart, so this insert
   has a flat ear on each side instead. They ride over the deck's guides as it slides in,
   then drop behind their ends at the end stop. Lift its left end a little to take it out.
-- **Leaf springs (120):** PLA, on their side as exported, so the layers run along the
-  spring and its thickness comes out exact. Lay one crown up in each slot of the insert.
-  They take up the fraction of a millimetre the O-rings need to grip, which no printed
-  part holds.
+- **Leaf springs (120):** the pair for your O-rings' thickness, in PLA, on their side as
+  exported, so the layers run along the spring and its thickness comes out exact. Lay
+  one crown up in each slot of the insert. They take up the fraction of a millimetre the
+  O-rings need to grip, which no printed part holds. A thinner O-ring stands higher, so
+  its leaf is higher: each is pressed down 1.3 mm by its own O-rings, about 0.6 N.
 - **O-rings (120):** wipe them with alcohol first: they are often sold oiled, and then
   slip on film.
 - **A deck printed earlier** has an 8 mm shorter light opening. It only hides the two ends
@@ -78,7 +79,8 @@ Every dimension is a named, commented parameter at the top of
 | `LIGHT_GAP` | 12 mm | You want the light closer to or further from the film |
 | `PEG_GAP` | 0.15 mm | Legs too tight or too loose in the deck |
 | `SHAFT_D`, `SHAFT_FLAT` | 5.35 / 3.35 mm | Roller too tight or too loose on the motor shaft |
-| `LEAF_T`, `LEAF_RISE` | 1.3 / 0.6 mm | The 120 roller slips on the film (thicker or higher), or the motor can't turn it (thinner or lower). Only the two leaf springs need reprinting |
+| `LEAF_PRESS`, `LEAF_T` | 1.3 / 0.8 mm | The 120 roller slips on the film (press more), or the motor can't turn it (press less, or a thinner leaf). Only the two leaf springs need reprinting |
+| `LEAF_ORINGS` | 2 and 2.5 mm | Your O-rings have another thickness: add it, and a leaf is made for it. Up to 2.5 mm, the width of the roller's grooves |
 | `GAP_SHOW` | 3.5 / 7.5 mm (35mm / 120) | Your camera spaces its frames further apart than the windows show. The deck's light opening (`OPEN_X`) already fits the 6x9 window |
 
 Then regenerate every STL and STEP:

@@ -10,9 +10,10 @@ How it is split
   leg             x2, the deck stands on them, the light slides in underneath
   insert_<film>   the film bed for one film width (35mm or 120). Slides into the deck.
   frame_<format>  pressure frame for one frame size. Its window is also the mask.
-  roller_<film>   sprocket for 35mm, O-ring roller for 120 (2 O-rings, 10 x 2.5 mm)
-  leaf_120        x2, a bowed spring that lies in the 120 insert under each O-ring and
-                  presses the film up against it
+  roller_<film>   sprocket for 35mm, O-ring roller for 120 (2 O-rings, 10 mm inner diameter, 2 or 2.5 mm thick)
+  leaf_120_oring<thickness>
+                  x2, a bowed spring that lies in the 120 insert under each O-ring and
+                  presses the film up against it. One for each O-ring thickness
 
 Axes: X = film travel (left to right), Y = across the film (+Y is the back),
 Z = up. Z = 0 is the top of the deck. The film lies INSERT_T above it.
@@ -126,19 +127,24 @@ DISC_DROP = 0.5         # disc radius reduction: clearance between disc and film
 CORE_R = 4.5
 ROLLER_Y0, ROLLER_Y1 = -31.0, 35.5   # roller body, back end takes the motor shaft
 STUB_R, STUB_Y0 = 2.5, -46.0         # front axle stub, runs in the front support
-ORING_ID, ORING_CS = 10.0, 2.5       # O-rings on the 120 roller: 10 mm inner diameter x 2.5 mm thick
-ORING_SQUEEZE = 0.2                  # how far the O-ring reaches into a film lying flat on the bed
+ORING_ID, ORING_CS = 10.0, 2.5       # O-rings the 120 roller's grooves are sized for: 10 mm inner diameter x 2.5 mm thick
+ORING_SQUEEZE = 0.2                  # how far such an O-ring reaches into a film lying flat on the bed
 GROOVE_DEPTH = 1.0                   # how deep the O-ring sits in its wheel
+GROOVE_R = SHAFT_H - FILM_T + ORING_SQUEEZE - ORING_CS   # radius at the bottom of each groove
 WHEEL_Y = 29.4                       # 120 O-rings ride on the film margins only
 # Leaf springs of the 120 insert, one under each O-ring. The roller's height above the bed
 # is fixed, and no printed part holds it to a fraction of a millimetre: pressed against
 # the bare bed, an O-ring grips on one scanner and slips on the next. So the bed is cut
 # away under each O-ring and a bowed leaf pushes the film up instead, and gives way by as
-# much as the parts are out. Grip is set here: a thicker or higher leaf presses harder.
+# much as the parts are out. The leaf is thin, so it is soft and has a long travel: the
+# roller's play (its front stub can rise STUB_GAP) changes its push by a fraction only.
+# A thinner O-ring stands higher above the bed, so each O-ring thickness gets its own leaf,
+# with a crown high enough that its O-ring presses it down by LEAF_PRESS.
 LEAF_L, LEAF_W = 34.0, 3.0           # length along the film, width across it (the margin under the O-ring)
-LEAF_T = 1.3                         # thickness: about 2 N per mm it is pressed down, and it goes with the cube of this.
+LEAF_T = 0.8                         # thickness: about 0.5 N per mm it is pressed down, and it goes with the cube of this.
                                      # Keep it under INSERT_T - LEDGE_T, or the leaf's ends stand proud of the bed
-LEAF_RISE = 0.6                      # how far the crown of a free leaf stands above the bed
+LEAF_PRESS = 1.3                     # how far its O-ring presses the crown of a free leaf down (film included)
+LEAF_ORINGS = (2.0, 2.5)             # O-ring thicknesses a leaf is made for. Inner diameter ORING_ID; 9 mm needs no other leaf
 LEAF_GAP = 0.2                       # play of the leaf in its pocket, on each side
 LEAF_END_GAP = 0.5                   # and at each end: a leaf gets longer as it is pressed flat
 LEDGE_T, LEDGE_LEN = 0.4, 3.5        # ledges left at the ends of each pocket: the leaf's feet stand on them
@@ -358,12 +364,11 @@ def roller(film):
                 s = s.union(t)
     else:
         # two grooved wheels on the film margins, one O-ring in each groove
-        groove_r = SHAFT_H - FILM_T + ORING_SQUEEZE - ORING_CS   # the O-ring reaches ORING_SQUEEZE into the film
         groove_w = ORING_CS + 0.2
         for y in (WHEEL_Y, -WHEEL_Y):
-            s = s.union(cyl_y(0, 0, groove_r + GROOVE_DEPTH, y - groove_w / 2 - 1.2, y + groove_w / 2 + 1.2))
-            s = s.cut(cyl_y(0, 0, groove_r + GROOVE_DEPTH + 1, y - groove_w / 2, y + groove_w / 2)
-                      .cut(cyl_y(0, 0, groove_r, y - groove_w, y + groove_w)))
+            s = s.union(cyl_y(0, 0, GROOVE_R + GROOVE_DEPTH, y - groove_w / 2 - 1.2, y + groove_w / 2 + 1.2))
+            s = s.cut(cyl_y(0, 0, GROOVE_R + GROOVE_DEPTH + 1, y - groove_w / 2, y + groove_w / 2)
+                      .cut(cyl_y(0, 0, GROOVE_R, y - groove_w, y + groove_w)))
     d = (cq.Workplane("XZ").circle(SHAFT_D / 2).extrude(-SHAFT_DEPTH - 1)
          .intersect(cq.Workplane("XZ").rect(SHAFT_D + 1, SHAFT_FLAT).extrude(-SHAFT_DEPTH - 1))
          .translate((0, ROLLER_Y1 - SHAFT_DEPTH, 0)))
@@ -372,12 +377,29 @@ def roller(film):
 
 
 # ---------------------------------------------------------------- leaf springs (120)
+def oring_low(cs):
+    """How far the lowest point of an O-ring ORING_ID x cs on the roller stands above the bed.
+    Stretched onto its groove the O-ring gets thinner, and keeps its volume."""
+    assert 2 * GROOVE_R >= ORING_ID, "the O-rings must be stretched onto their grooves, or they slip on the roller"
+    v, c = cs * cs * (ORING_ID + cs), cs
+    for _ in range(50):
+        c = math.sqrt(v / (2 * GROOVE_R + c))
+    return SHAFT_H - GROOVE_R - c
+
+
+def leaf_name(cs):
+    return "leaf_120_oring" + f"{cs:g}".replace(".", "_")
+
+
 # modelled lying along X, crown up, feet at z = 0: an arc of constant thickness
-def leaf():
+def leaf(cs=ORING_CS, press=LEAF_PRESS):
+    """The leaf for O-rings cs thick: its O-ring presses its crown down by `press`."""
+    assert cs <= ORING_CS, "the roller's grooves are sized for ORING_CS: a thicker O-ring needs a new roller"
     a = LEAF_L / 2
-    # how much a free leaf is bowed: feet on the pocket's ledges, crown LEAF_RISE above the bed.
-    # The O-ring presses it down by LEAF_RISE + ORING_SQUEEZE, less whatever play the roller has.
-    bow = LEAF_RISE + INSERT_T - LEDGE_T - LEAF_T
+    # how much a free leaf is bowed: feet on the pocket's ledges, and the film on its crown
+    # reaching `press` into the O-ring
+    crown = oring_low(cs) - FILM_T + press               # top of the crown above the bed
+    bow = crown + INSERT_T - LEDGE_T - LEAF_T
     r = (a * a + bow * bow) / (2 * bow)                      # radius of the underside
     top = math.sqrt((r + LEAF_T) ** 2 - a * a) - (r - bow)   # height of the upper corners
     prof = (cq.Workplane("XZ").moveTo(-a, 0).threePointArc((0, bow), (a, 0)).lineTo(a, top)
@@ -402,7 +424,8 @@ def assembly(film, frame_name):
     out.append(("frame", pressure_frame(frame_name).translate((0, 0, INSERT_T + FILM_T))))
     out.append(("roller", roller(film).translate((ROLLER_X, 0, SHAFT_Z))))
     if not FILMS[film]["perforated"]:
-        # shown free: the O-rings, which are not modelled, press them down
+        # the leaves for the O-rings the roller is sized for, shown free: the O-rings, which are
+        # not modelled, press them down
         out += [(f"leaf_{i}", leaf().translate((ROLLER_X, y, LEDGE_T))) for i, y in enumerate((WHEEL_Y, -WHEEL_Y))]
     return out
 
@@ -426,7 +449,9 @@ if __name__ == "__main__":
     for name in FRAMES:
         save(f"frame_{name}", pressure_frame(name))
     # print on its side: the layers then run along the spring, and its thickness is exact
-    save("leaf_120", leaf(), leaf().rotate((0, 0, 0), (1, 0, 0), 90).translate((0, 0, LEAF_W / 2)))
+    for cs in LEAF_ORINGS:
+        lf = leaf(cs)
+        save(leaf_name(cs), lf, lf.rotate((0, 0, 0), (1, 0, 0), 90).translate((0, 0, LEAF_W / 2)))
 
     for film, frame_name in (("35mm", "35mm_standard"), ("120", "120_6x6")):
         asm = cq.Assembly()
@@ -434,3 +459,5 @@ if __name__ == "__main__":
             asm.add(s, name=n)
         asm.export(os.path.join(out, f"assembly_{film}.step"))
     print("roller axis %.2f above film, leg height %.1f" % (SHAFT_H, LEG_H))
+    for cs in LEAF_ORINGS:
+        print("%s: O-ring %.2f above the bed, free crown %.2f" % (leaf_name(cs), oring_low(cs), oring_low(cs) - FILM_T + LEAF_PRESS))

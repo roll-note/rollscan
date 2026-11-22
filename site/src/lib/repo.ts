@@ -115,7 +115,7 @@ export function parts(): Part[] {
 	const kits = [
 		{ kit: 'Always', start: /^\*\*Always/, tested: true },
 		{ kit: '35mm', start: /^\*\*For 35mm/, tested: true },
-		{ kit: '120', start: /^\*\*For 120/, tested: false },
+		{ kit: '120', start: /^\*\*For 120/, tested: true },
 	] as const;
 	const out: Part[] = [];
 	for (const { kit, start, tested } of kits) {

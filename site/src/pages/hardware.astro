@@ -20,7 +20,8 @@ const names: Record<string, string> = {
 	frame_35mm_panoramic: 'Pressure frame, panoramic',
 	insert_120: 'Insert, 120',
 	roller_120: 'O-ring roller, 120',
-	leaf_120: 'Leaf spring, 120',
+	leaf_120_oring2: 'Leaf spring, 120, for 2 mm O-rings',
+	leaf_120_oring2_5: 'Leaf spring, 120, for 2.5 mm O-rings',
 	frame_120_6x45: 'Pressure frame, 6 × 4.5',
 	frame_120_6x6: 'Pressure frame, 6 × 6',
 	frame_120_6x7: 'Pressure frame, 6 × 7',
@@ -42,8 +43,8 @@ const kits = [
 	{
 		kit: '120',
 		title: '120 kit',
-		note: 'A first version did not work. This one is new: tell us how it fits.',
-		proof: 'Not printed or tested yet',
+		note: 'Tested with 10 × 2 mm O-rings and their leaf springs. The leaf springs for 2.5 mm O-rings are not printed yet: tell us how they work.',
+		proof: 'Printed and tested',
 	},
 ] as const;
 

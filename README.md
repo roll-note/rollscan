@@ -39,9 +39,9 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | Live view in the app on the X-T5 (about 20 frames a second, back after every shot) | Tested, during scans too |
 | Centering and calibrating through the live view, with every photo checked | Run on the real scanner (X-T5, 35mm negatives) |
 | The film's base measured at the calibration (blank frame, or a gap drawn on the live view) | Run on the real scanner (X-T5, 35mm negatives) |
-| Frame detection and centering | Run on the real scanner (X-T5, 35mm negatives, thin ones included); slides and 120 film tested in a simulated scanner |
+| Frame detection and centering | Run on the real scanner (X-T5, 35mm negatives, thin ones included, and 120 negatives); slides tested in a simulated scanner |
 | A full roll scanned end to end | Run end to end on a full roll (X-T5, 35mm negatives) |
-| 120 parts (film bed, frames, O-ring roller and its leaf springs) | Designed twice. The first version was printed and did not work: the film ran into the locking pins, the roller slipped on it, and the windows hid the gaps between frames. The second is **not printed or tested** |
+| 120 parts (film bed, frames, O-ring roller and its leaf springs) | Printed and tested: with 10×2 mm O-rings and their leaf springs the film advances and scans correctly. The first version did not work: the film ran into the locking pins, the roller slipped on it, and the windows hid the gaps between frames. The leaf springs for 2.5 mm O-rings are **not printed** |
 | The app | Run with the real camera and Arduino on Arch Linux and Windows 11: calibration, Check framing, scans, and on Windows the live view and negative conversion too |
 | Linux packages (`.deb`, AppImage) | Run with the scanner: the `.deb` on Debian 13 and Ubuntu, the AppImage on other Linux |
 | macOS app | Written, **never run** |

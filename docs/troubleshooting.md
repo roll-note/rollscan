@@ -25,15 +25,20 @@ should be a push fit. Reprint it with a smaller `SHAFT_D`
 **120: the roller turns and the film stays, or moves only now and then.** The O-rings
 slip on the film.
 
-- Both leaf springs in their slots in the insert, crown up? Without them nothing presses
-  the film on the O-rings.
+- Leaf springs for your O-rings' thickness (`leaf_120_oring2` for 2 mm, `leaf_120_oring2_5`
+  for 2.5 mm), both in their slots, crown up? A 2 mm O-ring stands half a millimetre
+  higher than a 2.5 mm one: over the 2.5 mm leaves it hardly touches the film.
 - Wipe the O-rings and film path with alcohol: O-rings are often sold oiled.
-- Still slipping: print the leaf springs thicker (`LEAF_T`, 1.3 mm as designed; force
-  goes with its cube, so try 1.5) or higher (`LEAF_RISE`). See
+- Press the roller's front end down with a finger while the film advances. If the film
+  now moves, the springs lift the roller in its front support: press more (`LEAF_PRESS`,
+  1.3 mm as designed; try 1.6) and reprint the leaf springs. See
   [changing the design](../hardware/README.md#changing-the-design).
+- Still slipping: wrap one turn of PTFE plumber's tape round the crown of each leaf
+  spring. The film then slides more easily over the leaf, which holds it back while the
+  O-ring pulls it.
 
 **120: the motor hums and nothing turns.** The leaf springs press too hard: print them
-thinner (`LEAF_T` 1.1).
+for less press (`LEAF_PRESS` 1.0).
 
 ### The pressure frame doesn't lift, or doesn't lie flat
 
