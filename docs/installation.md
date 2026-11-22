@@ -1,22 +1,21 @@
 # Installing the software
 
-Rollscan is one app: you install it like any other, and open it from your
-applications. It needs **[gphoto2](http://www.gphoto.org/)** next to it, which controls
-the camera over USB; the Debian/Ubuntu package installs it for you, and the Windows
-installer brings its own.
+Rollscan is one app, installed and opened like any other. It needs
+**[gphoto2](http://www.gphoto.org/)** to control the camera over USB: the Debian/Ubuntu
+package installs it, and the Windows installer includes it.
 
-To flash the Arduino you also need **[arduino-cli](https://arduino.github.io/arduino-cli/)**
+Flashing the Arduino also takes **[arduino-cli](https://arduino.github.io/arduino-cli/)**
 or the **[Arduino IDE](https://www.arduino.cc/en/software)**.
 
 | Platform | What you install | Status |
 |---|---|---|
-| [Debian, Ubuntu](#debian-and-ubuntu) | the `.deb` package | Installed and opened on Debian 13; not yet used with the scanner |
-| [Other Linux](#other-linux-appimage) | the AppImage | Built; not yet used with the scanner |
+| [Debian, Ubuntu](#debian-and-ubuntu) | the `.deb` package | Run on Debian 13 and Ubuntu with the scanner |
+| [Other Linux](#other-linux-appimage) | the AppImage | Run with the scanner |
 | [macOS](#macos) | the `.dmg` | **Untested**: never built or run |
 | [Windows](#windows) | the `-setup.exe` installer | Run on Windows 11 with the scanner (X-T5, Arduino Uno); not tried on Windows 10 |
 
-Download the files from the [download page](https://scan.roll-note.com/download/) or the
-project's [releases page](https://forgejo.eliottbidault.fr/RollNote/rollscan/releases), or
+Get the files from the [download page](https://scan.roll-note.com/download/) or the
+[releases page](https://forgejo.eliottbidault.fr/RollNote/rollscan/releases), or
 [build them yourself](#building-it-yourself).
 
 ---
@@ -27,9 +26,8 @@ project's [releases page](https://forgejo.eliottbidault.fr/RollNote/rollscan/rel
 sudo apt install ./"Rollscan_0.1.0_amd64.deb"
 ```
 
-That installs the app, gphoto2, and a rule that lets you use the Arduino's serial port
-straight away: no group to join, no logging out. Open **Rollscan** from your
-applications menu.
+This also installs gphoto2 and a rule giving you the Arduino's serial port at once: no
+group to join, no logging out. Open **Rollscan** from your applications menu.
 
 ## Other Linux (AppImage)
 
@@ -40,7 +38,7 @@ applications menu.
    sudo dnf install gphoto2    # Fedora
    ```
 
-2. Give yourself access to the Arduino's serial port. Download
+2. Allow yourself the Arduino's serial port: download
    [`60-rollscan.rules`](../packaging/60-rollscan.rules) and install it:
 
    ```bash
@@ -57,9 +55,8 @@ applications menu.
 
 ## macOS
 
-> ⚠️ **Untested.** I develop and use the scanner on Linux and haven't been able to build
-> or try the Mac app. The steps below are what *should* work. If you try, please report
-> back, whether it works or not.
+> **Untested.** I develop on Linux and haven't been able to build or try the Mac app.
+> These steps *should* work; please report back either way.
 
 1. Install gphoto2 with [Homebrew](https://brew.sh/):
 
@@ -67,58 +64,56 @@ applications menu.
    brew install gphoto2
    ```
 
-2. Open the `.dmg` and drag **Rollscan** to Applications. The app isn't signed, so
-   the first time, right-click it → **Open**.
+2. Open the `.dmg` and drag **Rollscan** to Applications. It isn't signed: the first
+   time, right-click it → **Open**.
 
-When it looks for the camera, the app stops the macOS background process that grabs
-cameras for Photos and Image Capture (otherwise gphoto2 fails with *"Could not claim the
-USB device"*). Also quit Photos, Image Capture and any other app that opens by itself
-when the camera is connected.
+When looking for the camera, the app stops the macOS process that grabs cameras for
+Photos and Image Capture; otherwise gphoto2 fails with *"Could not claim the USB
+device"*. Also quit Photos, Image Capture and anything that opens when the camera
+connects.
 
 ## Windows
 
 > Run on Windows 11 with the scanner (X-T5, Arduino Uno, 35mm negatives): installing,
-> setting the camera up, calibration, live view, Check framing, scans and negative
-> conversion. Not tried on Windows 10, or with other cameras on Windows.
+> camera setup, calibration, live view, Check framing, scans and negative conversion.
+> Not tried on Windows 10, or with other cameras on Windows.
 
-1. Download `Rollscan_X.Y.Z_x64-setup.exe` and open it. The installer isn't signed, so
-   Windows may say *"Windows protected your PC"*: click **More info**, then
-   **Run anyway**. It installs Rollscan for you alone, without administrator rights,
-   with everything it needs: gphoto2 comes with it.
+1. Download `Rollscan_X.Y.Z_x64-setup.exe` and open it. It isn't signed: if Windows says
+   *"Windows protected your PC"*, click **More info**, then **Run anyway**. It installs
+   for you alone, no administrator rights, gphoto2 included.
 2. Open **Rollscan** from the Start menu.
-3. Plug in the scanner and the camera, in its tethered USB mode. The first time, the app
-   says the camera needs setting up: press **Set up the camera** and accept Windows'
-   administrator prompt. That's once per camera.
+3. Plug in the scanner, and the camera in tethered USB mode. The first time, press
+   **Set up the camera** and accept the administrator prompt (once per camera).
 
-Setting the camera up switches it to the **WinUSB** driver, with the tool behind
-[Zadig](https://zadig.akeo.ie/). Windows gives cameras a driver of its own, which
-gphoto2 can't use. While the camera is on WinUSB, Windows' own apps (Photos, Explorer)
-and Fujifilm's (X Acquire, X Webcam) don't see it. To give it back to them, open the
-**Device Manager**, find the camera under *Universal Serial Bus devices*, right-click it,
-choose **Uninstall device**, tick *Attempt to remove the driver for this device*, then
-unplug the camera and plug it back in. Rollscan offers to set it up again the next time.
+Setup gives the camera the **WinUSB** driver, using the tool behind
+[Zadig](https://zadig.akeo.ie/), because gphoto2 can't use Windows' own camera driver.
+Windows' apps (Photos, Explorer) and Fujifilm's (X Acquire, X Webcam) then no longer see
+it. To give it back to them:
 
-The Arduino needs nothing: it shows up as a `COM` port and the app finds it. A clone
-with a CH340 chip needs that chip's driver, if Windows doesn't find it by itself.
+1. In **Device Manager**, find the camera under *Universal Serial Bus devices*.
+2. Right-click it, choose **Uninstall device**, and tick *Attempt to remove the driver
+   for this device*.
+3. Unplug the camera and plug it back in. Rollscan offers to set it up again next time.
 
-Scans are saved in your Pictures folder, under `Film scans`, unless you choose another
-folder in the app.
+The Arduino shows up as a `COM` port the app finds by itself. A clone with a CH340 chip
+needs that chip's driver if Windows doesn't install it.
+
+Scans go to `Film scans` in your Pictures folder, unless you pick another folder.
 
 ---
 
 ## Updating
 
-When a newer version is out, the app says so in its top bar: **Version X.Y.Z is out**
-opens its download page in your browser. To know, the app asks Forgejo for the latest
-release once each time it opens; nothing else is sent, and without a network it just
-says nothing.
+When a newer version is out, the app's top bar shows **Version X.Y.Z is out**, opening its
+download page. The app asks Forgejo for the latest release each time it opens and sends
+nothing else; offline, it stays quiet.
 
-Install the newer package the same way. Your settings and calibration are kept: they
-live in `~/.config/rollscan/` (`%APPDATA%\rollscan` on Windows), apart from the app.
+Install it the same way. Settings and calibration are kept, in `~/.config/rollscan/`
+(`%APPDATA%\rollscan` on Windows).
 
 ## From the command line
 
-The app is also a command, `rollscan`. Everything the buttons do is there:
+The app is also a command, `rollscan`, that does everything the buttons do:
 
 ```bash
 rollscan --help
@@ -127,35 +122,37 @@ rollscan scan 35mm 36 --name roll42 --out ~/scans/roll42
 rollscan --no-window     # no window: open http://127.0.0.1:8765/ in a browser
 ```
 
-The `.deb` puts `rollscan` on your PATH. With the AppImage, run the AppImage file
-with the same arguments. On macOS it is
-`/Applications/Rollscan.app/Contents/MacOS/rollscan`, and the Arduino's port has
-another name: find it with `ls /dev/cu.usbmodem*` and pass it with `--port`. On
-Windows it is `%LOCALAPPDATA%\Rollscan\rollscan.exe`, and the Arduino's port is a
-`COM` port (`--port COM3`). Without `--port`, the first port that looks like an
-Arduino is used.
+Where it is:
 
-With the camera connected and in its tethered USB mode, this should list it:
+- **`.deb`:** on your PATH.
+- **AppImage:** the AppImage file itself, with the same arguments.
+- **macOS:** `/Applications/Rollscan.app/Contents/MacOS/rollscan`. Find the Arduino's
+  port with `ls /dev/cu.usbmodem*` and pass it with `--port`.
+- **Windows:** `%LOCALAPPDATA%\Rollscan\rollscan.exe`, with the Arduino on a `COM` port
+  (`--port COM3`).
+
+Without `--port`, the first port that looks like an Arduino is used.
+
+With the camera connected in tethered USB mode, this should list it:
 
 ```bash
 gphoto2 --auto-detect
 ```
 
-Then go back to the build guide: [set up the camera](build-guide.md#8-set-up-the-camera).
+Then back to the build guide: [set up the camera](build-guide.md#8-set-up-the-camera).
 
 ---
 
 ## Building it yourself
 
-You need [Rust](https://rustup.rs/) and, on Linux, the libraries of the system's web
-view:
+You need [Rust](https://rustup.rs/) and, on Linux, the system web view's libraries:
 
 ```bash
 sudo pacman -S webkit2gtk-4.1                             # Arch
 sudo apt install libwebkit2gtk-4.1-dev build-essential    # Debian / Ubuntu
 ```
 
-Then, from a clone of this repository:
+Then:
 
 ```bash
 git clone https://forgejo.eliottbidault.fr/RollNote/rollscan.git
@@ -166,10 +163,10 @@ cargo install tauri-cli --version "^2" --locked
 cargo tauri build            # the packages, in target/release/bundle/
 ```
 
-`cargo tauri build` makes the `.deb` and the AppImage on Linux, and the `.dmg` on a Mac.
+`cargo tauri build` makes the `.deb` and AppImage on Linux, the `.dmg` on a Mac.
 
-The Windows installer needs gphoto2 and wdi-simple (the tool that sets cameras up) in
-it, so it is made by a script, on Windows, with Rust, Visual Studio 2022 Build Tools
+The Windows installer bundles gphoto2 and wdi-simple (the camera setup tool), so a script
+builds it, on Windows, with Rust, Visual Studio 2022 Build Tools
 (*Desktop development with C++*), Git and [MSYS2](https://www.msys2.org/) installed:
 
 ```powershell

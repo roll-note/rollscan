@@ -8,4 +8,7 @@ export const NAV = [
 	{ label: 'Changelog', href: '/changelog/' },
 ];
 
+/** Whether the page at `path` belongs to the header link `href`. */
+export const isCurrent = (path: string, href: string) => path.startsWith(href);
+
 export { REPO_URL };
