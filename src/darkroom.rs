@@ -461,7 +461,7 @@ mod tests {
         let given: Recipe = serde_json::from_value(json!({
             "base_area": [40, 360, 100, 1900], "frame": [400, 4000, 0, 2000],
             "layers": layers,
-            "adjust": { "contrast": 0.3, "curves": { "master": [[0.5, 0.6]] } },
+            "adjust": { "contrast": 0.3, "curves": { "master": [[0, 0], [0.5, 0.6], [1, 1]] } },
         }))
         .unwrap();
         let (_, report) = room.preview(1, &given).unwrap();

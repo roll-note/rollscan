@@ -232,9 +232,10 @@ pub struct Adjust {
 }
 
 /// Curves through points `[x, y]` between 0 and 1, applied last to the picture's values,
-/// 0 its black and 1 its white. A curve goes from x = 0 to x = 1; the ends are added at
-/// (0, 0) and (1, 1) when missing, and an empty curve changes nothing. A channel's own
-/// curve comes first, then the master one.
+/// 0 its black and 1 its white. A curve is flat before its first point and after its last:
+/// a first point moved right clips the shadows to its height, a last one moved left the
+/// highlights. Fewer than two points change nothing. A channel's own curve comes first,
+/// then the master one.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Curves {
@@ -283,8 +284,9 @@ fn s_curve(u: f32, pivot: f32, slope: f32) -> f32 {
     }
 }
 
-/// A curve's points as they are used: in 0..1, in order, at most `CURVE_POINTS` given,
-/// ends added. Empty when it changes nothing.
+/// A curve's points as they are used: in 0..1, in order, one for each x, at most
+/// `CURVE_POINTS` (the last always kept). Empty when it changes nothing: fewer than two
+/// points, or the straight line from (0, 0) to (1, 1).
 fn held_curve(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
     let mut held: Vec<[f32; 2]> = points
         .iter()
@@ -293,17 +295,12 @@ fn held_curve(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
         .collect();
     held.sort_by(|a, b| a[0].total_cmp(&b[0]));
     held.dedup_by(|later, earlier| later[0] - earlier[0] < 1e-4);
-    held.truncate(CURVE_POINTS);
-    if held.is_empty() {
-        return held;
+    if held.len() > CURVE_POINTS {
+        let last = held[held.len() - 1];
+        held.truncate(CURVE_POINTS - 1);
+        held.push(last);
     }
-    if held[0][0] > 0.0 {
-        held.insert(0, [0.0, 0.0]);
-    }
-    if held[held.len() - 1][0] < 1.0 {
-        held.push([1.0, 1.0]);
-    }
-    if held == [[0.0, 0.0], [1.0, 1.0]] {
+    if held.len() < 2 || held == [[0.0, 0.0], [1.0, 1.0]] {
         held.clear();
     }
     held
@@ -1704,18 +1701,25 @@ mod tests {
         assert_eq!(straight, plain);
         // a raised middle brightens the mid-tones and keeps the ends
         let lifted = with(Curves {
-            master: vec![[0.5, 0.65]],
+            master: vec![[0.0, 0.0], [0.5, 0.65], [1.0, 1.0]],
             ..Curves::default()
         });
         assert!(at(&lifted, 105)[1] > at(&plain, 105)[1] + 1000);
         assert_eq!(at(&lifted, 1)[1], 0);
         // a curve on red moves red alone
         let redder = with(Curves {
-            red: vec![[0.5, 0.65]],
+            red: vec![[0.0, 0.0], [0.5, 0.65], [1.0, 1.0]],
             ..Curves::default()
         });
         let ([r, g, b], [r0, g0, b0]) = (at(&redder, 105), at(&plain, 105));
         assert!(r > r0 + 1000 && g == g0 && b == b0);
+        // ends moved inward clip: the darkest steps go black, the brightest white
+        let clipped = with(Curves {
+            master: vec![[0.3, 0.0], [0.7, 1.0]],
+            ..Curves::default()
+        });
+        assert_eq!(at(&clipped, 25)[1], 0);
+        assert_eq!(at(&clipped, 215)[1], u16::MAX);
         // and nothing in black and white, where there is no channel left of its own
         let grey = |curves: Curves| {
             let options = Options {
@@ -1729,7 +1733,7 @@ mod tests {
             convert(&grey_wedge(), &options).unwrap().0
         };
         let red_in_grey = grey(Curves {
-            red: vec![[0.5, 0.65]],
+            red: vec![[0.0, 0.0], [0.5, 0.65], [1.0, 1.0]],
             ..Curves::default()
         });
         assert_eq!(red_in_grey, grey(Curves::default()));
@@ -1738,17 +1742,24 @@ mod tests {
     #[test]
     fn a_curve_is_held_whatever_points_it_is_given() {
         assert!(held_curve(&[]).is_empty());
+        assert!(held_curve(&[[0.5, 0.6]]).is_empty(), "one point is no curve");
         assert!(held_curve(&[[0.0, 0.0], [1.0, 1.0]]).is_empty());
+        // in order, in range, one point for each x; the ends are where they are given
         assert_eq!(
             held_curve(&[[0.7, 2.0], [f32::NAN, 0.1], [0.3, -1.0], [0.3, 0.4]]),
-            vec![[0.0, 0.0], [0.3, 0.0], [0.7, 1.0], [1.0, 1.0]]
+            vec![[0.3, 0.0], [0.7, 1.0]]
         );
-        let many: Vec<[f32; 2]> = (0..40).map(|i| [i as f32 / 40.0, 0.5]).collect();
+        let many: Vec<[f32; 2]> = (0..40).map(|i| [i as f32 / 39.0, 0.5]).collect();
         let kept = held_curve(&many);
-        assert_eq!(kept.len(), CURVE_POINTS + 1);
-        assert_eq!(kept[kept.len() - 1], [1.0, 1.0], "the white end is never dropped");
+        assert_eq!(kept.len(), CURVE_POINTS);
+        assert_eq!(kept[kept.len() - 1], [1.0, 0.5], "the last point is never dropped");
+        // flat before the first point and after the last
+        let ends_in = Curve::new(&held_curve(&[[0.2, 0.0], [0.8, 1.0]]));
+        assert_eq!(ends_in.at(0.1), 0.0);
+        assert_eq!(ends_in.at(0.9), 1.0);
+        assert!((ends_in.at(0.5) - 0.5).abs() < 1e-6);
         // a curve through points never overshoots them
-        let curve = Curve::new(&held_curve(&[[0.2, 0.1], [0.3, 0.9], [0.8, 0.95]]));
+        let curve = Curve::new(&held_curve(&[[0.0, 0.0], [0.2, 0.1], [0.3, 0.9], [0.8, 0.95], [1.0, 1.0]]));
         for i in 0..=100 {
             let y = curve.at(i as f32 / 100.0);
             assert!((0.0..=1.0).contains(&y));

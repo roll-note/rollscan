@@ -53,9 +53,10 @@ Pick **Convert** at the top of the window.
    - **Pick a grey**, then click on something that was grey in the scene: warmth and tint
      are set to make it grey. Escape stops.
    - **Soft**, **Standard** and **Hard** set the contrast to -30, 0 and 30.
-   - **Curves**: click to add a point, drag it, double-click it to remove it. **All**
-     acts on the three channels, **Red**, **Green** and **Blue** on one, before **All**.
-     **Straighten this curve** removes its points.
+   - **Curves**: click to add a point, drag it, double-click it to remove it. Dragging the
+     bottom-left point to the right clips the shadows to black, the top-right one to the
+     left the highlights to white. **All** acts on the three channels, **Red**, **Green**
+     and **Blue** on one, before **All**. **Straighten this curve** removes its points.
    - **Black and white** removes every colour, whatever the film's cast (a
      black-and-white film come out sepia, say), and saves a grey TIFF. Warmth and tint
      then act like a coloured lens filter, changing how light each scene colour turns
@@ -106,8 +107,9 @@ rollscan convert DSCF0012.RAF \
   `--contrast`, `--brightness`, `--exposure`: adjust the positive, -1 to 1; 0 changes
   nothing.
 - `--grey-at x0,x1,y0,y1`: an area to come out grey: sets warmth and tint.
-- `--curve 0.25:0.2,0.75:0.8`: a curve through points `x:y`, 0 to 1, on the three
-  channels; `--curve-red`, `--curve-green`, `--curve-blue` on one.
+- `--curve 0:0,0.5:0.6,1:1`: a curve through points `x:y`, 0 to 1, on the three channels,
+  flat before its first point and after its last; `--curve-red`, `--curve-green`,
+  `--curve-blue` on one.
 - `--black-and-white`: a grey TIFF.
 
 It prints the base, white balance, layers and both points, so a whole roll can share
@@ -231,7 +233,7 @@ before the decoding, in this order:
 | Contrast | An S-curve through mid-grey (18 % light): darker below it, brighter above, or the reverse | The slope at mid-grey doubled, or halved |
 | Brightness | Raises the three channels to one power | Exponent 0.5 |
 | Exposure | Multiplies the light, black included | Two stops: four times the light, or a quarter |
-| Curves | Through the points given, smooth and never overshooting them; a channel's own curve, then the one for all | |
+| Curves | Through the points given, smooth and never overshooting them, flat before the first and after the last; a channel's own curve, then the one for all | |
 
 Warmth, tint, contrast and brightness are powers between the picture's black and white
 (the levels' two targets), which stay put. So unlike a white balance on the negative,

@@ -1553,8 +1553,8 @@ document.querySelectorAll("[data-contrast]").forEach((b) =>
   b.addEventListener("click", () => adjustTo("contrast", Number(b.dataset.contrast))));
 
 // ------------------------------------------------------------------ curves
-// One curve per channel and one for all, each a list of points [x, y] from 0 to 1 that
-// keeps its two ends at x = 0 and x = 1; a straight one is not kept.
+// One curve per channel and one for all, each a list of points [x, y] from 0 to 1, flat
+// before its first point and after its last; a straight one is not kept.
 const CURVE_COLOURS = { red: "#ff453a", green: "#30d158", blue: "#0a84ff" };
 const CURVE_PAD = 12; // in the canvas's own pixels
 const STRAIGHT = [[0, 0], [1, 1]];
@@ -1727,9 +1727,10 @@ $("curve").addEventListener("pointermove", (e) => {
   const { channel, index, points } = curveDrag;
   const [x, y] = curveXY(e);
   const last = points.length - 1;
-  // the ends stay at the ends, the others between their neighbours
-  const kept = index === 0 ? 0 : index === last ? 1
-    : clamp(x, points[index - 1][0] + 0.01, points[index + 1][0] - 0.01);
+  // every point stays between its neighbours: the first one moved right clips the
+  // shadows, the last one moved left the highlights
+  const kept = clamp(x, index === 0 ? 0 : points[index - 1][0] + 0.01,
+    index === last ? 1 : points[index + 1][0] - 0.01);
   points[index] = [kept, y];
   setCurve(channel, points.map((q) => [...q]));
 });

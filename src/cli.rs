@@ -144,7 +144,8 @@ enum Command {
         /// more light on the whole picture above 0, less below: 1 is two stops
         #[arg(long, default_value_t = 0.0, value_parser = adjustment, allow_hyphen_values = true)]
         exposure: f32,
-        /// a curve through points x:y, 0 to 1, on the three channels: 0.25:0.2,0.75:0.8
+        /// a curve through points x:y, 0 to 1, on the three channels, flat before its first
+        /// point and after its last: 0:0,0.5:0.6,1:1
         #[arg(long, value_parser = curve)]
         curve: Option<Curve>,
         /// a curve on the red channel alone, as --curve
@@ -225,8 +226,9 @@ fn pair(text: &str) -> std::result::Result<[f32; 2], String> {
 type Curve = Vec<[f32; 2]>;
 
 fn curve(text: &str) -> std::result::Result<Curve, String> {
-    let what = "give points x:y from 0 to 1, separated by commas: 0.25:0.2,0.75:0.8";
-    text.split(',')
+    let what = "give at least two points x:y from 0 to 1, separated by commas: 0:0,0.5:0.6,1:1";
+    let points: Curve = text
+        .split(',')
         .map(|point| {
             let (x, y) = point.split_once(':').ok_or(what)?;
             match (x.trim().parse::<f32>(), y.trim().parse::<f32>()) {
@@ -236,7 +238,11 @@ fn curve(text: &str) -> std::result::Result<Curve, String> {
                 _ => Err(what.to_string()),
             }
         })
-        .collect()
+        .collect::<std::result::Result<_, String>>()?;
+    if points.len() < 2 {
+        return Err(what.into());
+    }
+    Ok(points)
 }
 
 /// What the commands reach the outside world through, so tests can stand in for it.
@@ -776,10 +782,10 @@ mod tests {
             "--contrast=0.4",
             "--brightness=1",
             "--exposure=-0.5",
-            "--curve=0.25:0.2,0.75:0.8",
-            "--curve-red=0.5:0.55",
-            "--curve-green=0.5:0.5",
-            "--curve-blue=0.5:0.45",
+            "--curve=0:0,0.25:0.2,0.75:0.8,1:1",
+            "--curve-red=0:0,0.5:0.55,1:1",
+            "--curve-green=0.1:0,0.9:1",
+            "--curve-blue=0:0.05,0.5:0.45,1:1",
             "--layers=0.8,1.3",
             "--black-and-white",
         ];
@@ -800,7 +806,8 @@ mod tests {
             &["convert", "a.raf", "--brightness", "3"],
             &["convert", "a.raf", "--warmth", "warm"],
             &["convert", "a.raf", "--curve", "0.5,0.6"],
-            &["convert", "a.raf", "--curve", "0.5:1.6"],
+            &["convert", "a.raf", "--curve", "0:0,0.5:1.6"],
+            &["convert", "a.raf", "--curve", "0.5:0.6"],
             &["convert", "a.raf", "--layers", "0.8"],
             &["convert", "a.raf", "--layers", "0,1.2"],
             &["convert", "a.raf", "--layers=0.8,1.2", "--layers-from=1,2,3,4"],
