@@ -2,17 +2,46 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
-import { REPO_URL, SITE_URL, sidebar } from './scripts/docs-map.mjs';
-import { sync, watchedFiles } from './scripts/sync.mjs';
+import { SITE_URL, sidebar } from './scripts/docs-map.mjs';
+import { sync, watchedFiles, watchedFolders } from './scripts/sync.mjs';
 
-/** Copies the repository's docs into the site before each build, and on change in dev. */
+/**
+ * Copies the repository's docs into the site before each build. What the site reads from
+ * the repository lives outside site/, where Vite does not watch: in `pnpm dev`, a changed
+ * doc is copied again, and a picture or a part added or removed shows up without a restart.
+ * @type {import('astro').AstroIntegration}
+ */
 const repoContent = {
 	name: 'rollscan-repo-content',
 	hooks: {
-		/** @param {{ addWatchFile: (path: string) => void }} options */
-		'astro:config:setup': ({ addWatchFile }) => {
+		'astro:config:setup': ({ updateConfig }) => {
 			sync();
-			for (const file of watchedFiles()) addWatchFile(file);
+			updateConfig({
+				vite: {
+					plugins: [
+						{
+							name: 'rollscan-repo-watch',
+							configureServer(server) {
+								const docs = new Set(watchedFiles());
+								server.watcher.add([...docs, ...watchedFolders()]);
+								server.watcher.on('all', (event, file) => {
+									const part = (event === 'add' || event === 'unlink') && file.endsWith('.stl');
+									if (!docs.has(file) && !part) return;
+									// A doc half-way through an edit can point to a file that is not
+									// there yet: say so, and keep serving.
+									try {
+										sync();
+									} catch (error) {
+										server.config.logger.error(
+											error instanceof Error ? error.message : String(error),
+										);
+									}
+								});
+							},
+						},
+					],
+				},
+			});
 		},
 	},
 };
@@ -27,14 +56,14 @@ export default defineConfig({
 			description:
 				'An open-source, 3D-printed film scanner: an Arduino advances the film, your camera shoots every frame, and the software centers each one by itself.',
 			favicon: '/favicon.svg',
-			social: [{ icon: 'forgejo', label: 'Source code on Forgejo', href: REPO_URL }],
 			sidebar: sidebar(),
 			customCss: ['./src/styles/starlight.css'],
 			components: {
-				SiteTitle: './src/components/starlight/SiteTitle.astro',
-				SocialIcons: './src/components/starlight/SocialIcons.astro',
+				Header: './src/components/starlight/Header.astro',
+				Sidebar: './src/components/starlight/Sidebar.astro',
+				MobileMenuFooter: './src/components/starlight/MobileMenuFooter.astro',
+				Footer: './src/components/starlight/Footer.astro',
 				ThemeProvider: './src/components/starlight/ThemeProvider.astro',
-				ThemeSelect: './src/components/starlight/ThemeSelect.astro',
 			},
 			head: [
 				{ tag: 'meta', attrs: { name: 'theme-color', content: '#111111' } },
@@ -43,7 +72,15 @@ export default defineConfig({
 			],
 			expressiveCode: {
 				themes: ['github-dark-default'],
-				styleOverrides: { borderRadius: '10px', codeFontFamily: 'var(--font-mono)' },
+				// Code sits on the site's own greys, in a plain box: no window bar, no shadow.
+				defaultProps: { frame: 'code' },
+				styleOverrides: {
+					borderRadius: 'var(--radius-md)',
+					borderColor: 'var(--color-paper-4)',
+					codeBackground: 'var(--color-paper-2)',
+					codeFontFamily: 'var(--font-mono)',
+					frames: { shadowColor: 'transparent', frameBoxShadowCssValue: 'none' },
+				},
 			},
 		}),
 	],

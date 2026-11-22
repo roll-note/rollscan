@@ -1,9 +1,9 @@
 ---
-// Search the docs from any page of the site that is not a docs page (those have
-// Starlight's own). It reads the same Pagefind index Starlight builds.
+// The search of every page, opened from the header (SiteHeader.astro). It reads the
+// Pagefind index Starlight builds from the docs.
 ---
 
-<dialog class="search" id="search" aria-label="Search the documentation">
+<dialog class="search" id="search" aria-label="Search the docs">
 	<form method="dialog" class="search__panel" role="search">
 		<div class="search__field">
 			<svg class="search__icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -11,18 +11,19 @@
 				<path d="m20 20-3.5-3.5"></path>
 			</svg>
 			<label class="sr-only" for="search-input">
-				Search the documentation
+				Search the docs
 			</label>
 			<input
 				id="search-input"
 				type="search"
-				placeholder="Search the documentation"
+				placeholder="Search the docs"
 				autocomplete="off"
 				spellcheck="false"
 				aria-controls="search-results"
 			/>
 			<button class="search__close" value="close" aria-label="Close search">
-				<kbd>esc</kbd>
+				<kbd>Esc</kbd>
+				<span>Close</span>
 			</button>
 		</div>
 		<p class="search__status" id="search-status" role="status">
@@ -180,19 +181,39 @@
 		color: var(--color-ink);
 		font: 400 var(--text-lg) / 1 var(--font-body);
 	}
+	/* The ring is the field's bottom line: an outline round a borderless input looks lost */
 	input:focus-visible {
 		outline: none;
+	}
+	.search__field:has(input:focus-visible) {
+		box-shadow: inset 0 -2px 0 var(--color-focus);
 	}
 	input::-webkit-search-cancel-button {
 		display: none;
 	}
 	.search__close {
+		display: grid;
+		place-items: center;
+		flex: none;
+		min-width: 2.5rem;
+		min-height: 2rem;
+		padding: 0 var(--space-2xs);
 		border: 1px solid var(--color-rule);
 		border-radius: var(--radius-sm);
 		background: transparent;
 		color: var(--color-muted);
-		padding: 0.15rem 0.4rem;
+		font: 500 var(--text-xs) / 1 var(--font-mono);
 		cursor: pointer;
+	}
+	.search__close:hover {
+		color: var(--color-ink);
+		border-color: var(--color-muted);
+	}
+	.search__close kbd {
+		all: unset;
+	}
+	.search__close span {
+		display: none;
 	}
 	.search__status {
 		padding: var(--space-xs) var(--space-sm) 0;
@@ -229,6 +250,7 @@
 		color: var(--color-accent-hi);
 		border-radius: 3px;
 	}
+	/* Phones: the dialog fills the screen, so there is no backdrop to tap, and no Esc key */
 	@media (max-width: 30rem) {
 		.search {
 			width: 100vw;
@@ -237,6 +259,19 @@
 			height: 100dvh;
 			margin: 0;
 			border-radius: 0;
+		}
+		.search__close {
+			min-width: var(--control-h);
+			min-height: var(--control-h);
+			border-color: transparent;
+			color: var(--color-ink);
+			font: 500 var(--text-md) / 1 var(--font-body);
+		}
+		.search__close kbd {
+			display: none;
+		}
+		.search__close span {
+			display: inline;
 		}
 	}
 </style>

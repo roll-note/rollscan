@@ -1,0 +1,267 @@
+---
+// The header of every page: Starlight's Header on the docs, and Site.astro's on the home
+// page. Same links, same search, same place, whichever page it is on.
+import { Icon } from '@astrojs/starlight/components';
+
+import Brand from './Brand.astro';
+import SearchDialog from './SearchDialog.astro';
+import { NAV, REPO_URL, isCurrent } from '../lib/nav';
+
+interface Props {
+	/** Pages outside Starlight have no sidebar: on small screens, the header has its own menu. */
+	menu?: boolean;
+}
+const { menu = false } = Astro.props;
+const path = Astro.url.pathname;
+const current = (href: string) => (isCurrent(path, href) ? 'page' : undefined);
+---
+
+<div class="bar">
+	<a href="/" class="brand" aria-label="Rollscan, home">
+		<Brand />
+	</a>
+
+	<nav class="nav-links" aria-label="Site">
+		{NAV.map((l) => (
+			<a href={l.href} aria-current={current(l.href)}>
+				{l.label}
+			</a>
+		))}
+	</nav>
+
+	<div class="end">
+		<button
+			class="search"
+			type="button"
+			data-open-search
+			aria-label="Search the docs"
+			aria-keyshortcuts="Control+K /"
+		>
+			<svg viewBox="0 0 24 24" aria-hidden="true">
+				<circle cx="11" cy="11" r="7"></circle>
+				<path d="m20 20-3.5-3.5"></path>
+			</svg>
+			<span class="search__text">Search the docs</span>
+			<kbd>Ctrl K</kbd>
+		</button>
+		<a class="source" href={REPO_URL} aria-label="Source code on Forgejo">
+			<Icon name="forgejo" size="1.125rem" />
+			<span>Source</span>
+		</a>
+		{menu && (
+			<details class="menu" data-site-menu>
+				<summary aria-label="Menu">
+					<svg viewBox="0 0 24 24" aria-hidden="true">
+						<path d="M4 7h16M4 12h16M4 17h16"></path>
+					</svg>
+				</summary>
+				<nav aria-label="Site, small screens">
+					{NAV.map((l) => (
+						<a href={l.href} aria-current={current(l.href)}>
+							{l.label}
+						</a>
+					))}
+					<a href={REPO_URL}>Source on Forgejo</a>
+				</nav>
+			</details>
+		)}
+	</div>
+</div>
+<SearchDialog />
+
+<script>
+	// The menu on small screens closes as menus do: Escape, a tap outside it, or scrolling.
+	for (const menu of document.querySelectorAll<HTMLDetailsElement>('[data-site-menu]')) {
+		const close = () => (menu.open = false);
+		document.addEventListener('keydown', (e) => {
+			if (e.key === 'Escape' && menu.open) {
+				close();
+				menu.querySelector('summary')?.focus();
+			}
+		});
+		document.addEventListener('click', (e) => {
+			if (menu.open && !menu.contains(e.target as Node)) close();
+		});
+		addEventListener('scroll', () => menu.open && close(), { passive: true });
+	}
+</script>
+
+<style>
+	.bar {
+		display: flex;
+		align-items: center;
+		gap: var(--space-lg);
+		height: 100%;
+	}
+	.brand {
+		display: flex;
+		align-items: center;
+		flex: none;
+		min-height: var(--control-h);
+		text-decoration: none;
+	}
+	.nav-links {
+		display: flex;
+		gap: var(--space-md);
+	}
+	.end {
+		display: flex;
+		align-items: center;
+		gap: var(--space-md);
+		margin-inline-start: auto;
+	}
+	.nav-links a,
+	.source {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2xs);
+		min-height: var(--control-h);
+		color: var(--color-muted);
+		font-size: var(--text-md);
+		font-weight: 500;
+		text-decoration: none;
+		white-space: nowrap;
+		transition: color var(--dur-short) var(--ease-out);
+	}
+	.nav-links a:hover,
+	.source:hover {
+		color: var(--color-ink);
+	}
+	.nav-links a[aria-current='page'] {
+		color: var(--color-ink);
+		text-decoration: underline;
+		text-decoration-color: var(--color-accent);
+		text-decoration-thickness: 2px;
+		text-underline-offset: 0.5rem;
+	}
+
+	.search {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2xs);
+		width: 15rem;
+		height: 2.5rem;
+		padding: 0 var(--space-2xs) 0 var(--space-xs);
+		border: 1px solid var(--color-rule-2);
+		border-radius: var(--radius-md);
+		background: var(--color-paper-2);
+		color: var(--color-muted);
+		font: 400 var(--text-sm) / 1 var(--font-body);
+		cursor: pointer;
+		transition:
+			border-color var(--dur-short) var(--ease-out),
+			color var(--dur-short) var(--ease-out);
+	}
+	.search:hover {
+		border-color: var(--color-rule);
+		color: var(--color-ink-2);
+	}
+	.search svg,
+	.menu svg {
+		width: 1.125rem;
+		height: 1.125rem;
+		flex: none;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+	}
+	.search__text {
+		flex: 1;
+		text-align: start;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+	.search kbd {
+		padding: 0.2rem 0.4rem;
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-sm);
+		font: 500 var(--text-xs) / 1 var(--font-mono);
+		white-space: nowrap;
+	}
+
+	.menu {
+		display: none;
+		position: relative;
+	}
+	.menu summary {
+		display: grid;
+		place-items: center;
+		width: var(--control-h);
+		height: var(--control-h);
+		border-radius: var(--radius-md);
+		color: var(--color-ink);
+		list-style: none;
+		cursor: pointer;
+	}
+	.menu summary::-webkit-details-marker {
+		display: none;
+	}
+	.menu[open] summary {
+		background: var(--color-paper-3);
+	}
+	.menu nav {
+		position: absolute;
+		right: 0;
+		top: calc(100% + var(--space-2xs));
+		display: grid;
+		min-width: 14rem;
+		padding: var(--space-2xs);
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius-lg);
+		background: var(--color-paper-2);
+		box-shadow: var(--shadow-raise);
+	}
+	.menu nav a {
+		display: flex;
+		align-items: center;
+		min-height: var(--control-h);
+		padding: 0 var(--space-sm);
+		border-radius: var(--radius-md);
+		color: var(--color-ink-2);
+		font-size: var(--text-md);
+		font-weight: 500;
+		text-decoration: none;
+	}
+	.menu nav a:hover,
+	.menu nav a[aria-current='page'] {
+		background: var(--color-paper-3);
+		color: var(--color-ink);
+	}
+
+	/* Below 64rem the search shrinks to its icon. */
+	@media (width < 64rem) {
+		.search {
+			width: var(--control-h);
+			height: var(--control-h);
+			justify-content: center;
+			padding: 0;
+			border-color: transparent;
+			background: transparent;
+			color: var(--color-ink);
+		}
+		.search:hover {
+			border-color: transparent;
+			background: var(--color-paper-3);
+		}
+		.search__text,
+		.search kbd {
+			display: none;
+		}
+	}
+	/* Below 50rem (where Starlight hides its sidebar and shows its menu button) the links
+	 * go in a menu. */
+	@media (width < 50rem) {
+		.nav-links,
+		.source {
+			display: none;
+		}
+		.menu {
+			display: block;
+		}
+		.end {
+			gap: var(--space-sm);
+		}
+	}
+</style>

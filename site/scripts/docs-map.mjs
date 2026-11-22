@@ -3,7 +3,11 @@
 // build time. Every docs/*.md must be listed here (docs/development/ excepted), so that a
 // new page is placed on purpose rather than left out by accident.
 
-/** @typedef {{ source: string, slug: string, title?: string, group: string }} DocPage */
+/**
+ * `label` is the page's name in the sidebar and in the previous/next links, when its title
+ * is too long for them.
+ * @typedef {{ source: string, slug: string, title?: string, label?: string, group: string }} DocPage
+ */
 
 export const REPO_URL = 'https://forgejo.eliottbidault.fr/RollNote/rollscan';
 export const SITE_URL = 'https://scan.roll-note.com';
@@ -21,10 +25,20 @@ export const DOC_PAGES = [
 		title: 'Printed parts',
 		group: 'Hardware',
 	},
-	{ source: 'docs/negative-conversion.md', slug: 'negative-conversion', group: 'Scanning' },
+	{
+		source: 'docs/negative-conversion.md',
+		slug: 'negative-conversion',
+		label: 'Negative to positive',
+		group: 'Scanning',
+	},
 	{ source: 'docs/troubleshooting.md', slug: 'troubleshooting', group: 'Scanning' },
 	{ source: 'docs/how-it-works.md', slug: 'how-it-works', group: 'Under the hood' },
-	{ source: 'docs/frame-detection.md', slug: 'frame-detection', group: 'Under the hood' },
+	{
+		source: 'docs/frame-detection.md',
+		slug: 'frame-detection',
+		label: 'Frame detection',
+		group: 'Under the hood',
+	},
 	{ source: 'CONTRIBUTING.md', slug: 'contributing', title: 'Contributing', group: 'Project' },
 ];
 
@@ -43,7 +57,10 @@ export function sidebar() {
 		...GROUPS.map((label) => ({
 			label,
 			items: [
-				...DOC_PAGES.filter((p) => p.group === label).map((p) => ({ slug: `docs/${p.slug}` })),
+				...DOC_PAGES.filter((p) => p.group === label).map((p) => ({
+					slug: `docs/${p.slug}`,
+					...(p.label && { label: p.label }),
+				})),
 				...SITE_PAGES.filter((p) => p.group === label).map(({ label, link }) => ({ label, link })),
 			],
 		})),
