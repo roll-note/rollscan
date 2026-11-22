@@ -276,20 +276,30 @@ camera or the scanner.
 
 ![The Convert view: a negative converted to a positive, with the film's base and the frame drawn on it](images/app-convert.png)
 
-*A black-and-white negative converted: the base outlined in yellow, the frame in green,
-the measurements on the right.*
+*A black-and-white negative converted: the tools on the left of the picture, the
+negatives in a strip under it, the negative's adjustments on the right.*
 
-The latest scan's negatives come in by themselves; add others with **Add RAW files** or
-by dropping them on the window. Draw the base and the frame, press **Convert**, adjust,
-and save a 16-bit TIFF in the scans' folder. Details in
+| Where | What is there |
+|---|---|
+| Left of the picture | What a click on it does: **Move**, **Film base**, **Frame**, **Greys**; then **Pick a grey**, the two turns and the crop |
+| Under the picture | What a click does now, the frame's shape while drawing frames, the zoom |
+| Bottom | The negatives, as thumbnails marked converted, adjusted or saved, and what acts on the ones selected |
+| Right | **This negative**: as shot or positive, the histogram, the warnings and the adjustments. **All negatives**: what is drawn, the colour layers, the clipping, where the files go. Under both, **Copy** and **Save** |
+
+Point at any control for a moment to see what it does and its key. The latest scan's
+negatives come in by themselves; add others with **+** or by dropping them on the
+window. Draw the base and the frame, pick **Positive**, adjust, and save a 16-bit TIFF in
+the scans' folder. Details in
 [Turning a negative into a positive](negative-conversion.md#in-the-app).
 
 ---
 
 ## 13. Keyboard shortcuts
 
-**Shortcuts**, top right, or `?` lists them. They pause while you type in a field, and
-only `?` works in **Convert**.
+**Shortcuts**, top right, or `?` lists those of the view shown. They pause while you type
+in a field.
+
+In **Scan**:
 
 | Key | What it does |
 |---|---|
@@ -306,6 +316,27 @@ only `?` works in **Convert**.
 | `?` | Show the list |
 
 On the picture, the mouse wheel zooms and dragging pans.
+
+In **Convert**:
+
+| Key | What it does |
+|---|---|
+| Left, Right | Show the previous or the next negative |
+| Ctrl + click, Shift + click | Select a negative in the strip, or the ones between |
+| Ctrl + A, Esc | Select every negative, or none |
+| `Y` | Convert the negative shown, or show it as shot again |
+| `C` | Show only the frame, or the whole picture again |
+| `B`, held | Show the negative as shot, to compare |
+| `S` | Save the positive shown |
+| `H` | Move: a click draws nothing, a drag moves the picture once zoomed in |
+| `1`, `2`, `3` | Draw the film base, the frame or greys; Esc goes back to Move |
+| `G` | Pick a grey; Esc stops |
+| `[`, `]` | Turn the negative shown a quarter left or right |
+| `+`, `-`, `0` | Zoom in, out, or show the whole picture |
+| `?` | Show the list |
+
+On the picture, the mouse wheel zooms; with **Move**, Space held, or the middle button,
+dragging moves the picture.
 
 ---
 
