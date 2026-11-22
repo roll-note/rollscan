@@ -32,9 +32,8 @@ Swapping formats takes a minute: slide the insert out, change the roller and the
 | `frame_35mm_standard.stl` | 1 | 36 × 24 frames |
 | `frame_35mm_panoramic.stl` | optional | 65 × 24 frames (XPan and similar) |
 
-**For 120** (printed twice. The second print's insert, locking ears and frames work; its
-roller slipped on the film with 2 mm O-rings. The leaf springs below are new and **not
-yet printed or tested**):
+**For 120** (printed and tested with 10×2 mm O-rings and their leaf springs; the leaf
+springs for 2.5 mm O-rings are **not printed**):
 
 | File | Qty | Notes |
 |---|---|---|

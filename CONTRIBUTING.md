@@ -3,7 +3,8 @@
 Thanks for your interest! This hobby project is shared early, and the most useful
 contributions now are **reports from real builds**:
 
-- Printed the **120 parts**? They haven't been tested yet: tell us how they fit.
+- Printed the **120 parts**? They are tested with 10×2 mm O-rings only: tell us how they
+  go with yours, and with the leaf springs for 2.5 mm O-rings.
 - Detection failed on your negatives? Open an issue with the `preview.png` that
   `rollscan preview` saved, and the film it is.
 - Tried **your camera**? Say which model, and whether `rollscan calibrate` and `scan`

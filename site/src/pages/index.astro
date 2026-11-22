@@ -39,14 +39,14 @@ const levels = [
 	.map((l) => ({ ...l, items: named(l.proof) }))
 	.filter((l) => l.items.length);
 
-// src/formats.rs, by film width: 35mm is printed and tested, 120 is not yet.
+// src/formats.rs, by film width: both are printed and tested.
 const size = (f: ReturnType<typeof formats>[number]) =>
 	f.film === '120'
 		? f.label.replace(/^120, /, '')
 		: `${f.name === 'pano' ? 'panoramic ' : ''}${f.frameMm}\u00a0×\u00a0${f.heightMm}\u00a0mm`;
 const films = [
 	{ film: '35mm', proof: 'proven', state: 'Printed and tested' },
-	{ film: '120', proof: 'unproven', state: 'Not printed or tested yet' },
+	{ film: '120', proof: 'proven', state: 'Printed and tested' },
 ].map((f) => ({
 	...f,
 	sizes: formats()
