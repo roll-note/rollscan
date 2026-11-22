@@ -113,17 +113,16 @@ Open the pull request, then stop: merging is the maintainer's call.
 
 ## Releases
 
-The version is `version` in `Cargo.toml`. It is bumped in a pull request, before the
-release: in the last pull request of what ships, or in one of its own
-(`chore(release): X.Y.Z`). Run `cargo check` after changing it so `Cargo.lock`
-follows, and commit both. `tauri.conf.json` has no version of its own.
+The version is `version` in `Cargo.toml`. Every pull request into `main` bumps it, in
+a commit of its own (`chore(release): X.Y.Z`): run `cargo check` after changing it so
+`Cargo.lock` follows, and commit both. `tauri.conf.json` has no version of its own.
 
 The next version follows the commits since the last tag (`git describe --tags
 --abbrev=0`), not what `Cargo.toml` said before: a breaking change bumps the major
 (the minor while below 1.0), a `feat` the minor, anything else the patch.
 
-The release itself is made once that pull request is merged and the maintainer asks
-for it:
+Every pull request merged into `main` is released, right after the merge, whoever
+merged it, without waiting to be asked:
 
 ```bash
 git fetch origin --tags
@@ -132,11 +131,12 @@ git tag -l "v$version"   # must print nothing: that version is not released yet
 fj release create "v$version" --create-tag --branch main --body "$(cat notes.md)"
 ```
 
-There is no release workflow: the release is made with `fj`, from `main`, and only
-when the maintainer asks for it. Never release because a pull request was merged,
-never release a version that already has a tag, and never bump the version outside a
-pull request. Write the notes first (`notes.md` above, not committed) and show them
-to the maintainer before creating the release.
+There is no release workflow: the release is made with `fj`, from `main`. Write the
+notes first (`notes.md` above, not committed), and give them in the message that says
+the release was made. Never release a version that already has a tag: if `git tag -l`
+prints it, the merged pull request did not bump the version; say so, and open a pull
+request that bumps it rather than releasing. Never bump the version outside a pull
+request.
 
 The website's download page and changelog are read from Forgejo when it is built: once
 the release exists, say that the website needs rebuilding (`docker compose up -d
