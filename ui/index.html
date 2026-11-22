@@ -34,10 +34,16 @@
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="1"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
   <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/></symbol>
   <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
   <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></symbol>
+  <symbol id="i-positive" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
+  <symbol id="i-crop" viewBox="0 0 24 24"><path d="M6 2v14a2 2 0 0 0 2 2h14M2 6h14a2 2 0 0 1 2 2v14"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-15-6.7L3 13"/></symbol>
 </svg>
 
 <a class="skip" href="#viewer">Skip to the picture</a>
@@ -63,13 +69,13 @@
       <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg><span>Refresh</span>
     </button>
   </div>
-  <button type="button" id="new-version" class="btn btn-small new-version" title="Opens the download page in your browser" hidden>
+  <button type="button" id="new-version" class="btn btn-small new-version" data-tip="Opens the download page in your browser" hidden>
     <svg aria-hidden="true" class="icon"><use href="#i-save"/></svg><span id="new-version-text"></span>
   </button>
-  <button type="button" id="show-shortcuts" class="btn btn-quiet" title="Keyboard shortcuts (?)">
+  <button type="button" id="show-shortcuts" class="btn btn-quiet" data-tip="Every keyboard shortcut of the view shown" data-tip-key="?">
     <svg aria-hidden="true" class="icon"><use href="#i-keyboard"/></svg><span>Shortcuts</span>
   </button>
-  <button type="button" id="quit" class="btn btn-quiet" title="Closing the tab doesn't stop the app. Quit releases the camera and the scanner.">
+  <button type="button" id="quit" class="btn btn-quiet" data-tip="Releases the camera and the scanner. Closing the window or the tab doesn't stop the app.">
     <svg aria-hidden="true" class="icon"><use href="#i-power"/></svg><span>Quit</span>
   </button>
 </header>
@@ -155,10 +161,10 @@
         <button type="button" id="set-up-camera" class="btn btn-primary empty-action" hidden>Set up the camera</button>
       </div>
       <div class="zoom-tools" id="zoom-tools" role="group" aria-label="Zoom" hidden>
-        <button type="button" id="zoom-out" class="btn btn-icon btn-small" aria-label="Zoom out" title="Zoom out (-)">
+        <button type="button" id="zoom-out" class="btn btn-icon btn-small" aria-label="Zoom out" data-tip="Zoom out" data-tip-key="-">
           <svg aria-hidden="true" class="icon"><use href="#i-minus"/></svg></button>
-        <button type="button" id="zoom-reset" class="btn btn-small zoom-level" title="Show the whole picture (0)"><span id="zoom-level">100%</span></button>
-        <button type="button" id="zoom-in" class="btn btn-icon btn-small" aria-label="Zoom in" title="Zoom in (+)">
+        <button type="button" id="zoom-reset" class="btn btn-small zoom-level" data-tip="Show the whole picture" data-tip-key="0"><span id="zoom-level">100%</span></button>
+        <button type="button" id="zoom-in" class="btn btn-icon btn-small" aria-label="Zoom in" data-tip="Zoom in" data-tip-key="+">
           <svg aria-hidden="true" class="icon"><use href="#i-plus"/></svg></button>
       </div>
       <div class="pause" id="pause" hidden role="alert">
@@ -193,7 +199,7 @@
     </p>
     <div class="toolbar">
       <div class="transport" role="group" aria-label="Move the film">
-        <button type="button" class="btn btn-icon" data-frame="-1" aria-label="Back one frame" title="Back one frame (Shift + ←)">
+        <button type="button" class="btn btn-icon" data-frame="-1" aria-label="Back one frame" data-tip="Back one frame" data-tip-key="Shift + ←">
           <svg aria-hidden="true" class="icon"><use href="#i-back-frame"/></svg></button>
         <button type="button" class="btn btn-icon" data-step="-1" aria-label="Back">
           <svg aria-hidden="true" class="icon"><use href="#i-back"/></svg></button>
@@ -201,10 +207,10 @@
         <span class="transport-label">mm</span>
         <button type="button" class="btn btn-icon" data-step="1" aria-label="Forward">
           <svg aria-hidden="true" class="icon"><use href="#i-fwd"/></svg></button>
-        <button type="button" class="btn btn-icon" data-frame="1" aria-label="Forward one frame" title="Forward one frame (Shift + →)">
+        <button type="button" class="btn btn-icon" data-frame="1" aria-label="Forward one frame" data-tip="Forward one frame" data-tip-key="Shift + →">
           <svg aria-hidden="true" class="icon"><use href="#i-fwd-frame"/></svg></button>
       </div>
-      <button type="button" id="test-shot" class="btn" title="Take a picture and show what the scanner finds in it (F)">
+      <button type="button" id="test-shot" class="btn" data-tip="Take a picture and show what the scanner finds in it" data-tip-key="F">
         <svg aria-hidden="true" class="icon"><use href="#i-shot"/></svg><span>Check framing</span>
       </button>
     </div>
@@ -221,17 +227,17 @@
 
     <ul class="ready" id="ready" aria-label="Ready to scan?"></ul>
 
-    <button type="button" id="scan" class="btn btn-primary btn-big" title="Start scan (S)">
+    <button type="button" id="scan" class="btn btn-primary btn-big" data-tip="Center, shoot and advance, frame after frame" data-tip-key="S">
       <svg aria-hidden="true" class="icon"><use href="#i-play"/></svg><span>Start scan</span>
     </button>
-    <button type="button" id="stop" class="btn btn-danger btn-big" title="Stop scan (Esc)" hidden>
+    <button type="button" id="stop" class="btn btn-danger btn-big" data-tip="Stop after the frame being shot" data-tip-key="Esc" hidden>
       <svg aria-hidden="true" class="icon"><use href="#i-stop"/></svg><span>Stop scan</span>
     </button>
     <div class="note" id="status" role="status" hidden>
       <svg aria-hidden="true" class="icon"><use id="status-icon" href="#i-info"/></svg>
       <p id="status-text"></p>
     </div>
-    <button type="button" id="to-convert" class="btn btn-block" title="Opens Convert with the RAW files of this scan" hidden>
+    <button type="button" id="to-convert" class="btn btn-block" data-tip="Opens Convert with the RAW files of this scan" hidden>
       <svg aria-hidden="true" class="icon"><use href="#i-film"/></svg><span id="to-convert-text"></span>
     </button>
 
@@ -240,306 +246,319 @@
   </aside>
 </div>
 
-<!-- the other thing the app does: negatives in, positives out -->
-<div class="shell" id="convert-view" hidden>
-  <form class="panel panel-left" id="recipe" autocomplete="off">
-    <section class="group" aria-labelledby="g-negatives">
-      <div class="group-head">
-        <h2 id="g-negatives">Negatives</h2>
-        <button type="button" class="tip" aria-label="About the negatives" aria-describedby="tip-negatives">
-          <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
-        </button>
-        <span class="tip-text" role="tooltip" id="tip-negatives">Add RAW files, or drop them anywhere on the window. The files themselves are never changed.</span>
-      </div>
-      <input type="file" id="raw-files" multiple hidden
-        accept=".raf,.dng,.nef,.nrw,.cr2,.cr3,.arw,.orf,.rw2,.pef,.srw,.iiq,.3fr,.erf,.mrw,.x3f">
-      <button type="button" id="add-negatives" class="btn btn-block">
-        <svg aria-hidden="true" class="icon"><use href="#i-plus"/></svg><span>Add RAW files</span>
-      </button>
-      <label class="check" id="pick-all-row" hidden><input type="checkbox" id="pick-all"><span>Select all</span></label>
-      <ul class="negatives" id="negatives" aria-label="Negatives to convert"></ul>
-    </section>
-
-    <section class="group" aria-labelledby="g-look">
-      <div class="group-head">
-        <h2 id="g-look">Conversion</h2>
-        <button type="button" class="tip" aria-label="About the clipping" aria-describedby="tip-look">
-          <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
-        </button>
-        <span class="tip-text" role="tooltip" id="tip-look">The share of the frame left to turn fully black, and fully white. More gives more contrast and a firmer neutral, and loses detail in the darkest or the brightest tones. Dust shows white on a positive: clip more highlights when a dusty frame comes out dark.</span>
-      </div>
-      <label class="field">Shadows clipped, % of the frame
-        <input id="clip-shadows" type="number" min="0" max="10" step="0.05" value="0.5" inputmode="decimal">
-      </label>
-      <label class="field">Highlights clipped, % of the frame
-        <input id="clip-highlights" type="number" min="0" max="1" step="0.001" value="0.001" inputmode="decimal">
-      </label>
-      <div class="group-head group-sub">
-        <h3 id="g-layers">Colour layers</h3>
-        <button type="button" class="tip" aria-label="About the colour layers" aria-describedby="tip-layers">
-          <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
-        </button>
-        <span class="tip-text" role="tooltip" id="tip-layers">Each colour layer of the film has its own contrast. Red's and blue's, as a share of green's, are brought to green's so that a grey comes out grey in the mid-tones, not only in the black and the white. They are measured on each negative, or set for every negative here: typed, kept from the negative shown, or solved from greys picked on it (Greys, under the picture). 1 changes nothing.</span>
-      </div>
-      <div class="layers" role="group" aria-labelledby="g-layers">
-        <label class="field">Red
-          <input id="layer-red" type="number" min="0.5" max="2" step="0.01" inputmode="decimal" placeholder="measured">
-        </label>
-        <label class="field">Blue
-          <input id="layer-blue" type="number" min="0.5" max="2" step="0.01" inputmode="decimal" placeholder="measured">
-        </label>
-      </div>
-      <p class="field-label" id="layers-text"></p>
-      <div class="base-actions">
-        <button type="button" id="layers-keep" class="btn btn-small" disabled>Keep for every negative</button>
-        <button type="button" id="layers-auto" class="btn btn-small" disabled>Measure on each</button>
-      </div>
-    </section>
-
-    <section class="group" aria-labelledby="g-crop">
-      <div class="group-head">
-        <h2 id="g-crop">Crop to the frame</h2>
-        <button type="button" class="tip" aria-label="About cropping" aria-describedby="tip-crop">
-          <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
-        </button>
-        <span class="tip-text" role="tooltip" id="tip-crop">The frame drawn on the picture is what is kept: on the screen, in the saved file, or both. Show the whole picture again to draw the frame or the film base, or to move them.</span>
-      </div>
-      <label class="check"><input type="checkbox" id="crop-view" disabled><span>On the screen</span></label>
-      <label class="check"><input type="checkbox" id="crop" checked><span>In the saved file</span></label>
-    </section>
-
-    <section class="group" aria-labelledby="g-turn">
-      <div class="group-head">
-        <h2 id="g-turn">Rotate</h2>
-        <button type="button" class="tip" aria-label="About rotating" aria-describedby="tip-turn">
-          <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
-        </button>
-        <span class="tip-text" role="tooltip" id="tip-turn">The negative shown, a quarter turn at a time: on the screen and in the saved file. Each negative keeps its own. What is drawn on the picture turns with it.</span>
-      </div>
-      <div class="turn">
-        <button type="button" id="turn-left" class="btn btn-small" disabled>
-          <svg aria-hidden="true" class="icon"><use href="#i-turn-left"/></svg><span>Left</span>
-        </button>
-        <button type="button" id="turn-right" class="btn btn-small" disabled>
-          <svg aria-hidden="true" class="icon"><use href="#i-turn-right"/></svg><span>Right</span>
-        </button>
-      </div>
-    </section>
-
-    <section class="group" aria-labelledby="g-adjust">
-      <div class="group-head">
-        <h2 id="g-adjust">Adjustments</h2>
-        <button type="button" class="tip" aria-label="About the adjustments" aria-describedby="tip-adjust">
-          <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
-        </button>
-        <span class="tip-text" role="tooltip" id="tip-adjust">For the negative shown, once it is converted. Each negative keeps its own. Type a value, or drag: 0 changes nothing. A double click on a slider, or the arrow beside it, puts it back. In black and white, Warmth and Tint work as a coloured filter on the lens: they change how light each colour of the scene comes out in grey.</span>
-      </div>
-      <label class="check" title="No colour left at all, whatever cast the film has, and a grey TIFF."><input type="checkbox" id="adj-bw"><span>Black and white</span></label>
-      <div class="adjust" title="Above 0, a deeper black; below, a lighter one.">
-        <label for="adj-black">Black point</label>
-        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
-          data-adjust-value="black" aria-label="Black point, from -100 to 100">
-        <button type="button" class="adjust-reset" data-adjust-reset="black" aria-label="Reset black point" title="Reset black point">
-          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
-        </button>
-        <input id="adj-black" type="range" min="-100" max="100" step="1" value="0" data-adjust="black">
-      </div>
-      <div class="adjust" title="Above 0, a brighter white; below, a duller one.">
-        <label for="adj-white">White point</label>
-        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
-          data-adjust-value="white" aria-label="White point, from -100 to 100">
-        <button type="button" class="adjust-reset" data-adjust-reset="white" aria-label="Reset white point" title="Reset white point">
-          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
-        </button>
-        <input id="adj-white" type="range" min="-100" max="100" step="1" value="0" data-adjust="white">
-      </div>
-      <div class="adjust" title="Above 0, warmer shadows; below, cooler. Each channel's black point moves its own way.">
-        <label for="adj-shadow-warmth">Shadows: warmth</label>
-        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
-          data-adjust-value="shadow_warmth" aria-label="Warmth of the shadows, from -100 to 100">
-        <button type="button" class="adjust-reset" data-adjust-reset="shadow_warmth" aria-label="Reset the warmth of the shadows" title="Reset the warmth of the shadows">
-          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
-        </button>
-        <input id="adj-shadow-warmth" type="range" min="-100" max="100" step="1" value="0" data-adjust="shadow_warmth">
-      </div>
-      <div class="adjust" title="Above 0, more magenta in the shadows; below, more green.">
-        <label for="adj-shadow-tint">Shadows: tint</label>
-        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
-          data-adjust-value="shadow_tint" aria-label="Tint of the shadows, from -100 to 100">
-        <button type="button" class="adjust-reset" data-adjust-reset="shadow_tint" aria-label="Reset the tint of the shadows" title="Reset the tint of the shadows">
-          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
-        </button>
-        <input id="adj-shadow-tint" type="range" min="-100" max="100" step="1" value="0" data-adjust="shadow_tint">
-      </div>
-      <div class="adjust" title="Above 0, warmer highlights; below, cooler. Each channel's white point moves its own way.">
-        <label for="adj-highlight-warmth">Highlights: warmth</label>
-        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
-          data-adjust-value="highlight_warmth" aria-label="Warmth of the highlights, from -100 to 100">
-        <button type="button" class="adjust-reset" data-adjust-reset="highlight_warmth" aria-label="Reset the warmth of the highlights" title="Reset the warmth of the highlights">
-          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
-        </button>
-        <input id="adj-highlight-warmth" type="range" min="-100" max="100" step="1" value="0" data-adjust="highlight_warmth">
-      </div>
-      <div class="adjust" title="Above 0, more magenta in the highlights; below, more green.">
-        <label for="adj-highlight-tint">Highlights: tint</label>
-        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
-          data-adjust-value="highlight_tint" aria-label="Tint of the highlights, from -100 to 100">
-        <button type="button" class="adjust-reset" data-adjust-reset="highlight_tint" aria-label="Reset the tint of the highlights" title="Reset the tint of the highlights">
-          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
-        </button>
-        <input id="adj-highlight-tint" type="range" min="-100" max="100" step="1" value="0" data-adjust="highlight_tint">
-      </div>
-      <div class="adjust" title="Above 0, warmer mid-tones; below, cooler. Black and white stay neutral.">
-        <label for="adj-warmth">Warmth</label>
-        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
-          data-adjust-value="warmth" aria-label="Warmth, from -100 to 100">
-        <button type="button" class="adjust-reset" data-adjust-reset="warmth" aria-label="Reset warmth" title="Reset warmth">
-          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
-        </button>
-        <input id="adj-warmth" type="range" min="-100" max="100" step="1" value="0" data-adjust="warmth">
-      </div>
-      <div class="adjust" title="Above 0, more magenta in the mid-tones; below, more green.">
-        <label for="adj-tint">Tint</label>
-        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
-          data-adjust-value="tint" aria-label="Tint, from -100 to 100">
-        <button type="button" class="adjust-reset" data-adjust-reset="tint" aria-label="Reset tint" title="Reset tint">
-          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
-        </button>
-        <input id="adj-tint" type="range" min="-100" max="100" step="1" value="0" data-adjust="tint">
-      </div>
-      <button type="button" id="pick-grey" class="btn btn-small" aria-pressed="false"
-        title="Then click on something that was grey in the scene: warmth and tint are set to make it grey.">
-        <svg aria-hidden="true" class="icon"><use href="#i-target"/></svg><span>Pick a grey</span>
-      </button>
-      <div class="adjust" title="Above 0, more colour; -100 is none at all.">
-        <label for="adj-saturation">Saturation</label>
-        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
-          data-adjust-value="saturation" aria-label="Saturation, from -100 to 100">
-        <button type="button" class="adjust-reset" data-adjust-reset="saturation" aria-label="Reset saturation" title="Reset saturation">
-          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
-        </button>
-        <input id="adj-saturation" type="range" min="-100" max="100" step="1" value="0" data-adjust="saturation">
-      </div>
-      <div class="adjust" title="Above 0, more contrast around mid-grey; below, less. Black, mid-grey and white stay where they are.">
-        <label for="adj-contrast">Contrast</label>
-        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
-          data-adjust-value="contrast" aria-label="Contrast, from -100 to 100">
-        <button type="button" class="adjust-reset" data-adjust-reset="contrast" aria-label="Reset contrast" title="Reset contrast">
-          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
-        </button>
-        <input id="adj-contrast" type="range" min="-100" max="100" step="1" value="0" data-adjust="contrast">
-      </div>
-      <div class="presets" role="group" aria-label="Contrast to start from">
-        <button type="button" class="btn btn-small" data-contrast="-30">Soft</button>
-        <button type="button" class="btn btn-small" data-contrast="0">Standard</button>
-        <button type="button" class="btn btn-small" data-contrast="30">Hard</button>
-      </div>
-      <div class="adjust" title="Above 0, brighter mid-tones; below, darker. Black and white stay where they are.">
-        <label for="adj-brightness">Brightness</label>
-        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
-          data-adjust-value="brightness" aria-label="Brightness, from -100 to 100">
-        <button type="button" class="adjust-reset" data-adjust-reset="brightness" aria-label="Reset brightness" title="Reset brightness">
-          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
-        </button>
-        <input id="adj-brightness" type="range" min="-100" max="100" step="1" value="0" data-adjust="brightness">
-      </div>
-      <div class="adjust" title="Above 0, more light on the whole picture, its black included; below, less. 100 is two stops.">
-        <label for="adj-exposure">Exposure</label>
-        <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric"
-          data-adjust-value="exposure" aria-label="Exposure, from -100 to 100">
-        <button type="button" class="adjust-reset" data-adjust-reset="exposure" aria-label="Reset exposure" title="Reset exposure">
-          <svg aria-hidden="true" class="icon"><use href="#i-refresh"/></svg>
-        </button>
-        <input id="adj-exposure" type="range" min="-100" max="100" step="1" value="0" data-adjust="exposure">
-      </div>
-      <div class="group-head group-sub">
-        <h3 id="g-curves">Curves</h3>
-        <button type="button" class="tip" aria-label="About the curves" aria-describedby="tip-curves">
-          <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
-        </button>
-        <span class="tip-text" role="tooltip" id="tip-curves">Applied last, from black at the left to white at the right. Click to add a point, drag it to move it, double-click it to remove it. Drag the bottom-left point to the right to clip the shadows to black, the top-right one to the left to clip the highlights to white. Red, Green and Blue act on that channel alone, before All. In black and white, only All is used.</span>
-      </div>
-      <div class="segmented curve-channels" role="radiogroup" aria-labelledby="g-curves">
-        <label><input type="radio" name="curve-channel" value="master" checked><span>All</span></label>
-        <label><input type="radio" name="curve-channel" value="red"><span>Red</span></label>
-        <label><input type="radio" name="curve-channel" value="green"><span>Green</span></label>
-        <label><input type="radio" name="curve-channel" value="blue"><span>Blue</span></label>
-      </div>
-      <canvas id="curve" class="curve" width="480" height="480" role="img"
-        aria-label="The curve of the channel picked: click to add a point, drag to move one, double-click to remove one"></canvas>
-      <button type="button" id="curve-reset" class="btn btn-small" disabled>Straighten this curve</button>
-      <button type="button" id="adj-reset" class="btn btn-block">Reset all adjustments</button>
-    </section>
-
-    <section class="group" aria-labelledby="g-out">
-      <div class="group-head">
-        <h2 id="g-out">Saved in</h2>
-        <button type="button" class="tip" aria-label="About the saved files" aria-describedby="tip-out">
-          <svg aria-hidden="true" class="icon"><use href="#i-info"/></svg>
-        </button>
-        <span class="tip-text" role="tooltip" id="tip-out">16-bit TIFF files, named after the RAW file: <span class="mono">DSCF0012_positive.tif</span>. The same folder as the scans.</span>
-      </div>
-      <div class="folder">
-        <span class="folder-path" id="positives-path" aria-labelledby="g-out"></span>
-        <button type="button" id="positives-browse" class="btn btn-small">
-          <svg aria-hidden="true" class="icon"><use href="#i-folder"/></svg><span>Change</span>
-        </button>
-      </div>
-    </section>
-  </form>
-
-  <main class="stage" id="positive-viewer" tabindex="-1">
+<!-- the other thing the app does: negatives in, positives out. The picture with its tools,
+     the negatives in a strip under it, and a panel with two tabs: the negative shown, and
+     what serves the whole roll. -->
+<div class="cv" id="convert-view" hidden>
+  <main class="stage cv-stage" id="positive-viewer" tabindex="-1">
     <div class="canvas" id="positive-canvas">
-      <div class="zoom">
+      <div class="zoom" id="positive-zoom">
         <canvas id="positive" class="is-drawable" role="img" aria-label="The negative, as shot or converted to a positive, with the film base and the frame you drew outlined" hidden></canvas>
       </div>
       <div class="empty" id="positive-empty">
         <svg aria-hidden="true" class="icon icon-lg"><use href="#i-film"/></svg>
         <p class="empty-title">No negative yet</p>
-        <p>Add the RAW files of a colour negative, shot on the scanner. Each one shows here as it was shot; Convert turns it into a positive.</p>
+        <p>Add the RAW files of a colour negative, shot on the scanner, or drop them on the window. Each one shows here as it was shot, until it is converted.</p>
+        <button type="button" id="add-negatives-empty" class="btn btn-primary btn-s empty-action">
+          <svg aria-hidden="true" class="icon"><use href="#i-plus"/></svg><span>Add RAW files</span>
+        </button>
+      </div>
+      <span class="as-shot" id="as-shot" hidden>As shot</span>
+
+      <!-- beside the picture, so that it keeps the window's height: what a click on it does, and the negative's turn -->
+      <div class="rail" role="toolbar" aria-label="On the picture" aria-orientation="vertical" id="picture-tools" hidden>
+        <div class="segmented" role="radiogroup" aria-label="What a click on the picture does">
+          <label data-tip="Move: nothing is drawn. Drag the picture around once zoomed in; the wheel zooms where it points, a double click zooms in or back out." data-tip-key="H"><input type="radio" name="draw" value="hand" aria-label="Move" checked><span><svg aria-hidden="true" class="icon"><use href="#i-hand"/></svg></span></label>
+          <label data-tip="Film base: click on bare film, in a gap between frames or on the rebate, or drag a rectangle there. Measured once, it serves every negative here, so they must be of the same film." data-tip-key="1"><input type="radio" name="draw" value="base" aria-label="Film base"><span><span class="key key-base"></span></span></label>
+          <label data-tip="Frame: drag a rectangle just inside the frame, without rebate, gaps or film holder. The black and white points are measured there, and it is what Crop keeps. The first one drawn serves every negative." data-tip-key="2"><input type="radio" name="draw" value="frame" aria-label="Frame"><span><span class="key key-frame"></span></span></label>
+          <label data-tip="Greys: click on things that were grey in the scene (a grey card, a wall, a cloud, asphalt). The colour layers are solved from them, for every negative. More, from dark to light, give a surer result." data-tip-key="3"><input type="radio" name="draw" value="greys" aria-label="Greys"><span><span class="key key-greys"></span></span></label>
+        </div>
+        <button type="button" id="pick-grey" class="rail-btn" aria-pressed="false" aria-label="Pick a grey"
+          data-tip="Pick a grey: then click on something that was grey in the scene, and warmth and tint are set to make it grey. Esc stops." data-tip-key="G">
+          <svg aria-hidden="true" class="icon"><use href="#i-target"/></svg>
+        </button>
+        <button type="button" id="turn-left" class="rail-btn" aria-label="Turn left" data-tip="Turn a quarter left, on the screen and in the saved file. What is drawn turns with it." data-tip-key="[" disabled>
+          <svg aria-hidden="true" class="icon"><use href="#i-turn-left"/></svg></button>
+        <button type="button" id="turn-right" class="rail-btn" aria-label="Turn right" data-tip="Turn a quarter right, on the screen and in the saved file. What is drawn turns with it." data-tip-key="]" disabled>
+          <svg aria-hidden="true" class="icon"><use href="#i-turn-right"/></svg></button>
+        <button type="button" id="crop-view" class="rail-btn" aria-pressed="false" aria-label="Show only the frame" data-tip="Crop: show only the frame, as it is saved. Press again to draw on the whole picture." data-tip-key="C" disabled>
+          <svg aria-hidden="true" class="icon"><use href="#i-crop"/></svg>
+        </button>
+      </div>
+
+      <div class="picture-foot" id="picture-foot" hidden>
+        <p class="picture-hint"><svg aria-hidden="true" class="icon"><use href="#i-info"/></svg><span id="draw-text"></span></p>
+        <label class="frame-shape" id="frame-shape-row" data-tip="The shape of the frame drawn: a film format's, whichever way round it is drawn, or free. A frame already drawn takes the new shape, kept inside it and centred on it." hidden>
+          Shape
+          <select id="frame-shape">
+            <option value="0">Free</option>
+            <option value="1.5">3:2, 35mm and 6 × 9</option>
+            <option value="1">1:1, 6 × 6</option>
+            <option value="1.3494">4:3, 6 × 4.5</option>
+            <option value="1.2411">5:4, 6 × 7</option>
+            <option value="2.7083">35mm panoramic</option>
+          </select>
+        </label>
+        <div class="zoomer" role="group" aria-label="Zoom">
+          <button type="button" id="positive-zoom-out" class="btn btn-xs btn-quiet btn-i" aria-label="Zoom out" data-tip="Zoom out" data-tip-key="-">
+            <svg aria-hidden="true" class="icon"><use href="#i-minus"/></svg></button>
+          <button type="button" id="positive-zoom-reset" class="btn btn-xs btn-quiet zoom-level" data-tip="Show the whole picture. The wheel zooms where it points; Space held, or the middle button, drags the picture." data-tip-key="0"><span id="positive-zoom-level">100%</span></button>
+          <button type="button" id="positive-zoom-in" class="btn btn-xs btn-quiet btn-i" aria-label="Zoom in" data-tip="Zoom in" data-tip-key="+">
+            <svg aria-hidden="true" class="icon"><use href="#i-plus"/></svg></button>
+        </div>
+      </div>
+      <div class="note cv-status" id="convert-status" role="status" hidden>
+        <svg aria-hidden="true" class="icon"><use id="convert-status-icon" href="#i-info"/></svg>
+        <p id="convert-status-text"></p>
       </div>
     </div>
-    <section class="base-step" id="draw-step" aria-labelledby="draw-title" hidden>
-      <h2 id="draw-title">Draw on the picture</h2>
-      <div class="segmented draw-what" role="radiogroup" aria-labelledby="draw-title">
-        <label><input type="radio" name="draw" value="base" checked><span><span class="key key-base"></span>Film base</span></label>
-        <label><input type="radio" name="draw" value="frame"><span><span class="key key-frame"></span>Frame</span></label>
-        <label><input type="radio" name="draw" value="greys"><span><span class="key key-greys"></span>Greys</span></label>
+
+    <!-- the negatives in the list: a strip of film -->
+    <section class="strip" id="strip" aria-label="Negatives">
+      <div class="strip-head">
+        <span class="strip-count" id="strip-count">No negatives</span>
+        <label class="check" id="pick-all-row" data-tip="Convert, Copy and Save then act on every negative" hidden><input type="checkbox" id="pick-all"><span>All</span></label>
+        <div class="batch" id="batch">
+          <span class="batch-count" id="batch-count" hidden></span>
+          <button type="button" id="convert-many" class="btn btn-xs" data-tip="Turn the negatives selected into positives, or all back as shot" hidden></button>
+          <button type="button" id="copy-many" class="btn btn-xs btn-i" aria-label="Copy settings to them" hidden
+            data-tip="Copy settings of the negative shown to the ones selected: you choose what (tone, colour, curves, rotation, frame)">
+            <svg aria-hidden="true" class="icon"><use href="#i-copy"/></svg>
+          </button>
+          <button type="button" id="save-all" class="btn btn-xs" data-tip="Save a 16-bit TIFF of each, converted on the screen or not" disabled>
+            <svg aria-hidden="true" class="icon"><use href="#i-save"/></svg><span id="save-all-text">Save all</span>
+          </button>
+        </div>
       </div>
-      <p id="draw-text"></p>
-      <div class="base-actions">
-        <button type="button" id="clear-base" class="btn btn-small" disabled>Forget the film base</button>
-        <button type="button" id="clear-frame" class="btn btn-small" disabled>Forget the frame</button>
-        <button type="button" id="share-frame" class="btn btn-small" disabled
-          title="Every negative without a frame of its own takes this one">Use this frame for the others</button>
-        <button type="button" id="clear-greys" class="btn btn-small" disabled>Forget the greys</button>
+      <div class="strip-body">
+        <input type="file" id="raw-files" multiple hidden
+          accept=".raf,.dng,.nef,.nrw,.cr2,.cr3,.arw,.orf,.rw2,.pef,.srw,.iiq,.3fr,.erf,.mrw,.x3f">
+        <button type="button" id="add-negatives" class="add-tile" aria-label="Add RAW files" data-tip="Add RAW files, or drop them anywhere on the window. The files themselves are never changed.">
+          <svg aria-hidden="true" class="icon"><use href="#i-plus"/></svg>
+        </button>
+        <ul class="frames" id="negatives" aria-label="Negatives to convert"></ul>
       </div>
     </section>
   </main>
 
-  <aside class="panel panel-right" aria-labelledby="g-convert">
-    <h2 id="g-convert">Convert</h2>
-    <dl class="measured" id="measured" hidden>
-      <div><dt>Film base</dt><dd id="m-base"></dd></div>
-      <div><dt>White balance</dt><dd id="m-wb"></dd></div>
-      <div><dt>Black at</dt><dd id="m-black"></dd></div>
-      <div><dt>White at</dt><dd id="m-white"></dd></div>
-      <div><dt>Layers</dt><dd id="m-layers"></dd></div>
-    </dl>
-    <ul class="ready" id="warnings" aria-label="What to check"></ul>
-    <button type="button" id="convert-one" class="btn btn-primary btn-big" disabled>
-      <svg aria-hidden="true" class="icon"><use href="#i-play"/></svg><span>Convert</span>
-    </button>
-    <button type="button" id="save-one" class="btn btn-big" disabled>
-      <svg aria-hidden="true" class="icon"><use href="#i-save"/></svg><span>Save this positive</span>
-    </button>
-    <button type="button" id="save-all" class="btn btn-block" disabled>Save all</button>
-    <div class="note" id="convert-status" role="status" hidden>
-      <svg aria-hidden="true" class="icon"><use id="convert-status-icon" href="#i-info"/></svg>
-      <p id="convert-status-text"></p>
+  <aside class="inspector" aria-label="Conversion">
+    <div class="tabs" role="tablist" aria-label="What the settings serve" id="cv-tabs">
+      <button type="button" class="tab" role="tab" id="tab-this" aria-controls="this" aria-selected="true"
+        data-tip="What changes the negative shown alone: as shot or positive, tone, colour, curves. Each negative keeps its own.">This negative</button>
+      <button type="button" class="tab" role="tab" id="tab-roll" aria-controls="roll" aria-selected="false" tabindex="-1"
+        data-tip="What serves every negative in the list: the film base and the frame drawn, the colour layers, the clipping, where the files go">All negatives</button>
     </div>
-    <h3 class="activity-title">Saved</h3>
-    <ol class="log" id="convert-log" aria-live="polite"></ol>
+    <form class="inspector-scroll" id="recipe" autocomplete="off">
+      <!-- the negative shown: what changes it alone -->
+      <section class="this" id="this" role="tabpanel" aria-labelledby="tab-this">
+        <div class="this-head">
+          <div class="this-row">
+            <div class="segmented" role="radiogroup" aria-label="Shown" id="shown">
+              <label data-tip="The negative as it was shot. Hold B to see it over the positive." data-tip-key="Y"><input type="radio" name="shown" value="shot" checked disabled><span>As shot</span></label>
+              <label data-tip="Converted to a positive, with what is set for it: then it can be adjusted" data-tip-key="Y"><input type="radio" name="shown" value="positive" disabled><span>Positive</span></label>
+            </div>
+            <button type="button" id="adj-reset" class="btn btn-xs btn-quiet btn-i" aria-label="Reset all adjustments" data-tip="Every adjustment and curve of the negative shown back to none">
+              <svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg>
+            </button>
+          </div>
+          <div class="histogram" id="histogram" data-tip="The frame's red, green and blue, from black at the left to white at the right, and the share of it clipped to black and to white" hidden>
+            <canvas id="histogram-canvas" width="512" height="128" role="img" aria-label="Histogram of the frame: red, green and blue"></canvas>
+            <span class="histogram-end" id="clipped-black"></span><span class="histogram-end is-white" id="clipped-white"></span>
+          </div>
+          <ul class="ready" id="warnings" aria-label="What to check"></ul>
+          <p class="locked" id="adjust-locked" hidden>Pick <b>Positive</b> to adjust it.</p>
+        </div>
+
+        <div class="folds" id="adjustments">
+          <details class="fold" data-fold="tone" open>
+            <summary data-tip="Type a value or drag, from -100 to 100: 0 changes nothing. A double click on a slider, or the arrow beside it, puts it back.">Tone<span class="fold-note is-count" id="note-tone"></span></summary>
+            <div class="fold-body">
+              <div class="adjust">
+                <label for="adj-black" data-tip="Above 0, a deeper black; below, a lighter one.">Black point</label>
+                <input id="adj-black" type="range" min="-100" max="100" step="1" value="0" data-adjust="black">
+                <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric" data-adjust-value="black" aria-label="Black point, from -100 to 100">
+                <button type="button" class="adjust-reset" data-adjust-reset="black" aria-label="Reset black point" data-tip="Back to 0"><svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg></button>
+              </div>
+              <div class="adjust">
+                <label for="adj-white" data-tip="Above 0, a brighter white; below, a duller one.">White point</label>
+                <input id="adj-white" type="range" min="-100" max="100" step="1" value="0" data-adjust="white">
+                <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric" data-adjust-value="white" aria-label="White point, from -100 to 100">
+                <button type="button" class="adjust-reset" data-adjust-reset="white" aria-label="Reset white point" data-tip="Back to 0"><svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg></button>
+              </div>
+              <div class="adjust">
+                <label for="adj-exposure" data-tip="Above 0, more light on the whole picture, its black included; below, less. 100 is two stops.">Exposure</label>
+                <input id="adj-exposure" type="range" min="-100" max="100" step="1" value="0" data-adjust="exposure">
+                <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric" data-adjust-value="exposure" aria-label="Exposure, from -100 to 100">
+                <button type="button" class="adjust-reset" data-adjust-reset="exposure" aria-label="Reset exposure" data-tip="Back to 0"><svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg></button>
+              </div>
+              <div class="adjust">
+                <label for="adj-contrast" data-tip="Above 0, more contrast around mid-grey; below, less. Black, mid-grey and white stay where they are.">Contrast</label>
+                <input id="adj-contrast" type="range" min="-100" max="100" step="1" value="0" data-adjust="contrast">
+                <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric" data-adjust-value="contrast" aria-label="Contrast, from -100 to 100">
+                <button type="button" class="adjust-reset" data-adjust-reset="contrast" aria-label="Reset contrast" data-tip="Back to 0"><svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg></button>
+              </div>
+              <div class="adjust">
+                <label for="adj-brightness" data-tip="Above 0, brighter mid-tones; below, darker. Black and white stay where they are.">Brightness</label>
+                <input id="adj-brightness" type="range" min="-100" max="100" step="1" value="0" data-adjust="brightness">
+                <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric" data-adjust-value="brightness" aria-label="Brightness, from -100 to 100">
+                <button type="button" class="adjust-reset" data-adjust-reset="brightness" aria-label="Reset brightness" data-tip="Back to 0"><svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg></button>
+              </div>
+            </div>
+          </details>
+
+          <details class="fold" data-fold="colour" open>
+            <summary data-tip="Type a value or drag, from -100 to 100: 0 changes nothing. Pick a grey, beside the picture, sets warmth and tint from something grey in the scene.">Colour<span class="fold-note is-count" id="note-colour"></span></summary>
+            <div class="fold-body">
+              <label class="check" data-tip="No colour left at all, whatever cast the film has, and a grey TIFF. Warmth and tint then work as a coloured filter on the lens: they change how light each colour of the scene comes out in grey."><input type="checkbox" id="adj-bw"><span>Black and white</span></label>
+              <p class="sub">Mid-tones</p>
+              <div class="adjust">
+                <label for="adj-warmth" data-tip="Above 0, warmer mid-tones; below, cooler. Black and white stay neutral.">Warmth</label>
+                <input id="adj-warmth" type="range" min="-100" max="100" step="1" value="0" data-adjust="warmth">
+                <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric" data-adjust-value="warmth" aria-label="Warmth, from -100 to 100">
+                <button type="button" class="adjust-reset" data-adjust-reset="warmth" aria-label="Reset warmth" data-tip="Back to 0"><svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg></button>
+              </div>
+              <div class="adjust">
+                <label for="adj-tint" data-tip="Above 0, more magenta in the mid-tones; below, more green.">Tint</label>
+                <input id="adj-tint" type="range" min="-100" max="100" step="1" value="0" data-adjust="tint">
+                <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric" data-adjust-value="tint" aria-label="Tint, from -100 to 100">
+                <button type="button" class="adjust-reset" data-adjust-reset="tint" aria-label="Reset tint" data-tip="Back to 0"><svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg></button>
+              </div>
+              <p class="sub">Shadows</p>
+              <div class="adjust">
+                <label for="adj-shadow-warmth" data-tip="Above 0, warmer shadows; below, cooler. Each channel's black point moves its own way.">Warmth<span class="sr-only"> of the shadows</span></label>
+                <input id="adj-shadow-warmth" type="range" min="-100" max="100" step="1" value="0" data-adjust="shadow_warmth">
+                <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric" data-adjust-value="shadow_warmth" aria-label="Warmth of the shadows, from -100 to 100">
+                <button type="button" class="adjust-reset" data-adjust-reset="shadow_warmth" aria-label="Reset the warmth of the shadows" data-tip="Back to 0"><svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg></button>
+              </div>
+              <div class="adjust">
+                <label for="adj-shadow-tint" data-tip="Above 0, more magenta in the shadows; below, more green.">Tint<span class="sr-only"> of the shadows</span></label>
+                <input id="adj-shadow-tint" type="range" min="-100" max="100" step="1" value="0" data-adjust="shadow_tint">
+                <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric" data-adjust-value="shadow_tint" aria-label="Tint of the shadows, from -100 to 100">
+                <button type="button" class="adjust-reset" data-adjust-reset="shadow_tint" aria-label="Reset the tint of the shadows" data-tip="Back to 0"><svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg></button>
+              </div>
+              <p class="sub">Highlights</p>
+              <div class="adjust">
+                <label for="adj-highlight-warmth" data-tip="Above 0, warmer highlights; below, cooler. Each channel's white point moves its own way.">Warmth<span class="sr-only"> of the highlights</span></label>
+                <input id="adj-highlight-warmth" type="range" min="-100" max="100" step="1" value="0" data-adjust="highlight_warmth">
+                <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric" data-adjust-value="highlight_warmth" aria-label="Warmth of the highlights, from -100 to 100">
+                <button type="button" class="adjust-reset" data-adjust-reset="highlight_warmth" aria-label="Reset the warmth of the highlights" data-tip="Back to 0"><svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg></button>
+              </div>
+              <div class="adjust">
+                <label for="adj-highlight-tint" data-tip="Above 0, more magenta in the highlights; below, more green.">Tint<span class="sr-only"> of the highlights</span></label>
+                <input id="adj-highlight-tint" type="range" min="-100" max="100" step="1" value="0" data-adjust="highlight_tint">
+                <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric" data-adjust-value="highlight_tint" aria-label="Tint of the highlights, from -100 to 100">
+                <button type="button" class="adjust-reset" data-adjust-reset="highlight_tint" aria-label="Reset the tint of the highlights" data-tip="Back to 0"><svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg></button>
+              </div>
+              <div class="adjust adjust-apart">
+                <label for="adj-saturation" data-tip="Above 0, more colour; -100 is none at all. Greyed out in black and white.">Saturation</label>
+                <input id="adj-saturation" type="range" min="-100" max="100" step="1" value="0" data-adjust="saturation">
+                <input type="number" class="adjust-value" min="-100" max="100" step="1" value="0" inputmode="numeric" data-adjust-value="saturation" aria-label="Saturation, from -100 to 100">
+                <button type="button" class="adjust-reset" data-adjust-reset="saturation" aria-label="Reset saturation" data-tip="Back to 0"><svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg></button>
+              </div>
+            </div>
+          </details>
+
+          <details class="fold" data-fold="curves">
+            <summary data-tip="Applied last, from black at the left to white at the right. Click to add a point, drag it, double-click it to remove it. The bottom-left point dragged right clips the shadows to black, the top-right one dragged left the highlights to white. Red, Green and Blue act on that channel alone, before All; in black and white, only All is used.">Curves<span class="fold-note is-count" id="note-curves"></span></summary>
+            <div class="fold-body">
+              <div class="curve-row">
+                <div class="segmented" role="radiogroup" aria-label="Curve of" id="curve-channels">
+                  <label><input type="radio" name="curve-channel" value="master" checked><span>All</span></label>
+                  <label><input type="radio" name="curve-channel" value="red"><span>R</span></label>
+                  <label><input type="radio" name="curve-channel" value="green"><span>G</span></label>
+                  <label><input type="radio" name="curve-channel" value="blue"><span>B</span></label>
+                </div>
+                <button type="button" id="curve-reset" class="btn btn-xs btn-quiet btn-i" aria-label="Straighten this curve" data-tip="Straighten the curve picked: its points are removed" disabled>
+                  <svg aria-hidden="true" class="icon"><use href="#i-undo"/></svg>
+                </button>
+              </div>
+              <canvas id="curve" class="curve" width="480" height="480" role="img"
+                aria-label="The curve of the channel picked: click to add a point, drag to move one, double-click to remove one"></canvas>
+            </div>
+          </details>
+
+          <details class="fold" data-fold="details">
+            <summary data-tip="What the conversion measured on this negative">Details</summary>
+            <div class="fold-body">
+              <p class="help" id="measured-none">Measured once the negative is converted.</p>
+              <dl class="measured" id="measured" hidden>
+                <div data-tip="The bare film as the sensor read it, red, green and blue"><dt>Film base</dt><dd id="m-base"></dd></div>
+                <div data-tip="What each channel is multiplied by so that the film base comes out grey, green kept as it is"><dt>White balance</dt><dd id="m-wb"></dd></div>
+                <div data-tip="Where black is set in each channel, from the shadows clipped"><dt>Black at</dt><dd id="m-black"></dd></div>
+                <div data-tip="Where white is set in each channel, from the highlights clipped"><dt>White at</dt><dd id="m-white"></dd></div>
+                <div data-tip="Red's and blue's contrast as a share of green's: measured on this negative, or set for every negative"><dt>Layers</dt><dd id="m-layers"></dd></div>
+              </dl>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <!-- what serves every negative in the list -->
+      <section class="roll" id="roll" role="tabpanel" aria-labelledby="tab-roll" hidden>
+        <details class="fold" data-fold="drawn" open>
+          <summary data-tip="What is drawn on the picture with the tools beside it, and serves every negative">Drawn on the picture</summary>
+          <div class="fold-body">
+            <div class="drawn">
+              <span class="drawn-what"><span class="key key-base"></span>Base</span>
+              <span class="drawn-state" id="state-base"></span>
+              <button type="button" id="clear-base" class="btn btn-xs btn-quiet btn-i" aria-label="Forget the film base" data-tip="Forget the film base: the clearest film in each picture is taken for it" disabled><svg aria-hidden="true" class="icon"><use href="#i-close"/></svg></button>
+              <span class="drawn-what"><span class="key key-frame"></span>Frame</span>
+              <span class="drawn-state" id="state-frame"></span>
+              <button type="button" id="clear-frame" class="btn btn-xs btn-quiet btn-i" aria-label="Forget the frame" data-tip="Forget this negative's own frame, or the shared one when it has none" disabled><svg aria-hidden="true" class="icon"><use href="#i-close"/></svg></button>
+              <span class="drawn-what"><span class="key key-greys"></span>Greys</span>
+              <span class="drawn-state" id="state-greys"></span>
+              <button type="button" id="clear-greys" class="btn btn-xs btn-quiet btn-i" aria-label="Forget the greys" data-tip="Forget the greys picked, and the colour layers solved from them" disabled><svg aria-hidden="true" class="icon"><use href="#i-close"/></svg></button>
+            </div>
+            <button type="button" id="share-frame" class="link" disabled
+              data-tip="Every negative without a frame of its own takes the frame of the one shown">Use this frame for all</button>
+            <label class="check" data-tip="Keep only the frame in the TIFF files saved. Untick to save the whole picture."><input type="checkbox" id="crop" checked><span>Crop saved files to the frame</span></label>
+          </div>
+        </details>
+        <details class="fold" data-fold="layers" open>
+          <summary data-tip="Each colour layer of the film has its own contrast. Red's and blue's, as a share of green's, are brought to green's so that a grey comes out grey in the mid-tones, not only in the black and the white. 1 changes nothing.">Colour layers<span class="fold-note" id="note-layers"></span></summary>
+          <div class="fold-body">
+            <div class="field-pair">
+              <label class="field-row" data-tip="Red's contrast as a share of green's, for every negative. Empty: measured on each.">Red<input id="layer-red" type="number" min="0.5" max="2" step="0.01" inputmode="decimal" placeholder="auto"></label>
+              <label class="field-row" data-tip="Blue's contrast as a share of green's, for every negative. Empty: measured on each.">Blue<input id="layer-blue" type="number" min="0.5" max="2" step="0.01" inputmode="decimal" placeholder="auto"></label>
+            </div>
+            <p class="help" id="layers-text"></p>
+            <div class="row">
+              <button type="button" id="layers-keep" class="link" data-tip="The layers measured on the negative shown, kept for every negative" disabled>Keep these for all</button>
+              <button type="button" id="layers-auto" class="link" data-tip="Measure the layers on each negative again" disabled>Measure on each</button>
+            </div>
+          </div>
+        </details>
+        <details class="fold" data-fold="clipping" open>
+          <summary data-tip="The share of the frame left to turn fully black, and fully white. More gives more contrast and a firmer neutral, and loses detail in the darkest or the brightest tones. Dust shows white: clip more highlights when a dusty frame comes out dark.">Clipping</summary>
+          <div class="fold-body">
+            <div class="field-pair">
+              <label class="field-row" data-tip="Share of the frame turned fully black, in %">Shadows<input id="clip-shadows" type="number" min="0" max="10" step="0.05" value="0.5" inputmode="decimal"></label>
+              <label class="field-row" data-tip="Share of the frame turned fully white, in %">Highlights<input id="clip-highlights" type="number" min="0" max="1" step="0.001" value="0.001" inputmode="decimal"></label>
+            </div>
+          </div>
+        </details>
+        <details class="fold" data-fold="saving" open>
+          <summary data-tip="16-bit TIFF files named after the RAW file (DSCF0012_positive.tif), in the same folder as the scans. Saving again replaces the file.">Saved in</summary>
+          <div class="fold-body">
+            <div class="folder">
+              <span class="folder-path" id="positives-path"></span>
+              <button type="button" id="positives-browse" class="btn btn-xs btn-quiet btn-i" aria-label="Change the folder" data-tip="Choose another folder, for the scans and the positives">
+                <svg aria-hidden="true" class="icon"><use href="#i-folder"/></svg>
+              </button>
+            </div>
+            <ol class="log" id="convert-log" aria-live="polite" aria-label="Saved"></ol>
+          </div>
+        </details>
+      </section>
+    </form>
+    <div class="inspector-foot" id="inspector-foot">
+      <button type="button" id="copy-open" class="btn btn-s btn-i" aria-label="Copy settings to others" data-tip="Copy settings of this negative to others: you choose what (tone, colour, curves, rotation, frame) and to which" disabled>
+        <svg aria-hidden="true" class="icon"><use href="#i-copy"/></svg>
+      </button>
+      <button type="button" id="save-one" class="btn btn-s btn-primary" data-tip="Save a 16-bit TIFF of the negative shown, converted on the screen or not" data-tip-key="S" disabled>
+        <svg aria-hidden="true" class="icon"><use href="#i-save"/></svg><span>Save</span>
+      </button>
+    </div>
   </aside>
 </div>
 
@@ -563,6 +582,31 @@
   </form>
 </dialog>
 
+<!-- the settings of the negative shown, copied to others: what, and to which -->
+<dialog id="copy" aria-labelledby="copy-title">
+  <form method="dialog" class="dialog-body" id="copy-form">
+    <h2 id="copy-title">Copy settings</h2>
+    <fieldset class="copy-set">
+      <legend>What to copy</legend>
+      <label class="copy-part"><input type="checkbox" name="copy-part" value="tone"><span>Tone</span><span class="copy-value" id="copy-tone"></span></label>
+      <label class="copy-part"><input type="checkbox" name="copy-part" value="colour"><span>Colour</span><span class="copy-value" id="copy-colour"></span></label>
+      <label class="copy-part"><input type="checkbox" name="copy-part" value="curves"><span>Curves</span><span class="copy-value" id="copy-curves"></span></label>
+      <label class="copy-part"><input type="checkbox" name="copy-part" value="turn"><span>Rotation</span><span class="copy-value" id="copy-turn"></span></label>
+      <label class="copy-part"><input type="checkbox" name="copy-part" value="frame"><span>Frame</span><span class="copy-value" id="copy-frame"></span></label>
+      <p class="help">Ticked parts replace theirs, "none" included. The others stay as they are.</p>
+    </fieldset>
+    <fieldset class="copy-set">
+      <legend>To</legend>
+      <label class="check"><input type="radio" name="copy-to" id="copy-to-selected" value="selected"><span id="copy-to-selected-text"></span></label>
+      <label class="check"><input type="radio" name="copy-to" id="copy-to-all" value="all"><span id="copy-to-all-text"></span></label>
+    </fieldset>
+    <div class="row row-end">
+      <button value="cancel" class="btn btn-quiet">Cancel</button>
+      <button value="copy" class="btn btn-primary" id="copy-go">Copy</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
   <form method="dialog" class="dialog-body">
     <h2 id="confirm-title"></h2>
@@ -577,7 +621,7 @@
 <dialog id="shortcuts" aria-labelledby="shortcuts-title">
   <form method="dialog" class="dialog-body">
     <h2 id="shortcuts-title">Keyboard shortcuts</h2>
-    <dl class="keys">
+    <dl class="keys" id="keys-scan">
       <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Move the film back or forward by the chosen length</dd></div>
       <div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Choose a longer or shorter length</dd></div>
       <div><dt><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></dt><dd>Move the film by one frame</dd></div>
@@ -590,13 +634,33 @@
       <div><dt><kbd>R</kbd></dt><dd>Refresh: look for the camera and the scanner again</dd></div>
       <div><dt><kbd>?</kbd></dt><dd>Show this list</dd></div>
     </dl>
-    <p class="hint">Shortcuts wait while you type in a field. On the picture, the mouse wheel zooms and dragging moves it.</p>
+    <dl class="keys" id="keys-convert" hidden>
+      <div><dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Show the previous or the next negative</dd></div>
+      <div><dt><kbd>Ctrl</kbd> + click</dt><dd>Select a negative in the strip, or take it out of the selection</dd></div>
+      <div><dt><kbd>Shift</kbd> + click</dt><dd>Select the negatives from the last one clicked to this one</dd></div>
+      <div><dt><kbd>Ctrl</kbd> + <kbd>A</kbd></dt><dd>Select every negative; <kbd>Esc</kbd> selects none</dd></div>
+      <div><dt><kbd>Y</kbd></dt><dd>Convert the negative shown, or show it as shot again</dd></div>
+      <div><dt><kbd>C</kbd></dt><dd>Show only the frame, or the whole picture again</dd></div>
+      <div><dt><kbd>B</kbd>, held</dt><dd>Show the negative as shot, to compare</dd></div>
+      <div><dt><kbd>S</kbd></dt><dd>Save the positive shown</dd></div>
+      <div><dt><kbd>H</kbd></dt><dd>Move: a click draws nothing, a drag moves the picture once zoomed in</dd></div>
+      <div><dt><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd></dt><dd>Draw the film base, the frame or greys; <kbd>Esc</kbd> goes back to Move</dd></div>
+      <div><dt><kbd>G</kbd></dt><dd>Pick a grey; <kbd>Esc</kbd> stops</dd></div>
+      <div><dt><kbd>[</kbd> <kbd>]</kbd></dt><dd>Turn the negative shown a quarter left or right</dd></div>
+      <div><dt><kbd>+</kbd> <kbd>-</kbd></dt><dd>Zoom in or out of the picture</dd></div>
+      <div><dt><kbd>0</kbd></dt><dd>Show the whole picture</dd></div>
+      <div><dt><kbd>?</kbd></dt><dd>Show this list</dd></div>
+    </dl>
+    <p class="hint" id="keys-scan-hint">Shortcuts wait while you type in a field. On the picture, the mouse wheel zooms and dragging moves it.</p>
+    <p class="hint" id="keys-convert-hint" hidden>Shortcuts wait while you type in a field. On the picture, the mouse wheel zooms; dragging draws, and moves the picture with <kbd>Space</kbd> held or the middle button.</p>
     <div class="row row-end">
       <button value="close" class="btn btn-primary">Close</button>
     </div>
   </form>
 </dialog>
 
+<!-- what a control does, shown as soon as it is pointed at or has the keyboard (app.js, tooltips) -->
+<div class="tooltip" id="tooltip" role="tooltip" hidden><span id="tooltip-text"></span><kbd id="tooltip-key" hidden></kbd></div>
 <div class="toasts" id="toasts"></div>
 
 <div class="stopped" id="stopped" hidden>
