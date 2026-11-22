@@ -1183,8 +1183,16 @@ mod tests {
         );
         assert_eq!(client.get("/api/negatives").json(), json!([]));
         for (method, path, body) in [
-            (Method::POST, "/api/negatives/7/preview", json!({ "clip": 0.1 })),
-            (Method::POST, "/api/negatives/7/save", json!({ "clip": 0.1 })),
+            (
+                Method::POST,
+                "/api/negatives/7/preview",
+                json!({ "clip": 0.1 }),
+            ),
+            (
+                Method::POST,
+                "/api/negatives/7/save",
+                json!({ "clip": 0.1 }),
+            ),
             (
                 Method::POST,
                 "/api/negatives/7/layers",

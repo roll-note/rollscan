@@ -261,7 +261,10 @@ impl Darkroom {
     pub fn layers_from(&self, id: u64, recipe: &Recipe, greys: &[[usize; 4]]) -> Result<Value> {
         let (small, scale) = self.small(id)?;
         let base = negative::film(&small, &recipe.options(scale, 1, &small))?.base;
-        let greys: Vec<Area> = greys.iter().map(|&a| shrink_area(a, scale, &small)).collect();
+        let greys: Vec<Area> = greys
+            .iter()
+            .map(|&a| shrink_area(a, scale, &small))
+            .collect();
         let layers = negative::layers_from_greys(&small, base, &greys)?;
         Ok(json!({ "layers": layers }))
     }
@@ -271,8 +274,7 @@ impl Darkroom {
     pub fn neutral(&self, id: u64, recipe: &Recipe, area: [usize; 4]) -> Result<Value> {
         let (small, scale) = self.small(id)?;
         let options = recipe.options(scale, 1, &small);
-        let (warmth, tint) =
-            negative::neutral(&small, &options, shrink_area(area, scale, &small))?;
+        let (warmth, tint) = negative::neutral(&small, &options, shrink_area(area, scale, &small))?;
         Ok(json!({ "warmth": warmth, "tint": tint }))
     }
 
@@ -438,12 +440,19 @@ mod tests {
         room.add("a.RAF", b"raw").unwrap();
         // the ramp's layers have contrasts 0.55, 0.65 and 0.75: as a share of green's
         let solved = room
-            .layers_from(1, &recipe(), &[[1000, 1200, 500, 1500], [3000, 3200, 500, 1500]])
+            .layers_from(
+                1,
+                &recipe(),
+                &[[1000, 1200, 500, 1500], [3000, 3200, 500, 1500]],
+            )
             .unwrap();
         let layers: [f32; 3] = serde_json::from_value(solved["layers"].clone()).unwrap();
         assert!((layers[0] - 0.55 / 0.65).abs() < 0.01, "{solved}");
         assert!((layers[2] - 0.75 / 0.65).abs() < 0.01, "{solved}");
-        assert!(room.layers_from(1, &recipe(), &[[40, 360, 100, 1900]]).is_err());
+        assert!(
+            room.layers_from(1, &recipe(), &[[40, 360, 100, 1900]])
+                .is_err()
+        );
         // the page sends them back with the recipe, with its curves: they are used as given
         let given: Recipe = serde_json::from_value(json!({
             "base_area": [40, 360, 100, 1900], "frame": [400, 4000, 0, 2000],

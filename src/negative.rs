@@ -454,7 +454,10 @@ impl Adjust {
         };
         let colour = shift(self.warmth, self.tint);
         let mut u: [f32; 3] = std::array::from_fn(|c| {
-            bend((w[c] - TARGET.0) / span, 2f32.powf(-COLOUR_REACH * colour[c]))
+            bend(
+                (w[c] - TARGET.0) / span,
+                2f32.powf(-COLOUR_REACH * colour[c]),
+            )
         });
         let saturation = if self.black_and_white {
             -1.0
@@ -1264,7 +1267,10 @@ mod tests {
         let film = Film::new([REF_BASE; 3], [1.0; 3]);
         // 1.04 * 0.01 * (1 / (REF_BASE * 0.1) - 1)
         let lin = film.positive(0.1 * REF_BASE, 1);
-        assert!((lin - 0.0104 * (1.0 / (REF_BASE * 0.1) - 1.0)).abs() < 1e-6, "{lin}");
+        assert!(
+            (lin - 0.0104 * (1.0 / (REF_BASE * 0.1) - 1.0)).abs() < 1e-6,
+            "{lin}"
+        );
         assert!(lin > 0.8, "not held at 1 nor anywhere near it: {lin}");
         assert_eq!(film.positive(1.0, 1), 0.0); // a clipped photosite is black
         assert_eq!(film.positive(5.0, 1), 0.0); // brighter still: never negative
@@ -1275,7 +1281,10 @@ mod tests {
         // a layer of twice green's contrast is as bright at a hundredth of the light as
         // green at a tenth
         let layered = Film::new([REF_BASE; 3], [2.0, 1.0, 1.0]);
-        let (red, green) = (layered.positive(0.01 * REF_BASE, 0), film.positive(0.1 * REF_BASE, 1));
+        let (red, green) = (
+            layered.positive(0.01 * REF_BASE, 0),
+            film.positive(0.1 * REF_BASE, 1),
+        );
         assert!((red - green).abs() < 1e-4, "{red} {green}");
     }
 
@@ -1297,9 +1306,17 @@ mod tests {
         // GAMMA over green's: 0.846 and 1.154
         let (_, report) = convert(&wedge(), &options()).unwrap();
         assert!(report.layers_measured);
-        assert!((report.layers[0] - 0.55 / 0.65).abs() < 0.01, "{:?}", report.layers);
+        assert!(
+            (report.layers[0] - 0.55 / 0.65).abs() < 0.01,
+            "{:?}",
+            report.layers
+        );
         assert_eq!(report.layers[1], 1.0);
-        assert!((report.layers[2] - 0.75 / 0.65).abs() < 0.01, "{:?}", report.layers);
+        assert!(
+            (report.layers[2] - 0.75 / 0.65).abs() < 0.01,
+            "{:?}",
+            report.layers
+        );
         // a grey film measures as even
         let (_, grey) = convert(&grey_wedge(), &options()).unwrap();
         for l in grey.layers {
@@ -1325,7 +1342,10 @@ mod tests {
         // one grey is enough: the base is the other
         let one = layers_from_greys(&img, BASE, &greys[..1]).unwrap();
         assert!((one[2] - layers[2]).abs() < 1e-3, "{one:?}");
-        assert!(layers_from_greys(&img, BASE, &[GAP]).is_err(), "bare film is no grey");
+        assert!(
+            layers_from_greys(&img, BASE, &[GAP]).is_err(),
+            "bare film is no grey"
+        );
         assert!(
             layers_from_greys(&img, BASE, &[greys[0], GAP]).is_err(),
             "nor is it among real greys"
@@ -1359,7 +1379,6 @@ mod tests {
         assert!(neutral(&wedge(), &tinted, (215, 220, 0, 40)).is_err());
     }
 
-
     #[test]
     fn levels_are_the_ends_of_each_channel_of_the_frame() {
         let img = wedge();
@@ -1382,7 +1401,10 @@ mod tests {
             img.px[20 * img.w + x] = [0.9, 0.9, 0.9]; // clear specks
             img.px[21 * img.w + x] = [0.004, 0.004, 0.004]; // and dense ones
         }
-        assert_eq!(auto_levels(&img, BASE, STEPS, 0.5, 0.5, 1, EVEN).unwrap(), clean);
+        assert_eq!(
+            auto_levels(&img, BASE, STEPS, 0.5, 0.5, 1, EVEN).unwrap(),
+            clean
+        );
     }
 
     #[test]
@@ -1583,7 +1605,11 @@ mod tests {
             ..wedge()
         };
         let (_, report) = convert(&dark, &options()).unwrap();
-        assert!(report.warnings.iter().any(|w| w.contains("scan is dark")), "{:?}", report.warnings);
+        assert!(
+            report.warnings.iter().any(|w| w.contains("scan is dark")),
+            "{:?}",
+            report.warnings
+        );
     }
 
     #[test]
@@ -1786,7 +1812,10 @@ mod tests {
     #[test]
     fn a_curve_is_held_whatever_points_it_is_given() {
         assert!(held_curve(&[]).is_empty());
-        assert!(held_curve(&[[0.5, 0.6]]).is_empty(), "one point is no curve");
+        assert!(
+            held_curve(&[[0.5, 0.6]]).is_empty(),
+            "one point is no curve"
+        );
         assert!(held_curve(&[[0.0, 0.0], [1.0, 1.0]]).is_empty());
         // in order, in range, one point for each x; the ends are where they are given
         assert_eq!(
@@ -1796,14 +1825,24 @@ mod tests {
         let many: Vec<[f32; 2]> = (0..40).map(|i| [i as f32 / 39.0, 0.5]).collect();
         let kept = held_curve(&many);
         assert_eq!(kept.len(), CURVE_POINTS);
-        assert_eq!(kept[kept.len() - 1], [1.0, 0.5], "the last point is never dropped");
+        assert_eq!(
+            kept[kept.len() - 1],
+            [1.0, 0.5],
+            "the last point is never dropped"
+        );
         // flat before the first point and after the last
         let ends_in = Curve::new(&held_curve(&[[0.2, 0.0], [0.8, 1.0]]));
         assert_eq!(ends_in.at(0.1), 0.0);
         assert_eq!(ends_in.at(0.9), 1.0);
         assert!((ends_in.at(0.5) - 0.5).abs() < 1e-6);
         // a curve through points never overshoots them
-        let curve = Curve::new(&held_curve(&[[0.0, 0.0], [0.2, 0.1], [0.3, 0.9], [0.8, 0.95], [1.0, 1.0]]));
+        let curve = Curve::new(&held_curve(&[
+            [0.0, 0.0],
+            [0.2, 0.1],
+            [0.3, 0.9],
+            [0.8, 0.95],
+            [1.0, 1.0],
+        ]));
         for i in 0..=100 {
             let y = curve.at(i as f32 / 100.0);
             assert!((0.0..=1.0).contains(&y));
@@ -1982,7 +2021,10 @@ mod tests {
         let (plain, _) = convert(&wedge(), &options()).unwrap();
         let (two_stops, _) = convert(&darker(wedge(), 0.25), &options()).unwrap();
         for (a, b) in plain.px.iter().zip(&two_stops.px) {
-            assert!(a.abs_diff(*b) <= 1, "{a} shot as usual, {b} two stops darker");
+            assert!(
+                a.abs_diff(*b) <= 1,
+                "{a} shot as usual, {b} two stops darker"
+            );
         }
     }
 
@@ -2021,15 +2063,33 @@ mod tests {
         let numbers = |p: &Positive| -> (usize, usize, Vec<u16>) {
             (p.w, p.h, p.px.iter().step_by(3).copied().collect())
         };
-        assert_eq!(numbers(&picture.oriented(None, 0)), (3, 2, vec![0, 1, 2, 3, 4, 5]));
+        assert_eq!(
+            numbers(&picture.oriented(None, 0)),
+            (3, 2, vec![0, 1, 2, 3, 4, 5])
+        );
         // clockwise: the left column, read upwards, becomes the top row
-        assert_eq!(numbers(&picture.oriented(None, 1)), (2, 3, vec![3, 0, 4, 1, 5, 2]));
-        assert_eq!(numbers(&picture.oriented(None, 2)), (3, 2, vec![5, 4, 3, 2, 1, 0]));
-        assert_eq!(numbers(&picture.oriented(None, 3)), (2, 3, vec![2, 5, 1, 4, 0, 3]));
+        assert_eq!(
+            numbers(&picture.oriented(None, 1)),
+            (2, 3, vec![3, 0, 4, 1, 5, 2])
+        );
+        assert_eq!(
+            numbers(&picture.oriented(None, 2)),
+            (3, 2, vec![5, 4, 3, 2, 1, 0])
+        );
+        assert_eq!(
+            numbers(&picture.oriented(None, 3)),
+            (2, 3, vec![2, 5, 1, 4, 0, 3])
+        );
         assert_eq!(picture.oriented(None, 4), picture);
         // the crop is taken first, in the picture as it was
-        assert_eq!(numbers(&picture.oriented(Some((1, 3, 0, 2)), 0)), (2, 2, vec![1, 2, 4, 5]));
-        assert_eq!(numbers(&picture.oriented(Some((1, 3, 0, 2)), 1)), (2, 2, vec![4, 1, 5, 2]));
+        assert_eq!(
+            numbers(&picture.oriented(Some((1, 3, 0, 2)), 0)),
+            (2, 2, vec![1, 2, 4, 5])
+        );
+        assert_eq!(
+            numbers(&picture.oriented(Some((1, 3, 0, 2)), 1)),
+            (2, 2, vec![4, 1, 5, 2])
+        );
     }
 
     #[test]

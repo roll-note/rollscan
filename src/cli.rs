@@ -829,7 +829,12 @@ mod tests {
             &["convert", "a.raf", "--curve", "0.5:0.6"],
             &["convert", "a.raf", "--layers", "0.8"],
             &["convert", "a.raf", "--layers", "0,1.2"],
-            &["convert", "a.raf", "--layers=0.8,1.2", "--layers-from=1,2,3,4"],
+            &[
+                "convert",
+                "a.raf",
+                "--layers=0.8,1.2",
+                "--layers-from=1,2,3,4",
+            ],
             &["convert", "a.raf", "--warmth=0.2", "--grey-at=1,2,3,4"],
             &["convert", "a.raf", "--rotate", "45"],
             &[
