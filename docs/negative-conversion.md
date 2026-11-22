@@ -32,6 +32,9 @@ Pick **Convert** at the top of the window.
 
 4. **Convert.** The negative becomes a positive, and from then on follows the clipping
    chosen on the left and what is drawn on it. **Show the negative again** goes back.
+   Tick negatives in the list (or **Select all**) to convert several at once: **Convert N
+   selected** turns them all into positives, or all back. The adjustments stay those of
+   the negative shown.
 5. **Colour layers**, under **Conversion**: how much contrast the film's red and blue
    layers have, as a share of green's (see [step 2](#2-the-colour-layers) below). They are
    measured on each negative, and shown greyed in the two fields. To set them for every
@@ -74,9 +77,9 @@ Pick **Convert** at the top of the window.
 8. **Rotate**: **Left** and **Right** turn the negative shown a quarter turn, on the
    screen and in the saved file, after the crop. Each negative keeps its own, and what is
    drawn on it turns with it.
-9. **Save this positive**, or **Save all**, converted on the screen or not. Files go to
-   the scans' folder, named after the RAW file: `DSCF0012_positive.tif`. Saving again
-   replaces the file.
+9. **Save this positive**, or **Save all** (**Save N selected** when negatives are
+   ticked), converted on the screen or not. Files go to the scans' folder, named after the
+   RAW file: `DSCF0012_positive.tif`. Saving again replaces the file.
 
 The right-hand panel shows the base, white balance, black and white points, and the
 layers used ("set" when they were not measured). It warns of a channel clipped in the

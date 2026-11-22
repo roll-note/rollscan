@@ -839,6 +839,7 @@ const room = {
   greys: null,     // { from, areas }: what was grey in the scene, picked on the negative `from`
   picking: false,  // the next click on the picture picks a grey for the mid-tones
   converted: new Set(), // the ids of the negatives shown as positives: the others as shot
+  selected: new Set(), // the ids ticked in the list: Convert and Save act on all of them
   cropView: false, // show only the frame, when there is one
   turns: new Map(), // quarter turns clockwise each negative is shown and saved with: id -> 1..3
   adjust: new Map(), // what is changed on each negative's positive: id -> { black, white, ..., black_and_white, curves }
@@ -905,6 +906,8 @@ function recipeFor(id) {
 
 // quarter turns clockwise the negative is shown and saved with
 const turnsOf = (id) => room.turns.get(id) || 0;
+// the negatives ticked in the list, in its order
+const pickedIds = () => room.negatives.filter((n) => room.selected.has(n.id)).map((n) => n.id);
 
 function drawPositive() {
   const canvas = $("positive");
@@ -956,6 +959,15 @@ function renderRoom() {
   const items = room.negatives.map((n) => {
     const li = document.createElement("li");
     li.classList.toggle("is-current", n.id === room.current);
+    const pick = Object.assign(document.createElement("input"), { type: "checkbox", className: "negative-pick" });
+    pick.checked = room.selected.has(n.id);
+    pick.disabled = room.busy;
+    pick.setAttribute("aria-label", `Select ${n.name}`);
+    pick.title = "Select it: Convert and Save then act on every negative selected";
+    pick.addEventListener("change", () => {
+      if (pick.checked) room.selected.add(n.id); else room.selected.delete(n.id);
+      renderRoom();
+    });
     const name = Object.assign(document.createElement("button"), { type: "button", className: "negative-name", textContent: n.name });
     name.title = `${n.name}, ${n.w} × ${n.h}`;
     if (n.id === room.current) name.setAttribute("aria-current", "true");
@@ -966,9 +978,14 @@ function renderRoom() {
     remove.disabled = room.busy;
     remove.append(icon("close"));
     remove.addEventListener("click", () => removeNegative(n.id));
-    li.append(name, remove);
+    li.append(pick, name, remove);
     return li;
   });
+  const picked = pickedIds();
+  $("pick-all-row").hidden = room.negatives.length < 2;
+  $("pick-all").checked = picked.length > 0 && picked.length === room.negatives.length;
+  $("pick-all").indeterminate = picked.length > 0 && picked.length < room.negatives.length;
+  $("pick-all").disabled = room.busy;
   for (const name of room.loading) {
     const li = document.createElement("li");
     li.className = "is-loading";
@@ -1044,12 +1061,18 @@ function renderRoom() {
   $("layers-keep").disabled = room.busy || !!room.layers || !measuredLayers;
   $("layers-auto").disabled = room.busy || !room.layers;
 
+  // what the adjustments and Save this positive act on is still the negative shown
   const converted = !!negative && room.converted.has(negative.id);
-  $("convert-one").disabled = !negative || room.busy;
-  $("convert-one").className = converted ? "btn btn-block" : "btn btn-primary btn-big";
-  $("convert-one").replaceChildren(...(converted
-    ? [document.createTextNode("Show the negative again")]
-    : [icon("play"), Object.assign(document.createElement("span"), { textContent: "Convert" })]));
+  // with negatives selected, Convert turns them all into positives, or all back
+  const allPicked = picked.length > 0 && picked.every((id) => room.converted.has(id));
+  const back = picked.length ? allPicked : converted;
+  const many = picked.length ? ` ${picked.length} selected` : "";
+  $("convert-one").disabled = (!negative && !picked.length) || room.busy;
+  $("convert-one").className = back ? "btn btn-block" : "btn btn-primary btn-big";
+  $("convert-one").replaceChildren(...(back
+    ? [document.createTextNode(picked.length > 1 ? `Show the${many} as negatives again`
+      : picked.length ? "Show the one selected as a negative again" : "Show the negative again")]
+    : [icon("play"), Object.assign(document.createElement("span"), { textContent: `Convert${many}` })]));
   // the adjustments are the shown negative's own, and move nothing until it is converted
   const adjusted = (negative && room.adjust.get(negative.id)) || {};
   const locked = !converted || room.busy;
@@ -1084,8 +1107,9 @@ function renderRoom() {
   drawCurve(adjusted.curves || {});
   $("save-one").classList.toggle("btn-primary", converted);
   $("save-one").disabled = !negative || room.busy;
-  $("save-all").disabled = room.negatives.length < 2 || room.busy;
-  $("save-all").textContent = room.negatives.length > 1 ? `Save all ${room.negatives.length}` : "Save all";
+  $("save-all").disabled = (!picked.length && room.negatives.length < 2) || room.busy;
+  $("save-all").textContent = picked.length ? `Save${many}`
+    : room.negatives.length > 1 ? `Save all ${room.negatives.length}` : "Save all";
   $("add-negatives").disabled = room.busy;
   for (const id of ["turn-left", "turn-right"]) $(id).disabled = !negative || room.busy;
   drawPositive();
@@ -1249,6 +1273,7 @@ async function removeNegative(id) {
   // what was measured on it still holds for the others
   if (room.base && room.base.from === id) room.base = room.base.rgb ? { ...room.base, from: null } : null;
   room.converted.delete(id);
+  room.selected.delete(id);
   room.adjust.delete(id);
   room.turns.delete(id);
   if (room.current === id) selectNegative(room.negatives.length ? room.negatives[0].id : null);
@@ -1493,11 +1518,24 @@ $("adj-reset").addEventListener("click", () => {
   developIfConverted();
 });
 $("convert-one").addEventListener("click", () => {
-  if (room.current == null) return;
-  if (room.converted.has(room.current)) room.converted.delete(room.current);
+  const picked = pickedIds();
+  if (picked.length) {
+    const back = picked.every((id) => room.converted.has(id));
+    for (const id of picked) if (back) room.converted.delete(id); else room.converted.add(id);
+    // the one shown is among them, or the first of them is shown
+    if (!picked.includes(room.current)) {
+      selectNegative(picked[0]);
+      return;
+    }
+  } else if (room.current == null) return;
+  else if (room.converted.has(room.current)) room.converted.delete(room.current);
   else room.converted.add(room.current);
   renderRoom();
   develop();
+});
+$("pick-all").addEventListener("change", (e) => {
+  room.selected = new Set(e.target.checked ? room.negatives.map((n) => n.id) : []);
+  renderRoom();
 });
 $("recipe").addEventListener("submit", (e) => e.preventDefault());
 $("clear-base").addEventListener("click", () => { room.base = null; renderRoom(); developIfConverted(); });
@@ -1787,7 +1825,10 @@ $("raw-files").addEventListener("change", (e) => {
   addNegatives(files);
 });
 $("save-one").addEventListener("click", () => room.current != null && saveNegatives([room.current]));
-$("save-all").addEventListener("click", () => saveNegatives(room.negatives.map((n) => n.id)));
+$("save-all").addEventListener("click", () => {
+  const picked = pickedIds();
+  saveNegatives(picked.length ? picked : room.negatives.map((n) => n.id));
+});
 
 // files dropped anywhere on the page, in a browser (the app's window tells the page itself)
 const carriesFiles = (e) => !room.busy && e.dataTransfer
