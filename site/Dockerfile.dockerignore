@@ -17,3 +17,5 @@ site/src/content/docs/docs/*.md
 site/src/assets/repo/
 site/public/repo/
 site/public/favicon.svg
+site/public/install.sh
+site/public/install.ps1
