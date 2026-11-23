@@ -16,7 +16,39 @@ or the **[Arduino IDE](https://www.arduino.cc/en/software)**.
 
 Get the files from the [download page](https://scan.roll-note.com/download/) or the
 [releases page](https://forgejo.eliottbidault.fr/RollNote/rollscan/releases), or
-[build them yourself](#building-it-yourself).
+[build them yourself](#building-it-yourself). On Linux and Windows, one command can also
+[download and install it all](#in-one-command).
+
+## In one command
+
+On **Linux** (x86_64), in a terminal:
+
+```bash
+curl -fsSL https://scan.roll-note.com/install.sh | sh
+```
+
+On Debian, Ubuntu and their derivatives, it installs the `.deb`, as
+[below](#debian-and-ubuntu). On any other Linux it installs the AppImage as
+`~/.local/bin/rollscan` with an entry in your applications menu, installs gphoto2 (with
+pacman, dnf, zypper or xbps-install) and gives you the Arduino's serial port, as
+[the AppImage steps](#other-linux-appimage) do by hand. It says each command it runs as
+root before running it. The script is [`packaging/install.sh`](../packaging/install.sh):
+read it first if you like.
+
+There is no Mac build yet, so it doesn't install anything on macOS.
+
+On **Windows**, in PowerShell:
+
+```powershell
+irm https://scan.roll-note.com/install.ps1 | iex
+```
+
+> **Untested**: written, never run on Windows.
+
+It downloads the latest `-setup.exe` and runs it without its windows: installed for you
+alone, no administrator rights, gphoto2 included. Quit Rollscan first if it is open. Then
+set the camera up as [step 3 below](#windows) says. The script is
+[`packaging/windows/install.ps1`](../packaging/windows/install.ps1).
 
 ---
 
@@ -108,8 +140,8 @@ When a newer version is out, the app's top bar shows **Version X.Y.Z is out**, o
 download page. The app asks Forgejo for the latest release each time it opens and sends
 nothing else; offline, it stays quiet.
 
-Install it the same way. Settings and calibration are kept, in `~/.config/rollscan/`
-(`%APPDATA%\rollscan` on Windows).
+Install it the same way, or run the [same command](#in-one-command) again. Settings and
+calibration are kept, in `~/.config/rollscan/` (`%APPDATA%\rollscan` on Windows).
 
 ## From the command line
 

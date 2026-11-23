@@ -1,0 +1,160 @@
+#!/bin/sh
+# Installs Rollscan on Linux, or updates it to the latest release:
+#
+#   curl -fsSL https://scan.roll-note.com/install.sh | sh
+#
+# Debian, Ubuntu and their derivatives get the .deb package (gphoto2 and the serial port
+# rule come with it). Any other Linux gets the AppImage in ~/.local/bin, with a menu entry,
+# gphoto2 from its package manager and the serial port rule. Every command run as root is
+# announced first. macOS has no build yet: see docs/installation.md.
+set -eu
+
+REPO_URL="https://forgejo.eliottbidault.fr/RollNote/rollscan"
+API="https://forgejo.eliottbidault.fr/api/v1/repos/RollNote/rollscan"
+DOCS="https://scan.roll-note.com/docs/installation/"
+
+say() { printf '%s\n' "$*"; }
+fail() { printf 'Rollscan: %s\n' "$*" >&2; exit 1; }
+
+# Runs a command as root, saying so first. sudo asks for the password on the terminal,
+# not on the standard input, which is this script when it is piped into sh.
+as_root() {
+    say "  As root: $*"
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo "$@"
+    else
+        fail "this needs root and sudo is missing. Run it as root, or install sudo."
+    fi
+}
+
+download() { curl -fsSL --retry 3 -o "$2" "$1"; }
+
+# The newest release that has the file this system needs: releases come newest first, and
+# one can have no files at all.
+latest_url() {
+    grep -o '"browser_download_url":"[^"]*"' "$work/releases.json" \
+        | sed 's/^"browser_download_url":"//; s/"$//' \
+        | grep -E "$1" \
+        | head -n 1
+}
+
+install_deb() {
+    url=$(latest_url '_amd64\.deb$')
+    [ -n "$url" ] || fail "no release has a .deb to download. See $DOCS"
+    file="$work/${url##*/}"
+    say "Downloading ${url##*/}"
+    download "$url" "$file"
+    # apt reads the package as its own unprivileged user: let it.
+    chmod 755 "$work"
+    chmod 644 "$file"
+    say "Installing it, with gphoto2 and the serial port rule:"
+    as_root apt-get install -y "$file"
+    say ""
+    say "Rollscan is installed: open it from your applications menu, or run 'rollscan'."
+}
+
+install_gphoto2() {
+    if command -v gphoto2 >/dev/null 2>&1; then
+        return
+    fi
+    say "Installing gphoto2, which controls the camera:"
+    if command -v pacman >/dev/null 2>&1; then
+        as_root pacman -S --needed --noconfirm gphoto2
+    elif command -v dnf >/dev/null 2>&1; then
+        as_root dnf install -y gphoto2
+    elif command -v zypper >/dev/null 2>&1; then
+        as_root zypper --non-interactive install gphoto2
+    elif command -v xbps-install >/dev/null 2>&1; then
+        as_root xbps-install -y gphoto2
+    else
+        say "  Your package manager isn't one this script knows: install gphoto2 yourself."
+    fi
+}
+
+# Gives every user the Arduino's serial port, as the .deb does.
+install_udev_rule() {
+    rule=/etc/udev/rules.d/60-rollscan.rules
+    download "$REPO_URL/raw/tag/$tag/packaging/60-rollscan.rules" "$work/60-rollscan.rules"
+    if [ -f "$rule" ] && [ "$(cat "$rule")" = "$(cat "$work/60-rollscan.rules")" ]; then
+        return
+    fi
+    say "Allowing you the Arduino's serial port (a udev rule):"
+    as_root install -D -m 644 "$work/60-rollscan.rules" "$rule"
+    # As packaging/postinst.sh: never fails the install (a container without udev is fine).
+    if command -v udevadm >/dev/null 2>&1; then
+        as_root udevadm control --reload-rules 2>/dev/null || true
+        as_root udevadm trigger 2>/dev/null || true
+    fi
+}
+
+install_appimage() {
+    url=$(latest_url '_amd64\.AppImage$')
+    [ -n "$url" ] || fail "no release has an AppImage to download. See $DOCS"
+    tag=${url%/*}
+    tag=${tag##*/}
+
+    install_gphoto2
+    install_udev_rule
+
+    bin="$HOME/.local/bin"
+    apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+    icons="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/128x128/apps"
+    mkdir -p "$bin" "$apps" "$icons"
+
+    say "Downloading ${url##*/} to $bin/rollscan"
+    download "$url" "$work/rollscan"
+    chmod 755 "$work/rollscan"
+    mv -f "$work/rollscan" "$bin/rollscan"
+
+    download "$REPO_URL/raw/tag/$tag/icons/128x128.png" "$icons/rollscan.png"
+    cat >"$apps/rollscan.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Rollscan
+Comment=Scan film with a 3D-printed scanner and a tethered camera
+Exec="$bin/rollscan"
+Icon=rollscan
+Categories=Graphics;Photography;
+Terminal=false
+EOF
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "$apps" 2>/dev/null || true
+    fi
+
+    say ""
+    say "Rollscan $tag is installed: open it from your applications menu."
+    case ":$PATH:" in
+        *":$bin:"*) say "As a command: rollscan" ;;
+        *) say "As a command: $bin/rollscan ($bin is not on your PATH)" ;;
+    esac
+}
+
+main() {
+    case "$(uname -s)" in
+        Linux) ;;
+        Darwin) fail "there is no Mac build yet: build the app yourself, as $DOCS explains." ;;
+        *) fail "this script is for Linux. See $DOCS" ;;
+    esac
+    case "$(uname -m)" in
+        x86_64 | amd64) ;;
+        *) fail "only x86_64 Linux has a build. Build the app yourself, as $DOCS explains." ;;
+    esac
+    command -v curl >/dev/null 2>&1 || fail "curl is missing: install it first."
+
+    work=$(mktemp -d)
+    trap 'rm -rf "$work"' EXIT
+    trap 'exit 130' INT TERM
+    curl -fsSL --retry 3 -o "$work/releases.json" "$API/releases?limit=20" \
+        || fail "could not reach Forgejo to find the latest release."
+
+    if command -v apt-get >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1; then
+        install_deb
+    else
+        install_appimage
+    fi
+}
+
+# Everything runs from here: a download cut short runs nothing.
+main "$@"
