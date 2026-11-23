@@ -2,6 +2,7 @@
 // The layout of the pages that are not documentation: the home page. Its header and
 // footer are the ones Starlight shows on the docs (see components/starlight/).
 import '../styles/site.css';
+import { UMAMI } from '../../scripts/analytics.mjs';
 import SiteFooter from '../components/SiteFooter.astro';
 import SiteHeader from '../components/SiteHeader.astro';
 
@@ -33,6 +34,7 @@ const image = new URL('/og.png', Astro.site);
 		<meta property="og:url" content={canonical} />
 		<meta property="og:image" content={image} />
 		<meta name="twitter:card" content="summary_large_image" />
+		<script is:inline {...UMAMI}></script>
 		<slot name="head" />
 	</head>
 	<body>

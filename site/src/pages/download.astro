@@ -137,6 +137,9 @@ const systems: System[] = [
 						class:list={['btn', s.action.primary ? 'btn--accent' : 'btn--ghost']}
 						href={s.action.href}
 						download={s.action.file ? s.action.file.name : undefined}
+						data-umami-event={s.action.file ? 'download' : 'build-from-source'}
+						data-umami-event-system={s.id}
+						data-umami-event-file={s.action.file?.name}
 					>
 						{s.action.label}
 					</a>
@@ -180,6 +183,19 @@ cargo tauri build`}
 			))}
 	</ul>
 </StarlightPage>
+
+<script>
+	// Umami (scripts/analytics.mjs) counts the download buttons by their data-umami-event
+	// attributes. A command copied with a code block's button (Expressive Code's) is counted
+	// here, with the system whose card it is in, or `source` for the build commands.
+	type Umami = { track(event: string, data?: Record<string, string>): void };
+	for (const button of document.querySelectorAll<HTMLButtonElement>('.copy button')) {
+		const system = button.closest('section[aria-labelledby]')?.getAttribute('aria-labelledby');
+		button.addEventListener('click', () => {
+			(window as { umami?: Umami }).umami?.track('copy-command', { system: system ?? 'source' });
+		});
+	}
+</script>
 
 <style>
 	.measure {
