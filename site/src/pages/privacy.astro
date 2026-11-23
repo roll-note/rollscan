@@ -33,14 +33,14 @@ import { REPO_URL } from '../lib/nav';
 	<p class="measure">
 		Like any web server, this one notes each request it answers: the page, the time, the browser’s
 		name and the address it came from. The logs are used to keep the site running and to count
-		downloads.
+		downloads, and are deleted after 30 days.
 	</p>
 
 	<h2 id="downloads">Downloads and the app</h2>
 	<p class="measure">
-		The files and the install commands download from the project’s Forgejo, which logs requests the
-		same way. The Rollscan app asks Forgejo for the latest release each time it opens, to say when a
-		newer version is out, and sends nothing else: no analytics, no reports, no scans.
+		The files download from the project’s Forgejo, which logs requests too. The Rollscan app asks
+		Forgejo for the latest release each time it opens, to say when a newer version is out, and sends
+		nothing else: no analytics, no reports, no scans.
 	</p>
 
 	<p class="measure">
