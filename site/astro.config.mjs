@@ -2,6 +2,7 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
+import { UMAMI } from './scripts/analytics.mjs';
 import { SITE_URL, sidebar } from './scripts/docs-map.mjs';
 import { sync, watchedFiles, watchedFolders } from './scripts/sync.mjs';
 
@@ -69,6 +70,7 @@ export default defineConfig({
 				{ tag: 'meta', attrs: { name: 'theme-color', content: '#111111' } },
 				{ tag: 'meta', attrs: { property: 'og:image', content: `${SITE_URL}/og.png` } },
 				{ tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
+				{ tag: 'script', attrs: UMAMI },
 			],
 			expressiveCode: {
 				themes: ['github-dark-default'],

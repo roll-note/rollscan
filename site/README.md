@@ -76,3 +76,12 @@ at `rollscan-site:8080`. The proxy terminates TLS and sets the security headers.
 
 **Rebuild after each release**: the download page and the changelog are read from Forgejo
 when the image is built (Forgejo's API cannot be read from a browser on another site).
+
+## Visits
+
+The project's self-hosted Umami counts page views, the download buttons and the copied
+commands. Its script and website id are in [`scripts/analytics.mjs`](scripts/analytics.mjs),
+and it only counts visits on `scan.roll-note.com`, not `pnpm dev` or `pnpm preview`. The
+reverse proxy's Content Security Policy must allow `https://umami.eliottbidault.fr` in
+`script-src` and `connect-src`. What is counted is told to visitors on the
+[privacy page](src/pages/privacy.astro): change both together.
