@@ -467,7 +467,8 @@ impl ConvertView {
                     .bg(theme.background.opacity(0.8))
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(SelectableText::new("as-shot", "As shot")),
+                    // a label on the picture: drawing goes on through it
+                    .child("As shot"),
             );
         }
         // beside the picture, so that it keeps the window's height: what a click on it
