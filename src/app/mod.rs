@@ -121,8 +121,12 @@ pub fn simulated_session() -> Arc<Session> {
         description: "Arduino Uno (simulated)".into(),
         is_arduino: true,
     };
+    // its scans go there too, not into the user's pictures
+    let store = SettingsStore::new(dir.join("settings.json"));
+    let out_dir = serde_json::json!({ "out_dir": dir.join("scans") });
+    let _ = store.update(out_dir.as_object().expect("an object"));
     let session = Session::new(
-        SettingsStore::new(dir.join("settings.json")),
+        store,
         dir.join("calibration.json"),
         rig.devices(true, vec![port]),
     );
