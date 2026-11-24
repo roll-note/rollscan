@@ -46,10 +46,11 @@ serves every one). Point at any control for a moment to see what it does and its
      (the wheel, or a double click), dragging moves the picture. Space held, or the
      middle button, moves it with any tool.
 
-   ![A negative as shot, with the film's base and the frame drawn on it](images/app-convert-draw.png)
+   ![A negative with the film's base, the frame and a grey drawn on it](images/app-convert-draw.png)
 
    *A black-and-white negative of a radio telescope, as the X-T5 shot it: the film's base
-   in yellow on the gap at the left, the frame in green.*
+   in yellow on the gap at the left, the frame in green, a grey in blue. **All negatives**
+   lists what is drawn.*
 
 4. **Positive.** Under **This negative**, **Positive** (or `Y`) converts the negative
    shown; it then follows the clipping and what is drawn on it. **As shot** goes back,
@@ -90,8 +91,8 @@ serves every one). Point at any control for a moment to see what it does and its
 
    ![A positive with its adjustments in use, shown cropped to the frame](images/app-convert-adjust.png)
 
-   *Another negative of the roll, converted with the first one's base and frame, then
-   warmed, with a deeper black and brighter mid-tones, and shown cropped to the frame.*
+   *The same negative converted, with more exposure and contrast and warmer mid-tones,
+   shown cropped to the frame.*
 
 7. **Crop and turn.** The crop tool beside the picture (`C`) shows only the frame, as
    kept; press it again to redraw or move the frame. **Crop saved files to the frame**,

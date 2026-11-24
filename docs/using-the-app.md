@@ -4,8 +4,8 @@ A tour of the window, then a first roll from start to finish. You need the scann
 wired and flashed ([build guide](build-guide.md), steps 1 to 6) and the app installed
 ([installation](installation.md)).
 
-The pictures come from the tests' simulated scanner: grey squares for film, and a
-stand-in for an X-T5.
+The pictures come from the tests' simulated scanner (`rollscan --simulated`, in a build
+made with the `simulated` feature): grey squares for film, and a stand-in camera.
 
 1. [The window](#1-the-window)
 2. [Connect the camera and the scanner](#2-connect-the-camera-and-the-scanner)
@@ -146,9 +146,9 @@ Under **Roll**:
   `paris` gives `paris_01.jpg`, `paris_02.jpg` and so on, plus each RAW file if the
   camera records RAW+JPEG. The first names show under the field. Change this, not the
   roll's name, to rename files without calibrating again.
-- **Saved in**: the folder. **Change** opens a folder picker (it can create folders);
-  **Show scans in the file manager** opens it. It starts as `Pictures/film-scans` in your
-  home folder (`Pictures/Film scans` on Windows).
+- **Saved in**: the folder. Type it in the field, or press **Change** for your system's
+  folder picker; **Show scans in the file manager** opens it. It starts as
+  `Pictures/film-scans` in your home folder (`Pictures/Film scans` on Windows).
 - **Frames**: frames on the strip, 1 to 99; 36 or 24 for an uncut roll. Too many is
   fine: the scan stops at the end of the strip.
 - **First number**: the first file's number. 1 for a new roll; 7 for the second strip of
@@ -207,9 +207,10 @@ Each frame is found, nudged to the center, shot, and the film advances. With a l
 that costs one photo per frame. Without one, an off-center shot is deleted and retaken:
 about 12 seconds per frame on an X-T5.
 
-![A scan in progress: three frames of 36 saved, Stop scan in place of Start scan](images/app-scan.png)
+![A scan in progress: 15 frames of 36 saved, Stop scan in place of Start scan](images/app-scan.png)
 
-*The counter and **Activity** log follow each saved frame; the left side is locked.*
+*The counter and **Activity** log follow each saved frame; the left side is locked.
+Frame 7 was lined up by hand.*
 
 While it runs:
 
@@ -239,7 +240,7 @@ the scan: *Frame 12 wasn't found. Line it up with the arrows below, then shoot i
 
 ![The scan paused on a frame it could not find](images/app-scan-paused.png)
 
-*Frame 5 has no gap the scanner can see: the scan waits for you.*
+*Frame 7 has no gap the scanner can see: the scan waits for you.*
 
 1. Center the frame by eye with the film controls.
 2. Press **Shoot it** (or Enter). The shot is kept as is, and the scan goes on.

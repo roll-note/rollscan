@@ -36,16 +36,16 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | Deck, legs, 35mm film bed, 35mm pressure frame, 35mm sprocket | Printed and assembled |
 | Electronics and firmware (stepper, servo, buttons) | Built and tested |
 | Camera control on a Fujifilm X-T5 (tethered over USB, from Arch Linux) | Tested |
-| Live view in the app on the X-T5 (about 20 frames a second, back after every shot) | Tested, during scans too |
+| Live view in the app on the X-T5 (about 20 frames a second, back after every shot) | Tested, during scans too, in the window before GPUI; the GPUI window draws it from the simulated scanner only |
 | Centering and calibrating through the live view, with every photo checked | Run on the real scanner (X-T5, 35mm negatives) |
 | The film's base measured at the calibration (blank frame, or a gap drawn on the live view) | Run on the real scanner (X-T5, 35mm negatives) |
 | Frame detection and centering | Run on the real scanner (X-T5, 35mm negatives, thin ones included, and 120 negatives); slides tested in a simulated scanner |
 | A full roll scanned end to end | Run end to end on a full roll (X-T5, 35mm negatives) |
 | 120 parts (film bed, frames, O-ring roller and its leaf springs) | Printed and tested: with 10×2 mm O-rings and their leaf springs the film advances and scans correctly. The first version did not work: the film ran into the locking pins, the roller slipped on it, and the windows hid the gaps between frames. The leaf springs for 2.5 mm O-rings are **not printed** |
-| The app | Run with the real camera and Arduino on Arch Linux and Windows 11: calibration, Check framing, scans, and on Windows the live view and negative conversion too |
-| Linux packages (`.deb`, AppImage) | Run with the scanner: the `.deb` on Debian 13 and Ubuntu, the AppImage on other Linux |
+| The app | Drawn with GPUI since #62. Run against the simulated scanner on Arch Linux (Wayland): calibration, scans with a pause, Check framing, and conversion of X-T5 RAW files. **Not yet run with the real camera and Arduino**; the window before it was, on Arch Linux and Windows 11 |
+| Linux packages (`.deb`, AppImage) | Built with cargo-packager on Debian 13: the `.deb` installs in a clean Debian 13 container, the AppImage opens on Arch Linux. Not yet run with the scanner |
 | macOS app | Written, **never run** |
-| Windows installer (gphoto2 included, the camera set up from the app) | Run on Windows 11 with the scanner (X-T5, Arduino Uno, 35mm negatives): installed, camera set up, calibration, live view, Check framing, scans and negative conversion |
+| Windows installer (gphoto2 included, the camera set up from the app) | Now made by cargo-packager: **never built or run**. The Tauri installer before it ran on Windows 11 with the scanner |
 | Install command on Linux (`install.sh`) | Run in containers (Debian 13, Arch Linux, Fedora): installs the `.deb`, or the AppImage with gphoto2, a menu entry and the serial port rule. Not yet run on a desktop with the scanner |
 | Install command on macOS (`install.sh`, building the app on the Mac) | Written, **never run** on a Mac (its steps run on Linux with stand-ins for the Mac's commands) |
 | Install command on Windows (`install.ps1`) | Written, **never run** on Windows (its download and release lookup run in PowerShell on Linux) |
