@@ -3,6 +3,7 @@
 use std::net::TcpListener;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
@@ -280,7 +281,7 @@ impl Rollscan {
             ),
         };
         window.open_dialog(cx, move |dialog, _, cx| {
-            let rows = keys.iter().map(|(keys, what)| {
+            let rows = keys.iter().enumerate().map(|(i, (keys, what))| {
                 h_flex()
                     .gap_4()
                     .py_1()
@@ -290,9 +291,13 @@ impl Rollscan {
                             .flex_none()
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_sm()
-                            .child(*keys),
+                            .child(SelectableText::new(("shortcut-keys", i), *keys)),
                     )
-                    .child(div().text_sm().child(*what))
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(SelectableText::new(("shortcut-what", i), *what)),
+                    )
             });
             dialog.title(title).w(px(560.)).child(
                 v_flex().children(rows).child(
@@ -300,7 +305,7 @@ impl Rollscan {
                         .pt_3()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child(hint),
+                        .child(SelectableText::new("shortcuts-hint", hint)),
                 ),
             )
         });
@@ -335,7 +340,11 @@ impl Rollscan {
             cx,
         )
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-        .child(div().text_color(cx.theme().muted_foreground).child(state))
+        .child(
+            div()
+                .text_color(cx.theme().muted_foreground)
+                .child(SelectableText::new("camera-state", state)),
+        )
     }
 
     fn scanner_chip(&self, cx: &App) -> impl IntoElement {
@@ -380,7 +389,11 @@ fn chip(id: &'static str, icon: IconName, name: &'static str, on: bool, cx: &App
         } else {
             theme.muted_foreground
         }))
-        .child(div().font_weight(FontWeight::MEDIUM).child(name))
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .child(SelectableText::new(name, name)),
+        )
 }
 
 impl Focusable for Rollscan {
@@ -410,7 +423,11 @@ impl Render for Rollscan {
                         ))))
                         .size(px(20.)),
                     )
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("Rollscan")),
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(SelectableText::new("app-name", "Rollscan")),
+                    ),
             )
             .child(
                 TabBar::new("mode")

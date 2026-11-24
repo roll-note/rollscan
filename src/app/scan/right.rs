@@ -1,6 +1,7 @@
 //! The right panel: the scan. How far it is, what is ready for it, Start or Stop, what
 //! the app is doing, and what it did.
 use gpui_kit::assets::IconName;
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
@@ -21,33 +22,42 @@ impl ScanView {
         let theme = cx.theme();
         let (now, of, full) = texts::counter(snap);
         let cal = texts::calibration_info(snap);
-        let ready = texts::ready_items(snap, &cal).map(|(ok, text)| {
-            h_flex()
-                .gap_2()
-                .items_start()
-                .text_sm()
-                .text_color(if ok {
-                    theme.muted_foreground
-                } else {
-                    theme.foreground
-                })
-                .child(
-                    Icon::new(if ok {
-                        IconName::Check
-                    } else {
-                        IconName::CircleAlert
-                    })
-                    .small()
-                    .mt_0p5()
-                    .flex_none()
-                    .text_color(if ok {
-                        theme.success
-                    } else {
-                        theme.warning
-                    }),
-                )
-                .child(div().flex_1().min_w_0().child(text))
-        });
+        let ready =
+            texts::ready_items(snap, &cal)
+                .into_iter()
+                .enumerate()
+                .map(|(i, (ok, text))| {
+                    h_flex()
+                        .gap_2()
+                        .items_start()
+                        .text_sm()
+                        .text_color(if ok {
+                            theme.muted_foreground
+                        } else {
+                            theme.foreground
+                        })
+                        .child(
+                            Icon::new(if ok {
+                                IconName::Check
+                            } else {
+                                IconName::CircleAlert
+                            })
+                            .small()
+                            .mt_0p5()
+                            .flex_none()
+                            .text_color(if ok {
+                                theme.success
+                            } else {
+                                theme.warning
+                            }),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(SelectableText::new(("ready", i), text)),
+                        )
+                });
 
         let note = self.note(snap).map(|(text, kind)| {
             let (icon, colour) = match kind {
@@ -72,7 +82,12 @@ impl ScanView {
                         .flex_none()
                         .text_color(colour),
                 )
-                .child(div().flex_1().min_w_0().child(text))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(SelectableText::new("note", text)),
+                )
         });
 
         let scanned = snap.scanned_negatives;
@@ -110,13 +125,15 @@ impl ScanView {
             .gap_1()
             .text_sm()
             .text_color(theme.muted_foreground)
-            .when(self.log.is_empty(), |log| log.child("Nothing yet."))
+            .when(self.log.is_empty(), |log| {
+                log.child(SelectableText::new("activity-none", "Nothing yet."))
+            })
             .children(self.log.iter().enumerate().map(|(i, line)| {
                 div()
                     .when(i + 1 == self.log.len(), |last| {
                         last.text_color(theme.foreground)
                     })
-                    .child(line.clone())
+                    .child(SelectableText::new(("activity", i), line.clone()))
             }));
 
         v_flex()
@@ -125,7 +142,11 @@ impl ScanView {
             .h_full()
             .p_4()
             .gap_4()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Scan"))
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(SelectableText::new("scan-title", "Scan")),
+            )
             .child(
                 v_flex()
                     .gap_2()
@@ -138,9 +159,13 @@ impl ScanView {
                                     .text_3xl()
                                     .font_family(theme.mono_font_family.clone())
                                     .text_color(theme.primary)
-                                    .child(now),
+                                    .child(SelectableText::new("counter-now", now)),
                             )
-                            .child(div().text_color(theme.muted_foreground).child(of)),
+                            .child(
+                                div()
+                                    .text_color(theme.muted_foreground)
+                                    .child(SelectableText::new("counter-of", of)),
+                            ),
                     )
                     .child(Progress::new("scan-progress").value(full * 100.0)),
             )
@@ -165,7 +190,7 @@ impl ScanView {
                     .border_color(theme.border)
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
-                    .child("Activity"),
+                    .child(SelectableText::new("activity-title", "Activity")),
             )
             .child(log)
     }

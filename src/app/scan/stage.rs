@@ -2,7 +2,7 @@
 //! covers it when needed (the empty state, the zoom, a paused scan), the calibration's
 //! first step, and the film's controls under it.
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
+use gpui_kit::base::{Selectable as _, SelectableText};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::empty::{
     Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyMediaVariant, EmptyTitle,
@@ -72,7 +72,7 @@ impl ScanView {
                                     .text_color(gpui_kit::white())
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_center()
-                                    .child(note),
+                                    .child(SelectableText::new("live-note", note)),
                             ),
                     )
                 },
@@ -97,7 +97,10 @@ impl ScanView {
                         .text_sm()
                         .text_center()
                         .text_color(cx.theme().muted_foreground)
-                        .child(self.live_status.clone().unwrap_or_default()),
+                        .child(SelectableText::new(
+                            "live-status",
+                            self.live_status.clone().unwrap_or_default(),
+                        )),
                 )
             })
             .when(shown, |stage| stage.child(legend(cx)))
@@ -267,8 +270,14 @@ impl ScanView {
                                     .with_variant(EmptyMediaVariant::Icon)
                                     .child(Icon::new(IconName::Film)),
                             )
-                            .title(EmptyTitle::new().child(title))
-                            .description(EmptyDescription::new().max_w(px(340.)).child(text)),
+                            .title(
+                                EmptyTitle::new().child(SelectableText::new("empty-title", title)),
+                            )
+                            .description(
+                                EmptyDescription::new()
+                                    .max_w(px(340.))
+                                    .child(SelectableText::new("empty-text", text)),
+                            ),
                     )
                     .when(set_up, |empty| {
                         empty.content(
@@ -359,8 +368,16 @@ impl ScanView {
                     .flex_1()
                     .min_w(px(220.))
                     .text_sm()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_color(theme.muted_foreground).child(text)),
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(SelectableText::new("pause-title", title)),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.muted_foreground)
+                            .child(SelectableText::new("pause-text", text)),
+                    ),
             )
             .child(
                 h_flex()
@@ -477,18 +494,24 @@ impl ScanView {
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(texts::base_title(step)),
+                    .child(SelectableText::new("base-title", texts::base_title(step))),
             )
             .child(
                 div()
                     .text_color(theme.muted_foreground)
-                    .child(texts::base_text(step, snap.live)),
+                    .child(SelectableText::new(
+                        "base-text",
+                        texts::base_text(step, snap.live),
+                    )),
             )
             .when(!asking, |step| {
                 step.child(
                     div()
                         .font_weight(FontWeight::MEDIUM)
-                        .child(texts::base_result(snap.measured_base)),
+                        .child(SelectableText::new(
+                            "base-result",
+                            texts::base_result(snap.measured_base),
+                        )),
                 )
             })
             .child(actions)
@@ -542,7 +565,7 @@ impl ScanView {
                         .px_1()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
-                        .child("mm"),
+                        .child(SelectableText::new("step-unit", "mm")),
                 )
                 .child(
                     arrow("step-forward", IconName::ChevronRight, Move::Step(1))
@@ -579,7 +602,12 @@ impl ScanView {
 
 /// What the marks on the picture mean.
 fn legend(cx: &App) -> impl IntoElement {
-    let key = |swatch: Div, text: &'static str| h_flex().gap_1().child(swatch).child(text);
+    let key = |swatch: Div, text: &'static str| {
+        h_flex()
+            .gap_1()
+            .child(swatch)
+            .child(SelectableText::new(text, text))
+    };
     let swatch = || div().w(px(14.)).rounded(px(2.));
     h_flex()
         .flex_wrap()

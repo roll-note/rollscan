@@ -1,7 +1,7 @@
 //! The left panel: what is being scanned (the film, the roll, where it goes), and the
 //! scanner's setup, folded away.
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
+use gpui_kit::base::{Selectable as _, SelectableText};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::collapsible::Collapsible;
 use gpui_kit::component::input::{Input, NumberInput};
@@ -15,9 +15,11 @@ use super::{Controls, ScanView, texts};
 
 /// A group of the panel, under its title.
 pub(super) fn group(title: &'static str) -> Div {
-    v_flex()
-        .gap_2()
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+    v_flex().gap_2().child(
+        div()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(SelectableText::new(title, title)),
+    )
 }
 
 /// What a control is, over it.
@@ -25,12 +27,12 @@ pub(super) fn field_label(text: impl IntoElement) -> Div {
     div().pt_1().text_sm().child(text)
 }
 
-/// A line of help, small and quiet.
-pub(super) fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
+/// A line of help, small and quiet; `id` tells it from the other lines of its group.
+pub(super) fn hint(id: &'static str, text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
-        .child(text.into())
+        .child(SelectableText::new(id, text))
 }
 
 /// Buttons of which one is picked: `options` are the value and what its button says;
@@ -81,7 +83,7 @@ impl ScanView {
         let film = v_flex()
             .gap_2()
             .child(segmented("film", "film", FILMS, &s.film, locked, cx))
-            .child(field_label("Frame size"))
+            .child(field_label(SelectableText::new("frame-size", "Frame size")))
             .child(
                 segmented(
                     "frame",
@@ -93,7 +95,7 @@ impl ScanView {
                 )
                 .flex_wrap(),
             )
-            .child(field_label("Film type"))
+            .child(field_label(SelectableText::new("film-type", "Film type")))
             .child(segmented(
                 "polarity",
                 "polarity",
@@ -106,17 +108,21 @@ impl ScanView {
         let muted = cx.theme().muted_foreground;
         let roll = v_flex()
             .gap_1()
-            .child(field_label("Name"))
+            .child(field_label(SelectableText::new("name", "Name")))
             .child(Input::new(&self.name).small().disabled(locked))
             .child(field_label(
                 h_flex()
                     .gap_1()
-                    .child("File name")
-                    .child(div().text_color(muted).child("(optional)")),
+                    .child(SelectableText::new("file-name", "File name"))
+                    .child(
+                        div()
+                            .text_color(muted)
+                            .child(SelectableText::new("optional", "(optional)")),
+                    ),
             ))
             .child(Input::new(&self.file_name).small().disabled(locked))
-            .child(hint(texts::file_example(s), cx))
-            .child(field_label("Saved in"))
+            .child(hint("file-example", texts::file_example(s), cx))
+            .child(field_label(SelectableText::new("saved-in", "Saved in")))
             .child(
                 h_flex()
                     .gap_1()
@@ -157,14 +163,17 @@ impl ScanView {
                         v_flex()
                             .flex_1()
                             .gap_1()
-                            .child(field_label("Frames"))
+                            .child(field_label(SelectableText::new("frames", "Frames")))
                             .child(NumberInput::new(&self.frames).small().disabled(locked)),
                     )
                     .child(
                         v_flex()
                             .flex_1()
                             .gap_1()
-                            .child(field_label("First number"))
+                            .child(field_label(SelectableText::new(
+                                "first-number",
+                                "First number",
+                            )))
                             .child(NumberInput::new(&self.start).small().disabled(locked)),
                     ),
             );
@@ -232,7 +241,7 @@ impl ScanView {
                     .text_sm()
                     .text_color(note_color)
                     .when(!cal.ok, |line| line.font_weight(FontWeight::MEDIUM))
-                    .child(cal.text.clone()),
+                    .child(SelectableText::new("calibration", cal.text.clone())),
             )
             .child(
                 Button::new("calibrate")
@@ -247,6 +256,7 @@ impl ScanView {
                     .on_click(cx.listener(|this, _, window, cx| this.calibrate(window, cx))),
             )
             .child(hint(
+                "calibrate-hint",
                 "Load a strip with a frame roughly centered first. Calibrate again after \
                  changing the lens, the camera height or the film format.",
                 cx,
@@ -262,6 +272,7 @@ impl ScanView {
                     ),
             )
             .child(hint(
+                "transport-test-hint",
                 "Works without the camera: the plate lifts twice and the film moves a little \
                  forward, then back.",
                 cx,
