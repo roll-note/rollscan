@@ -1,0 +1,871 @@
+//! Scan: what is being scanned and where it goes (left), the picture with the film's
+//! controls under it (middle), the scan itself and what it did (right).
+mod left;
+mod overlay;
+mod right;
+mod stage;
+mod texts;
+
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use gpui_kit::component::input::{InputEvent, InputState, NumberInputEvent, StepAction};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex};
+use gpui_kit::*;
+use serde_json::{Map, Value, json};
+
+use super::picture::Zoom;
+use super::pixels::{self, Picture};
+use super::status::{Happened, Snapshot, Status};
+use super::{Backend, prefs, pump};
+use crate::session::{Area, Refused};
+use crate::settings::expand_user;
+use overlay::Found;
+use texts::BaseStep;
+
+actions!(
+    scan,
+    [
+        Back,
+        Forward,
+        FrameBack,
+        FrameForward,
+        LongerStep,
+        ShorterStep,
+        ZoomIn,
+        ZoomOut,
+        ZoomFit,
+        StartScan,
+        StopScan,
+        ShootFrame,
+        CheckFraming,
+        Refresh
+    ]
+);
+
+const CONTEXT: &str = "Scan";
+
+pub fn init(cx: &mut App) {
+    let keys = Some("Scan && !Input");
+    // the last of an action's keys is the one its tooltip shows
+    cx.bind_keys([
+        KeyBinding::new("left", Back, keys),
+        KeyBinding::new("right", Forward, keys),
+        KeyBinding::new("shift-left", FrameBack, keys),
+        KeyBinding::new("shift-right", FrameForward, keys),
+        KeyBinding::new("up", LongerStep, keys),
+        KeyBinding::new("down", ShorterStep, keys),
+        KeyBinding::new("=", ZoomIn, keys),
+        KeyBinding::new("shift-=", ZoomIn, keys),
+        KeyBinding::new("+", ZoomIn, keys),
+        KeyBinding::new("-", ZoomOut, keys),
+        KeyBinding::new("0", ZoomFit, keys),
+        KeyBinding::new("shift-s", StartScan, keys),
+        KeyBinding::new("s", StartScan, keys),
+        KeyBinding::new("escape", StopScan, keys),
+        KeyBinding::new("enter", ShootFrame, keys),
+        KeyBinding::new("shift-f", CheckFraming, keys),
+        KeyBinding::new("f", CheckFraming, keys),
+        KeyBinding::new("shift-r", Refresh, keys),
+        KeyBinding::new("r", Refresh, keys),
+    ]);
+}
+
+/// The Shortcuts dialog's list while Scan is shown: keys, what they do.
+pub const SHORTCUTS: &[(&str, &str)] = &[
+    ("← →", "Move the film back or forward by the chosen length"),
+    ("↑ ↓", "Choose a longer or shorter length"),
+    ("Shift + ← →", "Move the film by one frame"),
+    ("+ -", "Zoom in or out of the picture"),
+    ("0", "Show the whole picture"),
+    ("S", "Start the scan"),
+    ("Esc", "Stop the scan"),
+    ("Enter", "Shoot the frame a paused scan is waiting for"),
+    ("F", "Check the framing (cameras without a live view)"),
+    ("R", "Refresh: look for the camera and the scanner again"),
+    ("?", "Show this list"),
+];
+pub const SHORTCUTS_HINT: &str = "Shortcuts wait while you type in a field. On the picture, the \
+                                  mouse wheel zooms and dragging moves it.";
+
+pub enum ScanEvent {
+    /// Show Convert, with the RAW files of this scan.
+    OpenConvert,
+}
+
+/// What can be done now, as the buttons show it (hidden, greyed) and the keys follow it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Controls {
+    /// The settings can't change: a scan is under way.
+    locked: bool,
+    move_film: bool,
+    transport_test: bool,
+    calibrate: bool,
+    /// Check framing: cameras without a live view (the live view already shows it).
+    test_shot_shown: bool,
+    test_shot: bool,
+    /// Start scan, or Stop scan in its place while a scan runs.
+    scan_shown: bool,
+    scan: bool,
+    refresh: bool,
+}
+
+impl Controls {
+    fn of(snap: &Snapshot) -> Controls {
+        let busy = texts::busy(snap);
+        let scanning = texts::scanning(snap);
+        let need = |camera: bool| {
+            snap.arduino.is_some() && !(camera && snap.camera.is_none()) && !busy && !scanning
+        };
+        Controls {
+            locked: scanning,
+            move_film: snap.arduino.is_some() && !busy,
+            transport_test: need(false),
+            calibrate: need(true),
+            test_shot_shown: !snap.live,
+            test_shot: need(true),
+            scan_shown: !scanning,
+            scan: need(true) && snap.calibration.is_some(),
+            refresh: snap.idle(),
+        }
+    }
+}
+
+/// How a press of the film's buttons moves it.
+#[derive(Clone, Copy)]
+enum Move {
+    /// The chosen length, back (-1) or forward (1).
+    Step(i64),
+    /// A frame, back or forward.
+    Frame(i64),
+}
+
+/// A press on the picture, while the button is held.
+#[derive(Clone, Copy)]
+enum Drag {
+    /// Moving the zoomed picture: where the pointer was.
+    Pan(Point<Pixels>),
+    /// Drawing a rectangle on the live view: where it started, in the detector's pixels.
+    Draw((usize, usize)),
+}
+
+/// A frame of the live view, as the live view's thread hands it over.
+struct LiveFrame {
+    frame: Option<(Picture, Option<Found>)>,
+    state: &'static str,
+    reason: Option<String>,
+}
+
+/// The settings typed in a field rather than picked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Name,
+    FileName,
+    OutDir,
+    Frames,
+    Start,
+}
+
+pub struct ScanView {
+    backend: Backend,
+    status: Entity<Status>,
+    focus_handle: FocusHandle,
+    name: Entity<InputState>,
+    file_name: Entity<InputState>,
+    out_dir: Entity<InputState>,
+    frames: Entity<InputState>,
+    start: Entity<InputState>,
+    /// Setup unfolded; `setup_touched` once the user folded or unfolded it, after which
+    /// it stays as they left it.
+    setup_open: bool,
+    setup_touched: bool,
+    step_mm: f64,
+    /// One move at a time: a key held down doesn't queue them up.
+    moving: bool,
+    setting_up_camera: bool,
+    /// The picture shown: the live view's newest frame, or the latest still.
+    picture: Option<Picture>,
+    /// The picture is the live view's (not a still).
+    showing_live: bool,
+    /// Tells the live view's thread to start again from the newest frame: frames handed
+    /// over before the window knew of the live view were not shown.
+    live_from_newest: Arc<AtomicBool>,
+    /// The still shown, by the session's `image_version`.
+    still_version: u64,
+    /// What was found in the live view's frame shown.
+    found: Option<Found>,
+    /// The live view shows no new frames: why, over the picture.
+    live_note: Option<String>,
+    /// Where the frame is, under the picture.
+    live_status: Option<String>,
+    zoom: Zoom,
+    /// Where the picture was drawn last: zooming and pointing are worked out in it.
+    place: Rc<Cell<Bounds<Pixels>>>,
+    drag: Option<Drag>,
+    base_step: Option<BaseStep>,
+    /// The rectangle drawn on the live view, in the detector's pixels.
+    picked: Option<Area>,
+    log: Vec<SharedString>,
+    log_scroll: ScrollHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<ScanEvent> for ScanView {}
+
+impl ScanView {
+    pub fn new(
+        backend: Backend,
+        status: Entity<Status>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let field =
+            |window: &mut Window, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx));
+        let name = field(window, cx);
+        let file_name = field(window, cx);
+        let out_dir = field(window, cx);
+        let frames = field(window, cx);
+        let start = field(window, cx);
+
+        let mut subscriptions = vec![
+            cx.observe_in(&status, window, |this, _, window, cx| {
+                this.follow(window, cx)
+            }),
+            cx.subscribe(&status, |this, _, happened: &Happened, cx| {
+                if let Happened::Log(text) = happened {
+                    this.log.push(texts::log_line(text).into());
+                    this.log_scroll.scroll_to_bottom();
+                    cx.notify();
+                }
+            }),
+        ];
+        for (state, which) in [
+            (&name, Field::Name),
+            (&file_name, Field::FileName),
+            (&out_dir, Field::OutDir),
+            (&frames, Field::Frames),
+            (&start, Field::Start),
+        ] {
+            // saved when done with, as a form's field is: on leaving it or on Enter
+            subscriptions.push(cx.subscribe_in(
+                state,
+                window,
+                move |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.save_field(which, window, cx);
+                    }
+                },
+            ));
+        }
+        for (state, which) in [(&frames, Field::Frames), (&start, Field::Start)] {
+            subscriptions.push(cx.subscribe_in(
+                state,
+                window,
+                move |this, _, NumberInputEvent::Step(action): &NumberInputEvent, window, cx| {
+                    this.step_number(which, *action, window, cx);
+                },
+            ));
+        }
+
+        // The live view, for as long as the camera has one: the frame after the last one
+        // shown, waited for, read, handed over; again.
+        let session = backend.session.clone();
+        let live_from_newest = Arc::new(AtomicBool::new(false));
+        let from_newest = live_from_newest.clone();
+        let mut seq = 0;
+        let mut rest = Duration::ZERO;
+        pump(
+            window,
+            cx,
+            move || {
+                std::thread::sleep(std::mem::take(&mut rest));
+                if from_newest.swap(false, Ordering::Relaxed) {
+                    seq = 0;
+                }
+                let Ok(shot) = session.live_frame(seq, Duration::from_secs(2)) else {
+                    rest = Duration::from_secs(1); // no live view: the snapshot says so
+                    return None;
+                };
+                // no frames are coming: don't ask over and over
+                rest = match shot.state {
+                    "down" => Duration::from_secs(1),
+                    "paused" => Duration::from_millis(200),
+                    _ => Duration::ZERO,
+                };
+                let frame = shot.frame.and_then(|(n, jpeg, found)| {
+                    seq = n;
+                    let picture = Picture::from_jpeg(&jpeg).ok()?;
+                    Some((picture, serde_json::from_value(found).ok()))
+                });
+                Some(LiveFrame {
+                    frame,
+                    state: shot.state,
+                    reason: shot.reason,
+                })
+            },
+            |this: &mut ScanView, live, window, cx| {
+                this.show_live(live, window, cx);
+                true
+            },
+        );
+
+        let step_mm = prefs::get("step")
+            .and_then(|step| step.as_f64())
+            .filter(|step| texts::STEPS_MM.contains(step))
+            .unwrap_or(texts::DEFAULT_STEP_MM);
+        let mut view = ScanView {
+            backend,
+            status,
+            focus_handle: cx.focus_handle(),
+            name,
+            file_name,
+            out_dir,
+            frames,
+            start,
+            setup_open: false,
+            setup_touched: false,
+            step_mm,
+            moving: false,
+            setting_up_camera: false,
+            picture: None,
+            showing_live: false,
+            live_from_newest,
+            still_version: 0,
+            found: None,
+            live_note: None,
+            live_status: None,
+            zoom: Zoom::FIT,
+            place: Rc::default(),
+            drag: None,
+            base_step: None,
+            picked: None,
+            log: Vec::new(),
+            log_scroll: ScrollHandle::new(),
+            _subscriptions: subscriptions,
+        };
+        view.follow(window, cx);
+        view
+    }
+
+    fn snap<'a>(&self, cx: &'a App) -> &'a Snapshot {
+        self.status.read(cx).snap()
+    }
+
+    /// The session changed: the fields, the picture and the steps follow it.
+    fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let snap = self.snap(cx).clone();
+        self.sync_fields(&snap, window, cx);
+        if self.base_step == Some(BaseStep::Base) && snap.measured_base.is_some() {
+            self.base_step = Some(BaseStep::Frame);
+        }
+        if snap.live != self.showing_live {
+            // the live view came or went: what was shown is not what will be
+            self.showing_live = snap.live;
+            self.live_from_newest.store(true, Ordering::Relaxed);
+            pixels::replace(&mut self.picture, None, window);
+            self.still_version = 0;
+            self.found = None;
+            self.live_note = None;
+            self.live_status = None;
+            self.zoom = Zoom::FIT;
+            self.drag = None;
+        }
+        if !snap.live && snap.image_version != 0 && snap.image_version != self.still_version {
+            self.load_still(snap.image_version, window, cx);
+        }
+        if !texts::calibration_info(&snap).ok && !self.setup_touched {
+            self.setup_open = true;
+        }
+        window.set_window_title(&texts::window_title(&snap));
+        cx.notify();
+    }
+
+    /// The settings as saved, in the fields not being typed in.
+    fn sync_fields(&mut self, snap: &Snapshot, window: &mut Window, cx: &mut Context<Self>) {
+        let s = &snap.settings;
+        for (state, wanted) in [
+            (&self.name, s.name.clone()),
+            (&self.file_name, s.file_name.clone()),
+            (&self.out_dir, s.out_dir.clone()),
+            (&self.frames, s.frames.to_string()),
+            (&self.start, s.start.to_string()),
+        ] {
+            state.update(cx, |state, cx| {
+                if !state.focus_handle(cx).is_focused(window) && state.value() != wanted {
+                    state.set_value(wanted, window, cx);
+                }
+            });
+        }
+        // left empty, the files are named after the roll
+        let roll = s.name.clone();
+        self.file_name
+            .update(cx, |state, cx| state.set_placeholder(roll, window, cx));
+    }
+
+    /// Runs `work` on the session off the window's thread; then says what went wrong, if
+    /// something did, reads the session again, and hands the answer to `then`.
+    fn act<T: Send + 'static>(
+        &mut self,
+        work: impl FnOnce(&Backend) -> Result<T, Refused> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Option<T>, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        let task = self.backend.run(cx, work);
+        cx.spawn_in(window, async move |this, cx| {
+            let done = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let answer = match done {
+                    Ok(answer) => Some(answer),
+                    Err(e) => {
+                        window.push_notification(Notification::error(e), cx);
+                        None
+                    }
+                };
+                this.status.update(cx, |status, cx| status.reload(cx));
+                then(this, answer, window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Asks the session something, with nothing to do after but show it.
+    fn ask(
+        &mut self,
+        work: impl FnOnce(&Backend) -> Result<(), Refused> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.act(work, window, cx, |_, _, _, _| {});
+    }
+
+    fn save(&mut self, changes: Value, window: &mut Window, cx: &mut Context<Self>) {
+        let Value::Object(changes) = changes else {
+            unreachable!("settings are changed by name")
+        };
+        self.ask(
+            move |backend| backend.session.update_settings(changes),
+            window,
+            cx,
+        );
+    }
+
+    /// A field done with: saved if it says something else than the settings.
+    fn save_field(&mut self, which: Field, window: &mut Window, cx: &mut Context<Self>) {
+        let s = self.snap(cx).settings.clone();
+        let (key, value, saved) = match which {
+            Field::Name => ("name", json!(self.name.read(cx).value()), json!(s.name)),
+            Field::FileName => (
+                "file_name",
+                json!(self.file_name.read(cx).value().trim()),
+                json!(s.file_name),
+            ),
+            Field::OutDir => (
+                "out_dir",
+                json!(self.out_dir.read(cx).value()),
+                json!(s.out_dir),
+            ),
+            Field::Frames => (
+                "frames",
+                number(&self.frames.read(cx).value()),
+                json!(s.frames),
+            ),
+            Field::Start => (
+                "start",
+                number(&self.start.read(cx).value()),
+                json!(s.start),
+            ),
+        };
+        if value != saved {
+            let mut changes = Map::new();
+            changes.insert(key.into(), value);
+            self.save(Value::Object(changes), window, cx);
+        }
+    }
+
+    /// The arrows of Frames or First number: one more or one less, saved at once.
+    fn step_number(
+        &mut self,
+        which: Field,
+        action: StepAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (state, max) = match which {
+            Field::Frames => (self.frames.clone(), 99),
+            _ => (self.start.clone(), u32::MAX as i64),
+        };
+        let now = state.read(cx).value().trim().parse::<i64>().unwrap_or(1);
+        let next = match action {
+            StepAction::Increment => now + 1,
+            StepAction::Decrement => now - 1,
+        }
+        .clamp(1, max);
+        state.update(cx, |state, cx| {
+            state.set_value(next.to_string(), window, cx)
+        });
+        self.save_field(which, window, cx);
+    }
+
+    fn open_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.act(
+            |backend| {
+                let out = expand_user(&backend.session.store.load().out_dir);
+                std::fs::create_dir_all(&out).map_err(crate::Error::Io)?;
+                Ok(out)
+            },
+            window,
+            cx,
+            |_, out: Option<PathBuf>, _, cx| {
+                if let Some(out) = out {
+                    cx.open_with_system(&out);
+                }
+            },
+        );
+    }
+
+    /// The folder the scans go to, picked in the system's own dialog.
+    fn pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Save scans here".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update_in(cx, |this, window, cx| match picked {
+                Ok(Ok(Some(paths))) => {
+                    if let Some(folder) = paths.first() {
+                        let folder = folder.to_string_lossy().into_owned();
+                        this.save(json!({ "out_dir": folder }), window, cx);
+                    }
+                }
+                Ok(Err(e)) => window.push_notification(
+                    Notification::error(format!(
+                        "Can't open the folder picker: {e}. Type the folder's path instead."
+                    )),
+                    cx,
+                ),
+                Ok(Ok(None)) | Err(_) => {} // put away without a folder
+            });
+        })
+        .detach();
+    }
+
+    fn pick_step(&mut self, mm: f64, cx: &mut Context<Self>) {
+        self.step_mm = mm;
+        prefs::set("step", json!(mm));
+        cx.notify();
+    }
+
+    fn move_film(&mut self, how: Move, window: &mut Window, cx: &mut Context<Self>) {
+        if self.moving || !Controls::of(self.snap(cx)).move_film {
+            return;
+        }
+        self.moving = true;
+        let mm = self.step_mm;
+        self.act(
+            move |backend| match how {
+                Move::Step(direction) => backend.session.move_film_mm(mm, direction),
+                Move::Frame(direction) => backend.session.move_film("frame", direction),
+            },
+            window,
+            cx,
+            |this, _, _, _| this.moving = false,
+        );
+    }
+
+    fn start(&mut self, operation: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask(move |backend| backend.session.start(operation), window, cx);
+    }
+
+    /// Calibrate starts with the film's base: what was measured for another film is
+    /// forgotten.
+    fn calibrate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.act(
+            |backend| backend.session.forget_film_base(),
+            window,
+            cx,
+            |this, done, _, _| {
+                if done.is_some() {
+                    this.base_step = Some(BaseStep::Base);
+                    this.picked = None;
+                }
+            },
+        );
+    }
+
+    fn close_base_step(&mut self) {
+        self.base_step = None;
+        self.picked = None;
+        if matches!(self.drag, Some(Drag::Draw(_))) {
+            self.drag = None;
+        }
+    }
+
+    /// Start scan: asked first when the calibration was made for another format.
+    fn scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let snap = self.snap(cx);
+        if !Controls::of(snap).scan_shown || !Controls::of(snap).scan {
+            return;
+        }
+        let other = snap
+            .calibration
+            .as_ref()
+            .filter(|cal| cal.matches_selection == Some(false));
+        let Some(cal) = other else {
+            return self.start_scan(window, cx);
+        };
+        let text = format!(
+            "The scanner is calibrated for {}, but you picked {}. Frames may not center well.\n\n\
+             To fix it, cancel, then Calibrate again in Setup.",
+            texts::format_name(cal.format.as_deref().unwrap_or_default()),
+            texts::format_name(&snap.settings.format()),
+        );
+        let view = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let view = view.clone();
+            alert
+                .title("Scan with another format's calibration?")
+                .description(text.clone())
+                .ok_text("Scan anyway")
+                .show_cancel(true)
+                .on_ok(move |_, window, cx| {
+                    let _ = view.update(cx, |this, cx| this.start_scan(window, cx));
+                    true
+                })
+        });
+    }
+
+    fn start_scan(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.act(
+            |backend| backend.session.start("scan"),
+            window,
+            cx,
+            |this, started, _, _| {
+                if started.is_some() {
+                    this.log.clear();
+                }
+            },
+        );
+    }
+
+    fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if texts::scanning(self.snap(cx)) {
+            self.ask(|backend| backend.session.stop(), window, cx);
+        }
+    }
+
+    fn shoot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.snap(cx).waiting.is_some() {
+            self.ask(|backend| backend.session.shoot(), window, cx);
+        }
+    }
+
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if Controls::of(self.snap(cx)).refresh {
+            self.ask(|backend| backend.session.refresh(), window, cx);
+        }
+    }
+
+    fn set_up_camera(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.setting_up_camera = true;
+        self.act(
+            |backend| backend.session.set_up_camera(),
+            window,
+            cx,
+            |this, _, _, _| this.setting_up_camera = false,
+        );
+    }
+
+    /// The latest picture checked, for cameras without a live view.
+    fn load_still(&mut self, version: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.still_version = version;
+        let read = self.backend.run(cx, |backend| {
+            Ok(backend
+                .session
+                .latest_jpeg()
+                .and_then(|jpeg| Picture::from_jpeg(&jpeg).ok()))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Some(still)) = read.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if !this.showing_live && this.still_version == version {
+                    pixels::replace(&mut this.picture, Some(still), window);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn show_live(&mut self, live: LiveFrame, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.showing_live {
+            return; // a frame from before the live view went
+        }
+        if let Some((picture, found)) = live.frame {
+            pixels::replace(&mut self.picture, Some(picture), window);
+            if let Some(found) = &found {
+                self.live_status = Some(texts::live_text(found));
+            }
+            self.found = found;
+        }
+        self.live_note = texts::live_note(live.state, live.reason.as_deref());
+        cx.notify();
+    }
+
+    /// A rectangle is being drawn on the live view: dragging draws, it doesn't move the
+    /// picture.
+    fn drawing(&self, cx: &App) -> bool {
+        self.base_step == Some(BaseStep::Base) && self.snap(cx).live
+    }
+
+    fn zoom_by(&mut self, how: fn(&mut Zoom, Bounds<Pixels>), cx: &mut Context<Self>) {
+        if self.picture.is_some() {
+            how(&mut self.zoom, self.place.get());
+            cx.notify();
+        }
+    }
+}
+
+/// A number typed in a field, for the settings: what isn't one is refused by them.
+fn number(text: &str) -> Value {
+    match text.trim().parse::<i64>() {
+        Ok(n) => json!(n),
+        Err(_) => json!(text),
+    }
+}
+
+impl Focusable for ScanView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for ScanView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let snap = self.snap(cx).clone();
+        let controls = Controls::of(&snap);
+        h_flex()
+            .id("scan")
+            .key_context(CONTEXT)
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .items_stretch()
+            .on_action(
+                cx.listener(|this, _: &Back, window, cx| {
+                    this.move_film(Move::Step(-1), window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &Forward, window, cx| {
+                this.move_film(Move::Step(1), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FrameBack, window, cx| {
+                this.move_film(Move::Frame(-1), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &FrameForward, window, cx| {
+                this.move_film(Move::Frame(1), window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &LongerStep, _, cx| {
+                if let Some(mm) = texts::next_step(this.step_mm, true) {
+                    this.pick_step(mm, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ShorterStep, _, cx| {
+                if let Some(mm) = texts::next_step(this.step_mm, false) {
+                    this.pick_step(mm, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_by(Zoom::zoom_in, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_by(Zoom::zoom_out, cx)))
+            .on_action(cx.listener(|this, _: &ZoomFit, _, cx| {
+                this.zoom_by(|zoom, place| zoom.to(1.0, None, place), cx)
+            }))
+            .on_action(cx.listener(|this, _: &StartScan, window, cx| this.scan(window, cx)))
+            .on_action(cx.listener(|this, _: &StopScan, window, cx| this.stop(window, cx)))
+            .on_action(cx.listener(|this, _: &ShootFrame, window, cx| this.shoot(window, cx)))
+            .on_action(cx.listener(|this, _: &CheckFraming, window, cx| {
+                let controls = Controls::of(this.snap(cx));
+                if controls.test_shot_shown && controls.test_shot {
+                    this.start("test_shot", window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &Refresh, window, cx| this.refresh(window, cx)))
+            .child(self.render_left(&snap, controls, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .border_x_1()
+                    .border_color(cx.theme().border)
+                    .child(self.render_stage(&snap, controls, window, cx)),
+            )
+            .child(self.render_right(&snap, controls, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{Controls, Snapshot, number};
+    use crate::settings::Settings;
+
+    fn snap(state: &str, camera: bool, calibrated: bool, live: bool) -> Snapshot {
+        serde_json::from_value(json!({
+            "state": state,
+            "message": "",
+            "camera": camera.then_some("X-T5"),
+            "cameras_to_set_up": [],
+            "arduino": "/dev/ttyACM0",
+            "ports": [],
+            "settings": serde_json::to_value(Settings::default()).unwrap(),
+            "calibration": calibrated.then(|| json!({
+                "format": "35mm", "date": "2026-11-03T21:14:00Z", "matches_selection": true,
+                "matches_camera": true, "matches_film": true, "film_base": null,
+            })),
+            "progress": null,
+            "scanned_negatives": 0,
+            "image_version": 0,
+            "live": live,
+            "waiting": null,
+            "measured_base": null,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_scan_needs_the_camera_and_a_calibration_and_the_film_moves_while_it_waits() {
+        let ready = Controls::of(&snap("idle", true, true, true));
+        assert!(ready.scan && ready.calibrate && ready.move_film && ready.scan_shown);
+        assert!(
+            !ready.test_shot_shown,
+            "the live view already shows the framing"
+        );
+        let uncalibrated = Controls::of(&snap("idle", true, false, false));
+        assert!(!uncalibrated.scan && uncalibrated.calibrate && uncalibrated.test_shot_shown);
+        let no_camera = Controls::of(&snap("idle", false, true, false));
+        assert!(!no_camera.scan && !no_camera.test_shot && no_camera.transport_test);
+        let waiting = Controls::of(&snap("waiting_for_user", true, true, true));
+        assert!(waiting.move_film && waiting.locked && !waiting.scan_shown);
+        assert!(!waiting.calibrate && !waiting.refresh);
+        let moving = Controls::of(&snap("moving", true, true, true));
+        assert!(!moving.move_film && !moving.locked && !moving.scan);
+        assert!(Controls::of(&snap("error", true, true, true)).refresh);
+    }
+
+    #[test]
+    fn a_number_that_isnt_one_is_left_for_the_settings_to_refuse() {
+        assert_eq!(number(" 12 "), json!(12));
+        assert_eq!(number("twelve"), json!("twelve"));
+    }
+}

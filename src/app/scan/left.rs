@@ -1,0 +1,277 @@
+//! The left panel: what is being scanned (the film, the roll, where it goes), and the
+//! scanner's setup, folded away.
+use gpui_kit::assets::IconName;
+use gpui_kit::base::Selectable as _;
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::collapsible::Collapsible;
+use gpui_kit::component::input::{Input, NumberInput};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use super::super::status::Snapshot;
+use super::{Controls, ScanView, texts};
+
+/// A group of the panel, under its title.
+pub(super) fn group(title: &'static str) -> Div {
+    v_flex()
+        .gap_2()
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+}
+
+/// What a control is, over it.
+pub(super) fn field_label(text: impl IntoElement) -> Div {
+    div().pt_1().text_sm().child(text)
+}
+
+/// A line of help, small and quiet.
+pub(super) fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_xs()
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
+}
+
+/// Buttons of which one is picked: `options` are the value and what its button says;
+/// `key` is the setting saved when another is picked.
+fn segmented(
+    id: &'static str,
+    key: &'static str,
+    options: &'static [(&'static str, &'static str)],
+    selected: &str,
+    locked: bool,
+    cx: &Context<ScanView>,
+) -> ButtonGroup {
+    let current = selected.to_string();
+    ButtonGroup::new(id)
+        .outline()
+        .small()
+        .disabled(locked)
+        .children(options.iter().map(|&(value, label)| {
+            Button::new(SharedString::from(format!("{id}-{value}")))
+                .label(label)
+                .selected(value == selected)
+        }))
+        .on_click(cx.listener(move |this, picked: &Vec<usize>, window, cx| {
+            let Some(&(value, _)) = picked.first().and_then(|&i| options.get(i)) else {
+                return;
+            };
+            if value != current {
+                let mut changes = serde_json::Map::new();
+                changes.insert(key.into(), json!(value));
+                this.save(Value::Object(changes), window, cx);
+            }
+        }))
+}
+
+const FILMS: &[(&str, &str)] = &[("35mm", "35mm"), ("120", "120")];
+const POLARITIES: &[(&str, &str)] = &[("negative", "Negative"), ("positive", "Slide")];
+
+impl ScanView {
+    pub(super) fn render_left(
+        &self,
+        snap: &Snapshot,
+        controls: Controls,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let s = &snap.settings;
+        let locked = controls.locked;
+        let polarity = json!(s.polarity);
+        let film = v_flex()
+            .gap_2()
+            .child(segmented("film", "film", FILMS, &s.film, locked, cx))
+            .child(field_label("Frame size"))
+            .child(
+                segmented(
+                    "frame",
+                    "frame",
+                    texts::frames_of(&s.film),
+                    &s.frame,
+                    locked,
+                    cx,
+                )
+                .flex_wrap(),
+            )
+            .child(field_label("Film type"))
+            .child(segmented(
+                "polarity",
+                "polarity",
+                POLARITIES,
+                polarity.as_str().unwrap_or_default(),
+                locked,
+                cx,
+            ));
+
+        let muted = cx.theme().muted_foreground;
+        let roll = v_flex()
+            .gap_1()
+            .child(field_label("Name"))
+            .child(Input::new(&self.name).small().disabled(locked))
+            .child(field_label(
+                h_flex()
+                    .gap_1()
+                    .child("File name")
+                    .child(div().text_color(muted).child("(optional)")),
+            ))
+            .child(Input::new(&self.file_name).small().disabled(locked))
+            .child(hint(texts::file_example(s), cx))
+            .child(field_label("Saved in"))
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.out_dir).small().disabled(locked)),
+                    )
+                    .child(
+                        Button::new("browse")
+                            .small()
+                            .outline()
+                            .icon(IconName::Folder)
+                            .label("Change")
+                            .tooltip("Pick the folder the scans go to")
+                            .disabled(locked)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.pick_folder(window, cx)),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex().child(
+                    Button::new("open-folder")
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::ExternalLink)
+                        .label("Show scans in the file manager")
+                        .disabled(locked)
+                        .on_click(cx.listener(|this, _, window, cx| this.open_folder(window, cx))),
+                ),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .gap_1()
+                            .child(field_label("Frames"))
+                            .child(NumberInput::new(&self.frames).small().disabled(locked)),
+                    )
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .gap_1()
+                            .child(field_label("First number"))
+                            .child(NumberInput::new(&self.start).small().disabled(locked)),
+                    ),
+            );
+
+        v_flex()
+            .id("scan-settings")
+            .w(px(300.))
+            .flex_none()
+            .h_full()
+            .overflow_y_scroll()
+            .p_4()
+            .gap_6()
+            .child(group("Film").child(film))
+            .child(group("Roll").child(roll))
+            .child(self.render_setup(snap, controls, cx))
+    }
+
+    fn render_setup(
+        &self,
+        snap: &Snapshot,
+        controls: Controls,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = cx.theme();
+        let cal = texts::calibration_info(snap);
+        let note_color = if cal.ok {
+            theme.muted_foreground
+        } else {
+            theme.warning
+        };
+        let open = self.setup_open;
+        let summary = h_flex()
+            .id("setup-summary")
+            .gap_2()
+            .py_1()
+            .cursor_pointer()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child("Setup"))
+            .child(
+                div()
+                    .flex_1()
+                    .text_right()
+                    .text_sm()
+                    .text_color(note_color)
+                    .child(cal.short.clone()),
+            )
+            .child(
+                Icon::new(if open {
+                    IconName::ChevronUp
+                } else {
+                    IconName::ChevronDown
+                })
+                .small()
+                .text_color(theme.muted_foreground),
+            )
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.setup_open = !this.setup_open;
+                this.setup_touched = true;
+                cx.notify();
+            }));
+        let body = v_flex()
+            .gap_2()
+            .pt_1()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(note_color)
+                    .when(!cal.ok, |line| line.font_weight(FontWeight::MEDIUM))
+                    .child(cal.text.clone()),
+            )
+            .child(
+                Button::new("calibrate")
+                    .w_full()
+                    .outline()
+                    .label(if snap.calibration.is_some() {
+                        "Calibrate again"
+                    } else {
+                        "Calibrate"
+                    })
+                    .disabled(!controls.calibrate)
+                    .on_click(cx.listener(|this, _, window, cx| this.calibrate(window, cx))),
+            )
+            .child(hint(
+                "Load a strip with a frame roughly centered first. Calibrate again after \
+                 changing the lens, the camera height or the film format.",
+                cx,
+            ))
+            .child(
+                Button::new("transport-test")
+                    .w_full()
+                    .outline()
+                    .label("Test motor & servo")
+                    .disabled(!controls.transport_test)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.start("transport_test", window, cx)),
+                    ),
+            )
+            .child(hint(
+                "Works without the camera: the plate lifts twice and the film moves a little \
+                 forward, then back.",
+                cx,
+            ));
+        Collapsible::new()
+            .open(open)
+            .pt_3()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(summary)
+            .content(body)
+    }
+}

@@ -35,16 +35,31 @@ impl Picture {
         Picture::from_bgra(w, h, bgra)
     }
 
-    /// A JPEG file's content, as the camera's live view and the shots checked send them.
+    /// A JPEG file's content, as the camera's live view and the shots checked send them:
+    /// in colour, or grey (the simulated scanner's).
     pub fn from_jpeg(jpeg: &[u8]) -> Result<Picture, String> {
-        let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::BGRA);
-        let mut decoder = JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
-        let bgra = decoder
-            .decode()
-            .map_err(|e| format!("unreadable picture: {e:?}"))?;
+        let unreadable = |e| format!("unreadable picture: {e:?}");
+        let decoder = |out| {
+            let options = DecoderOptions::default().jpeg_set_out_colorspace(out);
+            JpegDecoder::new_with_options(ZCursor::new(jpeg), options)
+        };
+        let mut decoder_bgra = decoder(ColorSpace::BGRA);
+        decoder_bgra.decode_headers().map_err(unreadable)?;
+        let grey = decoder_bgra.input_colorspace() == Some(ColorSpace::Luma);
+        let mut decoder = if grey {
+            decoder(ColorSpace::Luma)
+        } else {
+            decoder_bgra
+        };
+        let decoded = decoder.decode().map_err(unreadable)?;
         let (w, h) = decoder
             .dimensions()
             .ok_or_else(|| "unreadable picture: no size".to_string())?;
+        let bgra = if grey {
+            decoded.iter().flat_map(|&v| [v, v, v, 255]).collect()
+        } else {
+            decoded
+        };
         Ok(Picture::from_bgra(w as u32, h as u32, bgra))
     }
 }
@@ -77,6 +92,23 @@ mod tests {
         };
         assert!(r > 200 && g < 40 && b < 40 && a == 255, "{b} {g} {r} {a}");
         assert!(Picture::from_jpeg(b"not a picture").is_err());
+    }
+
+    #[test]
+    fn a_grey_jpeg_comes_out_grey() {
+        let mut jpeg = Vec::new();
+        jpeg_encoder::Encoder::new(&mut jpeg, 95)
+            .encode(&[128u8; 8 * 4], 8, 4, jpeg_encoder::ColorType::Luma)
+            .unwrap();
+        let picture = Picture::from_jpeg(&jpeg).unwrap();
+        assert_eq!((picture.w, picture.h), (8, 4));
+        let [b, g, r, a] = picture.image.as_bytes(0).unwrap()[..4] else {
+            unreachable!()
+        };
+        assert!(
+            b == g && g == r && r.abs_diff(128) < 4 && a == 255,
+            "{b} {g} {r} {a}"
+        );
     }
 
     #[test]
