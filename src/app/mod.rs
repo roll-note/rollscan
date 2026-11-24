@@ -150,10 +150,7 @@ pub fn run(port: u16, log_path: Option<&Path>, make_session: fn() -> Arc<Session
     log.write("INFO", "rollscan app started");
     let backend = Backend {
         session: make_session(),
-        darkroom: Arc::new(Darkroom::new(
-            std::env::temp_dir().join(format!("rollscan-negatives-{}", std::process::id())),
-            raw::load,
-        )),
+        darkroom: Arc::new(Darkroom::new(raw::load)),
         log,
     };
     {

@@ -1,0 +1,818 @@
+//! The picture of the negative shown, with what is drawn on it, the tools beside it, what
+//! a click does said under it, and the zoom.
+use gpui_kit::assets::IconName;
+use gpui_kit::base::Selectable as _;
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::select::Select;
+use gpui_kit::component::spinner::Spinner;
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::geometry::{self, Grip};
+use super::room::Tool;
+use super::{
+    CONTEXT, ConvertView, CropView, DrawBase, DrawFrame, DrawGreys, Drawing, Kind, MoveTool,
+    PickGrey, Say, TurnLeft, TurnRight, ZoomIn, ZoomOut, ZoomReset,
+};
+use crate::app::picture::MAX_ZOOM;
+
+/// The colours of what is drawn: the film's base, the frame, the greys.
+pub fn drawn_colour(kind: Kind) -> Hsla {
+    match kind {
+        Kind::Base => rgb(0xffd60a).into(),
+        Kind::Frame => rgb(0x30d158).into(),
+        Kind::Greys | Kind::Neutral => rgb(0x64d2ff).into(),
+    }
+}
+
+/// A small square of a colour, standing for what is drawn in it.
+pub fn key_square(kind: Kind) -> Div {
+    div()
+        .size(px(12.))
+        .flex_none()
+        .rounded(px(2.))
+        .border_2()
+        .border_color(drawn_colour(kind))
+}
+
+/// What a pointer over a rectangle that can be moved looks like: the picture shown a
+/// quarter turned has the picture's sides at the screen's ends.
+fn grip_cursor(grip: Option<&Grip>, turned: bool) -> CursorStyle {
+    let Some(grip) = grip else {
+        return CursorStyle::Crosshair;
+    };
+    if grip.moves {
+        return CursorStyle::OpenHand;
+    }
+    let [l, r, t, b] = grip.edges;
+    let (down_right, up_right) = (
+        CursorStyle::ResizeUpLeftDownRight,
+        CursorStyle::ResizeUpRightDownLeft,
+    );
+    if (l && t) || (r && b) {
+        return if turned { up_right } else { down_right };
+    }
+    if (r && t) || (l && b) {
+        return if turned { down_right } else { up_right };
+    }
+    if (l || r) != turned {
+        CursorStyle::ResizeLeftRight
+    } else {
+        CursorStyle::ResizeUpDown
+    }
+}
+
+/// What the canvas needs to paint the picture.
+struct Scene {
+    image: std::sync::Arc<RenderImage>,
+    shown: geometry::Shown,
+    cropped: bool,
+    /// Rectangles of the RAW file, their colour, and whether they are being drawn.
+    outlines: Vec<(geometry::Area, Hsla, bool)>,
+    cursor: CursorStyle,
+}
+
+impl ConvertView {
+    /// Where the picture is drawn in `place`, and how the negative is shown in it.
+    fn placed(&self, place: Bounds<Pixels>) -> Option<(geometry::Shown, Bounds<Pixels>)> {
+        let shown = self.shown()?;
+        let (w, h) = shown.size();
+        Some((shown, self.zoom.placed(place, w, h)))
+    }
+
+    /// The pixel of the RAW file under a point of the window.
+    fn negative_at(&self, place: Bounds<Pixels>, at: Point<Pixels>) -> Option<(usize, usize)> {
+        let (shown, placed) = self.placed(place)?;
+        let u = f32::from(at.x - placed.origin.x) / f32::from(placed.size.width).max(1.0);
+        let v = f32::from(at.y - placed.origin.y) / f32::from(placed.size.height).max(1.0);
+        Some(shown.pixel_at(u, v))
+    }
+
+    /// What a pointer at `at` would take hold of: the rectangle of the tool picked, its
+    /// edges caught within a few pixels of the screen.
+    fn grip_at(&self, place: Bounds<Pixels>, at: Point<Pixels>) -> Option<Grip> {
+        let tool = self.room.tool;
+        let area = self.room.drawn_area(tool)?;
+        let (shown, placed) = self.placed(place)?;
+        let xy = self.negative_at(place, at)?;
+        // turned, its width is shown upright
+        let across = if shown.turns % 2 == 1 {
+            placed.size.height
+        } else {
+            placed.size.width
+        };
+        let near = 8.0 * shown.w as f32 / f32::from(across).max(1.0);
+        geometry::grip_at(area, xy, near)
+    }
+
+    fn cursor_at(&self, place: Bounds<Pixels>, at: Point<Pixels>) -> CursorStyle {
+        if self.panning.is_some() {
+            return CursorStyle::ClosedHand;
+        }
+        if self.space_held || self.room.hand_tool() {
+            return if self.zoom.is_zoomed() {
+                CursorStyle::OpenHand
+            } else {
+                CursorStyle::Arrow
+            };
+        }
+        if self.room.picking {
+            return CursorStyle::Crosshair;
+        }
+        if self.room.busy || self.room.shows_crop() {
+            return CursorStyle::Arrow;
+        }
+        let turned = self
+            .room
+            .current
+            .is_some_and(|id| self.room.turns_of(id) % 2 == 1);
+        grip_cursor(self.grip_at(place, at).as_ref(), turned)
+    }
+
+    fn pointer_down(
+        &mut self,
+        place: Bounds<Pixels>,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.focus_handle.focus(window, cx);
+        let at = event.position;
+        // Space held, or the middle button, drags the picture around when it is zoomed
+        // in: a press then draws nothing; with Move picked, a plain drag does too
+        let left = event.button == MouseButton::Left;
+        if event.button == MouseButton::Middle
+            || (left && (self.space_held || self.room.hand_tool()))
+        {
+            if left && self.room.hand_tool() && event.click_count == 2 {
+                // with Move picked, a double click zooms in where it points, or back out
+                self.zoom.toggle(at, place);
+            }
+            self.panning = Some(at);
+            cx.notify();
+            return;
+        }
+        if !left
+            || self.room.current.is_none()
+            || self.room.busy
+            || (self.room.shows_crop() && !self.room.picking)
+        {
+            return;
+        }
+        let Some(from) = self.negative_at(place, at) else {
+            return;
+        };
+        let kind = if self.room.picking {
+            Kind::Neutral
+        } else {
+            match self.room.tool {
+                Tool::Base => Kind::Base,
+                Tool::Frame => Kind::Frame,
+                Tool::Greys => Kind::Greys,
+                Tool::Hand => return,
+            }
+        };
+        let grip = if self.room.picking {
+            None
+        } else {
+            self.grip_at(place, at)
+        };
+        self.drawing = Some(Drawing {
+            kind,
+            from,
+            area: None,
+            grip,
+        });
+    }
+
+    /// The rectangle being drawn follows the pointer.
+    fn draw_to(&mut self, place: Bounds<Pixels>, at: Point<Pixels>) {
+        let Some(to) = self.negative_at(place, at) else {
+            return;
+        };
+        let Some(negative) = self.room.current_negative() else {
+            return;
+        };
+        let size = (negative.w, negative.h);
+        let shape = self.room.frame_shape;
+        if let Some(drawing) = &mut self.drawing {
+            drawing.area = Some(geometry::dragged(
+                drawing.from,
+                to,
+                drawing.grip.as_ref(),
+                drawing.kind == Kind::Frame,
+                shape,
+                size,
+            ));
+        }
+    }
+
+    fn pointer_move(
+        &mut self,
+        place: Bounds<Pixels>,
+        event: &MouseMoveEvent,
+        hovered: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(from) = self.panning {
+            if event.pressed_button.is_none() {
+                self.panning = None;
+            } else {
+                self.zoom.pan(event.position - from, place);
+                self.panning = Some(event.position);
+            }
+            cx.notify();
+            return;
+        }
+        if self.drawing.is_some() {
+            self.draw_to(place, event.position);
+            cx.notify();
+            return;
+        }
+        if hovered {
+            let cursor = self.cursor_at(place, event.position);
+            if cursor != self.cursor {
+                self.cursor = cursor;
+                cx.notify();
+            }
+        }
+    }
+
+    fn pointer_up(
+        &mut self,
+        place: Bounds<Pixels>,
+        event: &MouseUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.panning.take().is_some() {
+            cx.notify();
+            return;
+        }
+        if self.drawing.is_none() {
+            return;
+        }
+        self.draw_to(place, event.position);
+        let Some(Drawing {
+            kind,
+            from,
+            area,
+            grip,
+        }) = self.drawing.take()
+        else {
+            return;
+        };
+        let Some(negative) = self.room.current_negative().cloned() else {
+            return;
+        };
+        let size = (negative.w, negative.h);
+        let area = area.unwrap_or([from.0, from.0, from.1, from.1]);
+        let mut picked = area;
+        if let Some(grip) = grip {
+            // taken hold of and let go where it was: nothing changes
+            if area == grip.area {
+                cx.notify();
+                return;
+            }
+        } else if geometry::is_click(area, size) {
+            if kind == Kind::Frame {
+                cx.notify();
+                return;
+            }
+            picked = geometry::square_around(area, size);
+        }
+        let id = negative.id;
+        match kind {
+            Kind::Neutral => self.pick_neutral(id, picked, window, cx),
+            Kind::Greys => {
+                self.room.drawn(Tool::Greys, picked);
+                self.changed(window, cx);
+                self.solve_layers(id, window, cx);
+            }
+            Kind::Base | Kind::Frame => {
+                let tool = if kind == Kind::Base {
+                    Tool::Base
+                } else {
+                    Tool::Frame
+                };
+                self.room.drawn(tool, picked);
+                self.changed(window, cx);
+                if self.room.converted.contains(&id) {
+                    self.develop(window, cx);
+                } else if kind == Kind::Base {
+                    self.measure_base(id, window, cx);
+                }
+            }
+        }
+    }
+
+    /// What the canvas paints now.
+    fn scene(&self) -> Option<Scene> {
+        let (picture, _, _) = self.drawn_picture()?;
+        let shown = self.shown()?;
+        let id = self.room.current?;
+        let cropped = self.room.shows_crop();
+        let mut outlines = Vec::new();
+        if !cropped {
+            let drawn = self
+                .drawing
+                .as_ref()
+                .filter(|d| d.area.is_some())
+                .map(|d| d.kind);
+            if let Some(frame) = self.room.frame_of(id)
+                && drawn != Some(Kind::Frame)
+            {
+                outlines.push((frame, drawn_colour(Kind::Frame), false));
+            }
+            if let Some(base) = self.room.base.as_ref().filter(|b| b.from == Some(id))
+                && drawn != Some(Kind::Base)
+            {
+                outlines.push((base.area, drawn_colour(Kind::Base), false));
+            }
+            if let Some(greys) = self.room.greys.as_ref().filter(|g| g.from == id) {
+                for &area in &greys.areas {
+                    outlines.push((area, drawn_colour(Kind::Greys), false));
+                }
+            }
+            if let Some(drawing) = &self.drawing
+                && let Some(area) = drawing.area
+            {
+                outlines.push((area, drawn_colour(drawing.kind), true));
+            }
+        }
+        Some(Scene {
+            image: picture.image.clone(),
+            shown,
+            cropped,
+            outlines,
+            cursor: self.cursor,
+        })
+    }
+
+    /// The picture, painted, and what the pointer does on it.
+    fn render_canvas(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let scene = self.scene();
+        let zoom = self.zoom;
+        let view = cx.entity();
+        canvas(
+            move |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+            move |place, hitbox, window, cx| {
+                view.update(cx, |this, _| this.place = place);
+                if let Some(scene) = scene {
+                    window.with_content_mask(Some(ContentMask { bounds: place }), |window| {
+                        paint_scene(&scene, zoom, place, window);
+                    });
+                    window.set_cursor_style(scene.cursor, &hitbox);
+                }
+                let down = view.clone();
+                let hovered = hitbox.clone();
+                window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble && hovered.is_hovered(window) {
+                        down.update(cx, |this, cx| this.pointer_down(place, e, window, cx));
+                    }
+                });
+                let moved = view.clone();
+                let hovered = hitbox.clone();
+                window.on_mouse_event(move |e: &MouseMoveEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        let over = hovered.is_hovered(window);
+                        moved.update(cx, |this, cx| this.pointer_move(place, e, over, cx));
+                    }
+                });
+                let up = view.clone();
+                window.on_mouse_event(move |e: &MouseUpEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble {
+                        up.update(cx, |this, cx| this.pointer_up(place, e, window, cx));
+                    }
+                });
+                let wheel = view;
+                window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
+                    if phase == DispatchPhase::Bubble && hitbox.is_hovered(window) {
+                        wheel.update(cx, |this, cx| {
+                            if this.picture_shown() {
+                                this.zoom.wheel(e.delta, e.position, place);
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
+    /// The picture with its tools, or what to do when there is none.
+    pub(super) fn render_stage(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme().colors;
+        let radius = cx.theme().radius;
+        let negative = self.room.current_negative().cloned();
+        let as_shot = self.drawn_picture().is_some_and(|(_, _, shot)| shot);
+        let mut stage = div()
+            .id("picture")
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .overflow_hidden()
+            .bg(theme.muted.opacity(0.3))
+            .child(self.render_canvas(cx));
+        if negative.is_none() {
+            stage = stage.child(
+                v_flex()
+                    .absolute()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .px_8()
+                    .child(Icon::new(IconName::Film).size(px(40.)).text_color(theme.muted_foreground))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("No negative yet"))
+                    .child(
+                        div()
+                            .max_w(px(460.))
+                            .text_center()
+                            .text_sm()
+                            .text_color(theme.muted_foreground)
+                            .child("Add the RAW files of a colour negative, shot on the scanner, or drop them on the window. Each one shows here as it was shot, until it is converted."),
+                    )
+                    .child(
+                        Button::new("add-negatives-empty")
+                            .primary()
+                            .small()
+                            .icon(IconName::Plus)
+                            .label("Add RAW files")
+                            .disabled(self.room.busy)
+                            .on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx))),
+                    ),
+            );
+        }
+        if as_shot {
+            stage = stage.child(
+                div()
+                    .absolute()
+                    .top_3()
+                    .right_3()
+                    .px_2()
+                    .py_1()
+                    .rounded(radius)
+                    .bg(theme.background.opacity(0.8))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("As shot"),
+            );
+        }
+        // beside the picture, so that it keeps the window's height: what a click on it
+        // does, and the negative's turn; under it, what a click does and the zoom
+        if let Some((text, kind)) = self.said.clone() {
+            let (icon, colour) = match kind {
+                Say::Info => (
+                    Icon::new(IconName::Info).into_any_element(),
+                    theme.foreground,
+                ),
+                Say::Busy => (Spinner::new().small().into_any_element(), theme.foreground),
+                Say::Error => (
+                    Icon::new(IconName::CircleAlert).into_any_element(),
+                    theme.danger,
+                ),
+            };
+            stage = stage.child(
+                h_flex()
+                    .absolute()
+                    .bottom_3()
+                    .left_0()
+                    .right_0()
+                    .justify_center()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .px_3()
+                            .py_2()
+                            .max_w(px(640.))
+                            .rounded(radius)
+                            .border_1()
+                            .border_color(theme.border)
+                            .bg(theme.popover)
+                            .text_sm()
+                            .text_color(colour)
+                            .child(icon)
+                            .child(text),
+                    ),
+            );
+        }
+        let Some(_) = negative else {
+            return v_flex().flex_1().min_h_0().child(stage);
+        };
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_stretch()
+                    .child(self.render_rail(cx))
+                    .child(stage),
+            )
+            .child(self.render_foot(cx))
+    }
+
+    /// Beside the picture: what a click on it does, and the negative's turn.
+    fn render_rail(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let room = &self.room;
+        let locked = !room.is_converted(room.current) || room.busy;
+        let tools = [
+            (
+                Tool::Hand,
+                "draw-hand",
+                "Move: nothing is drawn. Drag the picture around once zoomed in; the wheel zooms where it points, a double click zooms in or back out.",
+                &MoveTool as &dyn Action,
+            ),
+            (
+                Tool::Base,
+                "draw-base",
+                "Film base: click on bare film, in a gap between frames or on the rebate, or drag a rectangle there. Measured once, it serves every negative here, so they must be of the same film.",
+                &DrawBase,
+            ),
+            (
+                Tool::Frame,
+                "draw-frame",
+                "Frame: drag a rectangle just inside the frame, without rebate, gaps or film holder. The black and white points are measured there, and it is what Crop keeps. The first one drawn serves every negative.",
+                &DrawFrame,
+            ),
+            (
+                Tool::Greys,
+                "draw-greys",
+                "Greys: click on things that were grey in the scene (a grey card, a wall, a cloud, asphalt). The colour layers are solved from them, for every negative. More, from dark to light, give a surer result.",
+                &DrawGreys,
+            ),
+        ];
+        let mut group = ButtonGroup::new("draw")
+            .outline()
+            .small()
+            .layout(Axis::Vertical);
+        for (tool, id, tip, action) in tools {
+            let button = Button::new(id)
+                .selected(room.tool == tool)
+                .tooltip_with_action(tip, action, Some(CONTEXT));
+            let button = match tool {
+                Tool::Hand => button.icon(IconName::Hand),
+                Tool::Base => button.child(key_square(Kind::Base)),
+                Tool::Frame => button.child(key_square(Kind::Frame)),
+                Tool::Greys => button.child(key_square(Kind::Greys)),
+            };
+            group = group.child(button);
+        }
+        let no_turn = room.current.is_none() || room.busy;
+        let crop_off = room.current.and_then(|id| room.frame_of(id)).is_none();
+        v_flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .p_2()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .child(group.on_click(cx.listener(|this, picked: &Vec<usize>, window, cx| {
+                let tool = match picked.first() {
+                    Some(1) => Tool::Base,
+                    Some(2) => Tool::Frame,
+                    Some(3) => Tool::Greys,
+                    _ => Tool::Hand,
+                };
+                this.room.tool = tool;
+                this.changed(window, cx);
+            })))
+            .child(
+                Button::new("pick-grey")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Target)
+                    .selected(room.picking)
+                    .disabled(locked)
+                    .accessibility_label("Pick a grey")
+                    .tooltip_with_action(
+                        "Pick a grey: then click on something that was grey in the scene, and warmth and tint are set to make it grey. Esc stops.",
+                        &PickGrey,
+                        Some(CONTEXT),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.pick_grey(window, cx))),
+            )
+            .child(
+                Button::new("turn-left")
+                    .ghost()
+                    .small()
+                    .icon(IconName::RotateCcw)
+                    .disabled(no_turn)
+                    .accessibility_label("Turn left")
+                    .tooltip_with_action(
+                        "Turn a quarter left, on the screen and in the saved file. What is drawn turns with it.",
+                        &TurnLeft,
+                        Some(CONTEXT),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.turn(-1, window, cx))),
+            )
+            .child(
+                Button::new("turn-right")
+                    .ghost()
+                    .small()
+                    .icon(IconName::RotateCw)
+                    .disabled(no_turn)
+                    .accessibility_label("Turn right")
+                    .tooltip_with_action(
+                        "Turn a quarter right, on the screen and in the saved file. What is drawn turns with it.",
+                        &TurnRight,
+                        Some(CONTEXT),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.turn(1, window, cx))),
+            )
+            .child(
+                Button::new("crop-view")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Crop)
+                    .selected(room.shows_crop())
+                    .disabled(crop_off)
+                    .accessibility_label("Show only the frame")
+                    .tooltip_with_action(
+                        "Crop: show only the frame, as it is saved. Press again to draw on the whole picture.",
+                        &CropView,
+                        Some(CONTEXT),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_crop_view(window, cx))),
+            )
+    }
+
+    /// Under the picture: what a click does, the frame's shape, the zoom.
+    fn render_foot(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme().colors;
+        let hint: SharedString = self.room.draw_hint().into();
+        let shape_shown = self.room.tool == Tool::Frame && !self.room.shows_crop();
+        let shown = self.picture_shown();
+        let tip = hint.clone();
+        h_flex()
+            .flex_none()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(
+                h_flex()
+                    .id("draw-text")
+                    .flex_1()
+                    .min_w_0()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .tooltip(move |window, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+                    })
+                    .child(Icon::new(IconName::Info).small().flex_none())
+                    .child(div().min_w_0().truncate().child(hint)),
+            )
+            .when(shape_shown, |foot| {
+                foot.child(
+                    h_flex()
+                        .id("frame-shape-row")
+                        .gap_2()
+                        .text_sm()
+                        .tooltip(|window, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new("The shape of the frame drawn: a film format's, whichever way round it is drawn, or free. A frame already drawn takes the new shape, kept inside it and centred on it.").build(window, cx)
+                        })
+                        .child("Shape")
+                        .child(div().w(px(200.)).child(Select::new(&self.shape).small())),
+                )
+            })
+            .child(
+                h_flex()
+                    .gap_1()
+                    .child(
+                        Button::new("zoom-out")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Minus)
+                            .accessibility_label("Zoom out")
+                            .disabled(!shown || !self.zoom.is_zoomed())
+                            .tooltip_with_action("Zoom out", &ZoomOut, Some(CONTEXT))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.zoom.zoom_out(this.place);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("zoom-reset")
+                            .ghost()
+                            .xsmall()
+                            .label(self.zoom.percent())
+                            .disabled(!shown)
+                            .tooltip_with_action(
+                                "Show the whole picture. The wheel zooms where it points; Space held, or the middle button, drags the picture.",
+                                &ZoomReset,
+                                Some(CONTEXT),
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.zoom = crate::app::picture::Zoom::FIT;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        Button::new("zoom-in")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Plus)
+                            .accessibility_label("Zoom in")
+                            .disabled(!shown || self.zoom.z >= MAX_ZOOM)
+                            .tooltip_with_action("Zoom in", &ZoomIn, Some(CONTEXT))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.zoom.zoom_in(this.place);
+                                cx.notify();
+                            })),
+                    ),
+            )
+    }
+}
+
+/// The picture where the zoom puts it in `place`, cropped to the frame when asked, and
+/// the rectangles drawn on it.
+fn paint_scene(
+    scene: &Scene,
+    zoom: crate::app::picture::Zoom,
+    place: Bounds<Pixels>,
+    window: &mut Window,
+) {
+    let (w, h) = scene.shown.size();
+    let placed = zoom.placed(place, w, h);
+    let in_placed = |[u0, u1, v0, v1]: [f32; 4]| {
+        let (pw, ph): (f32, f32) = (placed.size.width.into(), placed.size.height.into());
+        Bounds::new(
+            point(placed.origin.x + px(u0 * pw), placed.origin.y + px(v0 * ph)),
+            size(px((u1 - u0) * pw), px((v1 - v0) * ph)),
+        )
+    };
+    // cropped, the whole picture is placed so that its frame fills what is shown
+    let image_bounds = if scene.cropped {
+        let whole = [0, scene.shown.w, 0, scene.shown.h];
+        in_placed(scene.shown.area_in_view(whole))
+    } else {
+        placed
+    };
+    let _ = window.paint_image(
+        placed.intersect(&place),
+        image_bounds,
+        Corners::default(),
+        scene.image.clone(),
+        0,
+        false,
+    );
+    for &(area, colour, dashed) in &scene.outlines {
+        let bounds = in_placed(scene.shown.area_in_view(area));
+        let style = if dashed {
+            BorderStyle::Dashed
+        } else {
+            BorderStyle::Solid
+        };
+        window.paint_quad(quad(
+            bounds,
+            px(0.),
+            transparent_black(),
+            px(2.),
+            colour,
+            style,
+        ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Grip, grip_cursor};
+    use gpui_kit::CursorStyle;
+
+    #[test]
+    fn the_cursor_says_which_way_an_edge_or_a_corner_moves_on_the_screen() {
+        let grip = |edges| Grip {
+            area: [0, 10, 0, 10],
+            edges,
+            moves: false,
+        };
+        let left = grip([true, false, false, false]);
+        assert_eq!(
+            grip_cursor(Some(&left), false),
+            CursorStyle::ResizeLeftRight
+        );
+        assert_eq!(grip_cursor(Some(&left), true), CursorStyle::ResizeUpDown);
+        let top_left = grip([true, false, true, false]);
+        assert_eq!(
+            grip_cursor(Some(&top_left), false),
+            CursorStyle::ResizeUpLeftDownRight
+        );
+        assert_eq!(
+            grip_cursor(Some(&top_left), true),
+            CursorStyle::ResizeUpRightDownLeft
+        );
+        assert_eq!(grip_cursor(None, false), CursorStyle::Crosshair);
+    }
+}

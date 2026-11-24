@@ -4,18 +4,13 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use serde::Deserialize;
-use serde_json::{Value, json};
-
 use crate::negative::{self, Area, Linear, Options, Report};
 use crate::operations::Rgb;
 use crate::{Error, Result};
 
-const PREVIEW_QUALITY: u8 = 88;
-
-/// How a negative is to be converted, as the page asks. Areas are `[x0, x1, y0, y1]` in
-/// the pixels of the RAW file.
-#[derive(Clone, Debug, Default, Deserialize)]
+/// How a negative is to be converted. Areas are `[x0, x1, y0, y1]` in the pixels of the
+/// RAW file.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recipe {
     /// The film's base as the sensor reads it, when it was measured in another negative.
     pub base: Option<[f32; 3]>,
@@ -31,14 +26,11 @@ pub struct Recipe {
     pub clip_shadows: Option<f32>,
     pub clip_highlights: Option<f32>,
     /// Keep only the frame in the saved file.
-    #[serde(default)]
     pub crop: bool,
-    /// Quarter turns clockwise of the saved file, after the crop. The page turns what it
-    /// shows itself, so the preview is never turned.
-    #[serde(default)]
+    /// Quarter turns clockwise of the saved file, after the crop. The window turns what
+    /// it shows itself, so the preview is never turned.
     pub rotate: u8,
     /// What is changed on this negative's positive.
-    #[serde(default)]
     pub adjust: negative::Adjust,
 }
 
@@ -72,42 +64,36 @@ fn shrink_area(area: [usize; 4], scale: usize, within: &Linear) -> Area {
     (x0, x1, y0, y1)
 }
 
+/// A negative taken in: what the window calls it by, and the size of its picture in the
+/// RAW file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Added {
+    pub id: u64,
+    pub name: String,
+    pub w: usize,
+    pub h: usize,
+}
+
+/// A positive saved: where, its size, and what its conversion found.
+#[derive(Clone, Debug)]
+pub struct Saved {
+    pub path: PathBuf,
+    pub w: usize,
+    pub h: usize,
+    pub report: Report,
+}
+
 struct Negative {
     name: String,
     raw: PathBuf,
-    /// The app's own copy of the file, to delete when the negative is forgotten: a file
-    /// read where it lies is never touched.
-    copied: bool,
-    /// The size of the picture in the RAW file.
-    w: usize,
-    h: usize,
     /// How many times smaller the copy looked at is.
     scale: usize,
     small: Arc<Linear>,
 }
 
-impl Negative {
-    fn describe(&self, id: u64) -> Value {
-        json!({ "id": id, "name": self.name, "w": self.w, "h": self.h })
-    }
-}
-
 pub struct Darkroom {
-    dir: PathBuf,
     load: fn(&Path) -> Result<Linear>,
     negatives: Mutex<(u64, BTreeMap<u64, Negative>)>,
-}
-
-fn report_json(report: &Report) -> Value {
-    json!({
-        "base": report.base,
-        "wb": report.wb,
-        "layers": report.layers,
-        "layers_measured": report.layers_measured,
-        "black": report.levels.lo,
-        "white": report.levels.hi,
-        "warnings": report.warnings,
-    })
 }
 
 fn missing(id: u64) -> Error {
@@ -117,38 +103,16 @@ fn missing(id: u64) -> Error {
 }
 
 impl Darkroom {
-    /// A darkroom that keeps the files it is given in `dir`, and reads them with `load`.
-    pub fn new(dir: PathBuf, load: fn(&Path) -> Result<Linear>) -> Darkroom {
+    /// A darkroom that reads the RAW files it is given with `load`.
+    pub fn new(load: fn(&Path) -> Result<Linear>) -> Darkroom {
         Darkroom {
-            dir,
             load,
             negatives: Mutex::new((0, BTreeMap::new())),
         }
     }
 
-    /// Takes in a RAW file: `name` as it was called where it came from, and its content.
-    pub fn add(&self, name: &str, content: &[u8]) -> Result<Value> {
-        // only the last part of the name, whatever the page sent
-        let name = Path::new(name)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|n| !n.is_empty())
-            .ok_or_else(|| Error::Invalid("The file needs a name.".into()))?
-            .to_string();
-        let id = self.next_id();
-        let folder = self.dir.join(id.to_string());
-        std::fs::create_dir_all(&folder)?;
-        let raw = folder.join(&name);
-        std::fs::write(&raw, content)?;
-        let taken = self.take_in(id, name, raw, true);
-        if taken.is_err() {
-            let _ = std::fs::remove_dir_all(&folder);
-        }
-        taken
-    }
-
     /// Takes in a RAW file where it lies on this computer: read there, never changed.
-    pub fn add_path(&self, path: &Path) -> Result<Value> {
+    pub fn add_path(&self, path: &Path) -> Result<Added> {
         let name = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -159,66 +123,36 @@ impl Darkroom {
                 "{name} is not a file: drop RAW files, not folders."
             )));
         }
-        self.take_in(self.next_id(), name, path.to_path_buf(), false)
-    }
-
-    fn next_id(&self) -> u64 {
-        let mut negatives = self.negatives.lock().unwrap();
-        negatives.0 += 1;
-        negatives.0
-    }
-
-    fn take_in(&self, id: u64, name: String, raw: PathBuf, copied: bool) -> Result<Value> {
-        let picture = (self.load)(&raw)?;
+        let picture = (self.load)(path)?;
         let scale = negative::levels_shrink(picture.w, picture.h);
         let negative = Negative {
-            name,
-            raw,
-            copied,
-            w: picture.w,
-            h: picture.h,
+            name: name.clone(),
+            raw: path.to_path_buf(),
             scale,
             small: Arc::new(picture.shrunk(scale)),
         };
-        let described = negative.describe(id);
-        self.negatives.lock().unwrap().1.insert(id, negative);
-        Ok(described)
+        let mut negatives = self.negatives.lock().unwrap();
+        negatives.0 += 1;
+        let id = negatives.0;
+        negatives.1.insert(id, negative);
+        Ok(Added {
+            id,
+            name,
+            w: picture.w,
+            h: picture.h,
+        })
     }
 
-    pub fn list(&self) -> Value {
-        let negatives = self.negatives.lock().unwrap();
-        json!(
-            negatives
-                .1
-                .iter()
-                .map(|(id, n)| n.describe(*id))
-                .collect::<Vec<_>>()
-        )
-    }
-
-    pub fn remove(&self, id: u64) -> Result<Value> {
+    /// Forgets a negative. Its file is left where it is.
+    pub fn remove(&self, id: u64) -> Result<()> {
         let gone = self.negatives.lock().unwrap().1.remove(&id);
-        let negative = gone.ok_or_else(|| missing(id))?;
-        if negative.copied
-            && let Some(folder) = negative.raw.parent()
-        {
-            let _ = std::fs::remove_dir_all(folder);
-        }
-        Ok(self.list())
+        gone.map(|_| ()).ok_or_else(|| missing(id))
     }
 
-    /// The negative as it was shot, small, as a JPEG to look at and to draw on: the
-    /// sensor's values, brightened so that the clearest film is nearly white.
-    pub fn negative_jpeg(&self, id: u64) -> Result<Vec<u8>> {
-        let small = {
-            let negatives = self.negatives.lock().unwrap();
-            negatives
-                .1
-                .get(&id)
-                .ok_or_else(|| missing(id))?
-                .small
-                .clone()
-        };
+    /// The negative as it was shot, small, to look at and to draw on: the sensor's values,
+    /// brightened so that the clearest film is nearly white.
+    pub fn negative(&self, id: u64) -> Result<Rgb> {
+        let (small, _) = self.small(id)?;
         let clearest = negative::guess_base(&small)?
             .into_iter()
             .fold(f32::MIN_POSITIVE, f32::max);
@@ -228,12 +162,11 @@ impl Darkroom {
             .flatten()
             .map(|v| (negative::srgb((v / clearest).clamp(0.0, 1.0)) * 255.0).round() as u8)
             .collect();
-        Rgb {
+        Ok(Rgb {
             w: small.w,
             h: small.h,
             px,
-        }
-        .to_jpeg(PREVIEW_QUALITY)
+        })
     }
 
     /// The small copy looked at, and how many times smaller than the RAW file it is.
@@ -243,9 +176,9 @@ impl Darkroom {
         Ok((negative.small.clone(), negative.scale))
     }
 
-    /// The positive of a negative as the recipe makes it, small, as a JPEG to look at, and
-    /// what the conversion found.
-    pub fn preview(&self, id: u64, recipe: &Recipe) -> Result<(Vec<u8>, Value)> {
+    /// The positive of a negative as the recipe makes it, small, to look at, and what the
+    /// conversion found.
+    pub fn preview(&self, id: u64, recipe: &Recipe) -> Result<(Rgb, Report)> {
         let (small, scale) = self.small(id)?;
         let (positive, report) = negative::convert(&small, &recipe.options(scale, 1, &small))?;
         let picture = Rgb {
@@ -253,34 +186,32 @@ impl Darkroom {
             h: positive.h,
             px: positive.px.iter().map(|v| (v >> 8) as u8).collect(),
         };
-        Ok((picture.to_jpeg(PREVIEW_QUALITY)?, report_json(&report)))
+        Ok((picture, report))
     }
 
     /// Each layer's contrast as a share of green's, solved from areas of this negative
     /// that were grey in the scene, the film's base as the recipe gives it.
-    pub fn layers_from(&self, id: u64, recipe: &Recipe, greys: &[[usize; 4]]) -> Result<Value> {
+    pub fn layers_from(&self, id: u64, recipe: &Recipe, greys: &[[usize; 4]]) -> Result<[f32; 3]> {
         let (small, scale) = self.small(id)?;
         let base = negative::film(&small, &recipe.options(scale, 1, &small))?.base;
         let greys: Vec<Area> = greys
             .iter()
             .map(|&a| shrink_area(a, scale, &small))
             .collect();
-        let layers = negative::layers_from_greys(&small, base, &greys)?;
-        Ok(json!({ "layers": layers }))
+        negative::layers_from_greys(&small, base, &greys)
     }
 
     /// The warmth and the tint, from -1 to 1, that make an area of this negative come out
     /// grey with the rest of the recipe.
-    pub fn neutral(&self, id: u64, recipe: &Recipe, area: [usize; 4]) -> Result<Value> {
+    pub fn neutral(&self, id: u64, recipe: &Recipe, area: [usize; 4]) -> Result<(f32, f32)> {
         let (small, scale) = self.small(id)?;
         let options = recipe.options(scale, 1, &small);
-        let (warmth, tint) = negative::neutral(&small, &options, shrink_area(area, scale, &small))?;
-        Ok(json!({ "warmth": warmth, "tint": tint }))
+        negative::neutral(&small, &options, shrink_area(area, scale, &small))
     }
 
     /// Converts the whole RAW file and saves the positive in `folder`, named after the
     /// file. A positive saved before under that name is replaced.
-    pub fn save(&self, id: u64, recipe: &Recipe, folder: &Path) -> Result<Value> {
+    pub fn save(&self, id: u64, recipe: &Recipe, folder: &Path) -> Result<Saved> {
         let (raw, name, scale) = {
             let negatives = self.negatives.lock().unwrap();
             let negative = negatives.1.get(&id).ok_or_else(|| missing(id))?;
@@ -300,30 +231,25 @@ impl Darkroom {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("negative");
-        let out = folder.join(format!("{stem}_positive.tif"));
-        positive.save(&out)?;
-        Ok(json!({
-            "saved": out,
-            "w": positive.w,
-            "h": positive.h,
-            "report": report_json(&report),
-        }))
-    }
-}
-
-impl Drop for Darkroom {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.dir);
+        let path = folder.join(format!("{stem}_positive.tif"));
+        positive.save(&path)?;
+        Ok(Saved {
+            path,
+            w: positive.w,
+            h: positive.h,
+            report,
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::negative::{Adjust, Curves};
 
     const BASE: [f32; 3] = [0.6, 0.3, 0.15];
 
-    /// A "RAW file" for the tests: whatever it holds, a negative of 400 x 200 with bare
+    /// A "RAW file" for the tests: whatever it holds, a negative of 4000 x 2000 with bare
     /// base on the left and a ramp of greys beside it. A file starting with "bad" is not one.
     fn load(path: &Path) -> Result<Linear> {
         if std::fs::read(path)?.starts_with(b"bad") {
@@ -345,11 +271,20 @@ mod tests {
         Ok(Linear { w, h, px })
     }
 
+    /// A darkroom, and a folder of its own for the tests' files.
     fn darkroom(name: &str) -> (Darkroom, PathBuf) {
         let dir =
             std::env::temp_dir().join(format!("rollscan-darkroom-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        (Darkroom::new(dir.join("in"), load), dir)
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        (Darkroom::new(load), dir)
+    }
+
+    /// A file in the tests' folder, taken in.
+    fn add(room: &Darkroom, dir: &Path, name: &str) -> Added {
+        let path = dir.join("in").join(name);
+        std::fs::write(&path, b"raw").unwrap();
+        room.add_path(&path).unwrap()
     }
 
     fn recipe() -> Recipe {
@@ -363,27 +298,30 @@ mod tests {
     #[test]
     fn a_file_is_taken_in_shown_and_forgotten() {
         let (room, dir) = darkroom("add");
-        let added = room.add("../../DSCF0001.RAF", b"raw").unwrap();
+        let added = add(&room, &dir, "DSCF0001.RAF");
         assert_eq!(
             added,
-            json!({ "id": 1, "name": "DSCF0001.RAF", "w": 4000, "h": 2000 })
+            Added {
+                id: 1,
+                name: "DSCF0001.RAF".into(),
+                w: 4000,
+                h: 2000
+            }
         );
-        assert!(dir.join("in/1/DSCF0001.RAF").exists());
-        assert_eq!(room.list(), json!([added]));
 
-        let untouched = room.negative_jpeg(1).unwrap();
-        assert_eq!(&untouched[..2], &[0xFF, 0xD8]);
-        assert!(room.negative_jpeg(2).is_err());
-        let (jpeg, report) = room.preview(1, &recipe()).unwrap();
-        assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
-        let base = report["base"].as_array().unwrap();
-        assert!((base[0].as_f64().unwrap() - 0.6).abs() < 1e-3, "{report}");
-        let wb = report["wb"].as_array().unwrap();
-        assert!((wb[2].as_f64().unwrap() - 2.0).abs() < 1e-2, "{report}");
-        assert_eq!(report["warnings"], json!([]));
+        let shot = room.negative(1).unwrap();
+        assert_eq!((shot.w, shot.h), (2000, 1000));
+        assert_eq!(shot.px.len(), 2000 * 1000 * 3);
+        // the bare film is nearly white, the densest film dark
+        assert!(shot.pixel(10, 500)[0] > 240 && shot.pixel(1990, 500)[2] < 100);
+        assert!(room.negative(2).is_err());
+        let (picture, report) = room.preview(1, &recipe()).unwrap();
+        assert_eq!((picture.w, picture.h), (2000, 1000));
+        assert!((report.base[0] - 0.6).abs() < 1e-3, "{report:?}");
+        assert!((report.wb[2] - 2.0).abs() < 1e-2, "{report:?}");
+        assert!(report.warnings.is_empty());
 
-        assert_eq!(room.remove(1).unwrap(), json!([]));
-        assert!(!dir.join("in/1").exists());
+        room.remove(1).unwrap();
         assert!(room.preview(1, &recipe()).is_err());
         assert!(room.remove(1).is_err());
         let _ = std::fs::remove_dir_all(&dir);
@@ -392,16 +330,15 @@ mod tests {
     #[test]
     fn what_is_looked_at_and_what_is_saved_get_the_same_levels() {
         let (room, dir) = darkroom("same");
-        room.add("a.RAF", b"raw").unwrap();
+        add(&room, &dir, "a.RAF");
         let (_, shown) = room.preview(1, &recipe()).unwrap();
         let saved = room.save(1, &recipe(), &dir.join("out")).unwrap();
-        for point in ["black", "white"] {
+        for (a, b) in [
+            (shown.levels.lo, saved.report.levels.lo),
+            (shown.levels.hi, saved.report.levels.hi),
+        ] {
             for c in 0..3 {
-                let (a, b) = (
-                    shown[point][c].as_f64().unwrap(),
-                    saved["report"][point][c].as_f64().unwrap(),
-                );
-                assert!((a - b).abs() < 0.01, "{point} {c}: {a} shown, {b} saved");
+                assert!((a[c] - b[c]).abs() < 0.01, "{c}: {a:?} shown, {b:?} saved");
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
@@ -410,64 +347,66 @@ mod tests {
     #[test]
     fn a_recipe_carries_its_adjustments_to_the_picture() {
         let (room, dir) = darkroom("adjust");
-        room.add("a.RAF", b"raw").unwrap();
-        let plain: Recipe = serde_json::from_value(json!({
-            "base_area": [40, 360, 100, 1900], "frame": [400, 4000, 0, 2000],
-        }))
-        .unwrap();
-        assert_eq!(plain.adjust, negative::Adjust::default());
-        let brighter: Recipe = serde_json::from_value(json!({
-            "base_area": [40, 360, 100, 1900], "frame": [400, 4000, 0, 2000],
-            "adjust": { "brightness": 0.5 },
-        }))
-        .unwrap();
+        add(&room, &dir, "a.RAF");
+        let plain = recipe();
+        let brighter = Recipe {
+            adjust: Adjust {
+                brightness: 0.5,
+                ..Adjust::default()
+            },
+            ..recipe()
+        };
         let weight = |recipe: &Recipe| {
             let saved = room.save(1, recipe, &dir.join("out")).unwrap();
-            let tiff = std::fs::read(saved["saved"].as_str().unwrap()).unwrap();
+            let tiff = std::fs::read(saved.path).unwrap();
             tiff.iter().map(|&b| b as u64).sum::<u64>()
         };
         assert!(weight(&brighter) > weight(&plain));
         // what was measured does not move with what is adjusted
         let (_, a) = room.preview(1, &plain).unwrap();
         let (_, b) = room.preview(1, &brighter).unwrap();
-        assert_eq!(a["black"], b["black"]);
+        assert_eq!(a.levels.lo, b.levels.lo);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn greys_picked_on_a_negative_set_the_layers_and_the_mid_tones() {
         let (room, dir) = darkroom("greys");
-        room.add("a.RAF", b"raw").unwrap();
+        add(&room, &dir, "a.RAF");
         // the ramp's layers have contrasts 0.55, 0.65 and 0.75: as a share of green's
-        let solved = room
+        let layers = room
             .layers_from(
                 1,
                 &recipe(),
                 &[[1000, 1200, 500, 1500], [3000, 3200, 500, 1500]],
             )
             .unwrap();
-        let layers: [f32; 3] = serde_json::from_value(solved["layers"].clone()).unwrap();
-        assert!((layers[0] - 0.55 / 0.65).abs() < 0.01, "{solved}");
-        assert!((layers[2] - 0.75 / 0.65).abs() < 0.01, "{solved}");
+        assert!((layers[0] - 0.55 / 0.65).abs() < 0.01, "{layers:?}");
+        assert!((layers[2] - 0.75 / 0.65).abs() < 0.01, "{layers:?}");
         assert!(
             room.layers_from(1, &recipe(), &[[40, 360, 100, 1900]])
                 .is_err()
         );
-        // the page sends them back with the recipe, with its curves: they are used as given
-        let given: Recipe = serde_json::from_value(json!({
-            "base_area": [40, 360, 100, 1900], "frame": [400, 4000, 0, 2000],
-            "layers": layers,
-            "adjust": { "contrast": 0.3, "curves": { "master": [[0, 0], [0.5, 0.6], [1, 1]] } },
-        }))
-        .unwrap();
+        // the window sends them back with the recipe, with its curves: used as given
+        let given = Recipe {
+            layers: Some(layers),
+            adjust: Adjust {
+                contrast: 0.3,
+                curves: Curves {
+                    master: vec![[0.0, 0.0], [0.5, 0.6], [1.0, 1.0]],
+                    ..Curves::default()
+                },
+                ..Adjust::default()
+            },
+            ..recipe()
+        };
         let (_, report) = room.preview(1, &given).unwrap();
-        assert_eq!(report["layers_measured"], json!(false));
-        assert_eq!(report["layers"], solved["layers"]);
+        assert!(!report.layers_measured);
+        assert_eq!(report.layers, layers);
         // a grey picked for the mid-tones gives a warmth and a tint, from -1 to 1
-        let picked = room.neutral(1, &recipe(), [2000, 2100, 500, 1500]).unwrap();
-        for key in ["warmth", "tint"] {
-            let v = picked[key].as_f64().unwrap();
-            assert!((-1.0..=1.0).contains(&v), "{picked}");
+        let (warmth, tint) = room.neutral(1, &recipe(), [2000, 2100, 500, 1500]).unwrap();
+        for v in [warmth, tint] {
+            assert!((-1.0..=1.0).contains(&v), "{warmth} {tint}");
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -475,22 +414,22 @@ mod tests {
     #[test]
     fn a_black_and_white_recipe_saves_a_grey_tiff_a_third_the_size() {
         let (room, dir) = darkroom("grey");
-        room.add("a.RAF", b"raw").unwrap();
-        let recipe = |adjust: Value| -> Recipe {
-            serde_json::from_value(json!({
-                "base_area": [40, 360, 100, 1900], "frame": [400, 4000, 0, 2000],
-                "crop": true, "adjust": adjust,
-            }))
-            .unwrap()
+        add(&room, &dir, "a.RAF");
+        let recipe = |adjust: Adjust| Recipe {
+            crop: true,
+            adjust,
+            ..recipe()
         };
         let size = |recipe: &Recipe| {
             let saved = room.save(1, recipe, &dir.join("out")).unwrap();
-            std::fs::metadata(saved["saved"].as_str().unwrap())
-                .unwrap()
-                .len()
+            std::fs::metadata(saved.path).unwrap().len()
         };
-        let colour = size(&recipe(json!({})));
-        let grey = size(&recipe(json!({ "black_and_white": true, "warmth": 0.3 })));
+        let colour = size(&recipe(Adjust::default()));
+        let grey = size(&recipe(Adjust {
+            black_and_white: true,
+            warmth: 0.3,
+            ..Adjust::default()
+        }));
         assert!(
             grey * 3 < colour + 1000,
             "{grey} bytes in grey, {colour} in colour"
@@ -499,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn a_file_dropped_on_the_app_is_read_where_it_lies_and_never_deleted() {
+    fn a_file_is_read_where_it_lies_and_never_deleted() {
         let (room, dir) = darkroom("path");
         let pictures = dir.join("pictures");
         std::fs::create_dir_all(&pictures).unwrap();
@@ -508,11 +447,10 @@ mod tests {
         std::fs::write(pictures.join("another.RAF"), b"raw").unwrap();
 
         let added = room.add_path(&raw).unwrap();
-        assert_eq!(added["name"], "DSCF0003.RAF");
-        assert!(!dir.join("in").exists(), "no copy is made");
+        assert_eq!(added.name, "DSCF0003.RAF");
         assert!(room.preview(1, &recipe()).is_ok());
         let saved = room.save(1, &recipe(), &dir.join("out")).unwrap();
-        assert_eq!(saved["saved"], json!(dir.join("out/DSCF0003_positive.tif")));
+        assert_eq!(saved.path, dir.join("out/DSCF0003_positive.tif"));
 
         assert!(room.add_path(&pictures).is_err(), "a folder is no RAW file");
         assert!(room.add_path(&pictures.join("missing.RAF")).is_err());
@@ -526,24 +464,22 @@ mod tests {
     #[test]
     fn a_file_that_is_not_a_raw_file_is_refused_and_not_kept() {
         let (room, dir) = darkroom("bad");
-        assert!(room.add("notes.txt", b"bad").is_err());
-        assert!(room.add("", b"raw").is_err());
-        assert_eq!(room.list(), json!([]));
-        assert!(!dir.join("in/1").exists());
+        let notes = dir.join("in/notes.txt");
+        std::fs::write(&notes, b"bad").unwrap();
+        assert!(room.add_path(&notes).is_err());
+        // the next one taken in is the first one
+        assert_eq!(add(&room, &dir, "a.RAF").id, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn the_positive_is_saved_whole_or_cropped_to_the_frame() {
         let (room, dir) = darkroom("save");
-        room.add("DSCF0002.RAF", b"raw").unwrap();
+        add(&room, &dir, "DSCF0002.RAF");
         let out = dir.join("out");
         let saved = room.save(1, &recipe(), &out).unwrap();
-        assert_eq!(saved["saved"], json!(out.join("DSCF0002_positive.tif")));
-        assert_eq!(
-            (saved["w"].as_u64(), saved["h"].as_u64()),
-            (Some(4000), Some(2000))
-        );
+        assert_eq!(saved.path, out.join("DSCF0002_positive.tif"));
+        assert_eq!((saved.w, saved.h), (4000, 2000));
         let whole = std::fs::metadata(out.join("DSCF0002_positive.tif"))
             .unwrap()
             .len();
@@ -554,32 +490,21 @@ mod tests {
             ..recipe()
         };
         let saved = room.save(1, &cropped, &out).unwrap();
-        assert_eq!(
-            (saved["w"].as_u64(), saved["h"].as_u64()),
-            (Some(3600), Some(2000))
-        );
+        assert_eq!((saved.w, saved.h), (3600, 2000));
         // the same levels as in the small copy looked at, to about a bin
         let (_, seen) = room.preview(1, &recipe()).unwrap();
         for c in 0..3 {
-            let (a, b) = (
-                saved["report"]["white"][c].as_f64().unwrap(),
-                seen["white"][c].as_f64().unwrap(),
-            );
+            let (a, b) = (saved.report.levels.hi[c], seen.levels.hi[c]);
             assert!((a - b).abs() < 0.01, "{a} saved, {b} seen");
         }
         // turned a quarter, after the crop: the frame stands up
-        let turned: Recipe = serde_json::from_value(json!({
-            "base_area": [40, 360, 100, 1900], "frame": [400, 4000, 0, 2000],
-            "crop": true, "rotate": 1,
-        }))
-        .unwrap();
+        let turned = Recipe {
+            crop: true,
+            rotate: 1,
+            ..recipe()
+        };
         let saved = room.save(1, &turned, &out).unwrap();
-        assert_eq!(
-            (saved["w"].as_u64(), saved["h"].as_u64()),
-            (Some(2000), Some(3600))
-        );
-        drop(room);
-        assert!(!dir.join("in").exists());
+        assert_eq!((saved.w, saved.h), (2000, 3600));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
