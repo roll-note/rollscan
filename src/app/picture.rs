@@ -86,21 +86,6 @@ impl Zoom {
         )
     }
 
-    /// Where a pixel of the picture is in the window.
-    pub fn window_at(
-        &self,
-        place: Bounds<Pixels>,
-        w: f32,
-        h: f32,
-        (x, y): (f32, f32),
-    ) -> Point<Pixels> {
-        let shown = self.placed(place, w, h);
-        point(
-            shown.origin.x + px(x * f(shown.size.width) / w.max(f32::MIN_POSITIVE)),
-            shown.origin.y + px(y * f(shown.size.height) / h.max(f32::MIN_POSITIVE)),
-        )
-    }
-
     /// Zooms to `z`, keeping what is under `at` (a point of the window; the middle of the
     /// place when None) where it is.
     pub fn to(&mut self, z: f32, at: Option<Point<Pixels>>, place: Bounds<Pixels>) {
@@ -202,8 +187,6 @@ mod tests {
         zoom.to(2.0, Some(at), place());
         let after = zoom.picture_at(place(), 800.0, 400.0, at);
         assert!((before.0 - after.0).abs() < 1e-3 && (before.1 - after.1).abs() < 1e-3);
-        let back = zoom.window_at(place(), 800.0, 400.0, after);
-        assert!((f(back.x) - 150.0).abs() < 1e-3 && (f(back.y) - 120.0).abs() < 1e-3);
     }
 
     #[test]

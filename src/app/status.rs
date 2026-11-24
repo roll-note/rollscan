@@ -1,6 +1,5 @@
 //! What the session is doing, as the window shows it: read again each time the session
 //! says something happened, and after each thing the window asks of it.
-use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui_kit::*;
@@ -84,7 +83,6 @@ pub struct Progress {
 pub struct Waiting {
     /// The frame waited on.
     pub n: u32,
-    pub reason: String,
     pub kind: WaitingFor,
 }
 
@@ -104,12 +102,6 @@ pub enum Happened {
     Log(String),
     /// A new picture was checked: `Session::latest_jpeg`.
     Image,
-    /// A frame of the scan was saved, with the files it was saved as.
-    Frame {
-        n: u32,
-        of: u32,
-        files: Vec<PathBuf>,
-    },
 }
 
 impl Happened {
@@ -117,15 +109,6 @@ impl Happened {
         Some(match event["type"].as_str()? {
             "log" => Happened::Log(event["text"].as_str()?.to_string()),
             "image" => Happened::Image,
-            "frame" => Happened::Frame {
-                n: event["n"].as_u64()? as u32,
-                of: event["of"].as_u64()? as u32,
-                files: event["files"]
-                    .as_array()?
-                    .iter()
-                    .filter_map(|f| f.as_str().map(PathBuf::from))
-                    .collect(),
-            },
             _ => return None,
         })
     }
