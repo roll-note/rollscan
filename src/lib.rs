@@ -1,5 +1,6 @@
 //! The film scanner app: an Arduino advances the film, a tethered camera photographs each
 //! frame, and every frame is centered by finding the gaps between frames in the picture.
+pub mod app;
 pub mod arduino;
 pub mod camera;
 pub mod centering;
@@ -7,22 +8,21 @@ pub mod cli;
 pub mod darkroom;
 pub mod detect;
 pub mod devices;
-pub mod folders;
 pub mod formats;
 pub mod image;
+pub mod log;
 pub mod negative;
 pub mod operations;
 pub mod process;
 pub mod raw;
-pub mod server;
 pub mod session;
 pub mod settings;
 pub mod updates;
-pub mod window;
 pub mod winusb;
 
-#[cfg(test)]
-mod testing;
+// The tests' simulated scanner, which `--simulated` runs the app against.
+#[cfg(any(test, feature = "simulated"))]
+pub mod testing;
 
 use std::fmt;
 
