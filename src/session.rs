@@ -2100,7 +2100,10 @@ pub(crate) mod tests {
         update(json!({ "out_dir": " ~/somewhere ", "name": "trip" })).unwrap();
         let settings = s.store.load();
         assert_eq!(
-            (std::path::Path::new(&settings.out_dir), settings.name.as_str()),
+            (
+                std::path::Path::new(&settings.out_dir),
+                settings.name.as_str()
+            ),
             (crate::settings::home().join("somewhere").as_path(), "trip")
         );
         assert!(update(json!({ "zoom": 2 })).is_err());

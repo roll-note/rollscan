@@ -68,7 +68,13 @@ impl Zoom {
 
     /// The pixel of the picture (`w` by `h`) under a point of the window, as fractional
     /// pixels: outside 0..w, 0..h when the point is beside the picture.
-    pub fn picture_at(&self, place: Bounds<Pixels>, w: f32, h: f32, at: Point<Pixels>) -> (f32, f32) {
+    pub fn picture_at(
+        &self,
+        place: Bounds<Pixels>,
+        w: f32,
+        h: f32,
+        at: Point<Pixels>,
+    ) -> (f32, f32) {
         let shown = self.placed(place, w, h);
         let (sw, sh) = (f(shown.size.width), f(shown.size.height));
         if sw <= 0.0 || sh <= 0.0 {
@@ -81,7 +87,13 @@ impl Zoom {
     }
 
     /// Where a pixel of the picture is in the window.
-    pub fn window_at(&self, place: Bounds<Pixels>, w: f32, h: f32, (x, y): (f32, f32)) -> Point<Pixels> {
+    pub fn window_at(
+        &self,
+        place: Bounds<Pixels>,
+        w: f32,
+        h: f32,
+        (x, y): (f32, f32),
+    ) -> Point<Pixels> {
         let shown = self.placed(place, w, h);
         point(
             shown.origin.x + px(x * f(shown.size.width) / w.max(f32::MIN_POSITIVE)),
@@ -131,7 +143,11 @@ impl Zoom {
     /// A double click: in to `DOUBLE_CLICK_ZOOM` where it points, or back to the whole
     /// picture.
     pub fn toggle(&mut self, at: Point<Pixels>, place: Bounds<Pixels>) {
-        let z = if self.is_zoomed() { 1.0 } else { DOUBLE_CLICK_ZOOM };
+        let z = if self.is_zoomed() {
+            1.0
+        } else {
+            DOUBLE_CLICK_ZOOM
+        };
         self.to(z, Some(at), place);
     }
 
@@ -162,9 +178,20 @@ mod tests {
     #[test]
     fn a_wide_picture_is_fitted_whole_with_bands_above_and_below() {
         let shown = Zoom::FIT.placed(place(), 800.0, 400.0);
-        assert_eq!(shown, Bounds::new(point(px(100.), px(100.)), size(px(400.), px(200.))));
-        assert_eq!(Zoom::FIT.picture_at(place(), 800.0, 400.0, point(px(300.), px(200.))), (400.0, 200.0));
-        assert_eq!(Zoom::FIT.picture_at(place(), 800.0, 400.0, point(px(100.), px(60.))).1, -80.0);
+        assert_eq!(
+            shown,
+            Bounds::new(point(px(100.), px(100.)), size(px(400.), px(200.)))
+        );
+        assert_eq!(
+            Zoom::FIT.picture_at(place(), 800.0, 400.0, point(px(300.), px(200.))),
+            (400.0, 200.0)
+        );
+        assert_eq!(
+            Zoom::FIT
+                .picture_at(place(), 800.0, 400.0, point(px(100.), px(60.)))
+                .1,
+            -80.0
+        );
     }
 
     #[test]

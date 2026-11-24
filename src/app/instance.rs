@@ -66,9 +66,11 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         assert!(listener.local_addr().unwrap().ip().is_loopback());
         let (shown, show) = mpsc::channel();
-        std::thread::spawn(move || {
-            while wait_for_ask(&listener) && shown.send(()).is_ok() {}
-        });
+        std::thread::spawn(
+            move || {
+                while wait_for_ask(&listener) && shown.send(()).is_ok() {}
+            },
+        );
         assert!(show_running(port));
         assert!(show.recv_timeout(Duration::from_secs(5)).is_ok());
         assert!(show_running(port));

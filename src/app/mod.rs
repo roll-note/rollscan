@@ -180,11 +180,7 @@ pub fn run(port: u16, log_path: Option<&Path>, make_session: fn() -> Arc<Session
             })
             .detach();
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(
-                    None,
-                    size(px(1360.), px(900.)),
-                    cx,
-                )),
+                window_bounds: Some(WindowBounds::centered(None, size(px(1360.), px(900.)), cx)),
                 window_min_size: Some(size(px(900.), px(600.))),
                 titlebar: Some(TitlebarOptions {
                     title: Some("Rollscan".into()),

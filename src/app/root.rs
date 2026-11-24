@@ -2,15 +2,17 @@
 //! Quit), and the side of the app chosen under it.
 use std::net::TcpListener;
 
-use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::assets::IconName;
+use gpui_kit::base::Selectable as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
+use gpui_kit::component::tab::{Tab, TabBar};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, WindowExt as _, h_flex,
     v_flex,
 };
-use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::json;
@@ -28,8 +30,8 @@ const CONTEXT: &str = "Rollscan";
 pub fn init(cx: &mut App) {
     let outside_fields = Some("Rollscan && !Input");
     cx.bind_keys([
+        // the character typed, whichever keys make it on the keyboard's layout
         KeyBinding::new("?", ShowShortcuts, outside_fields),
-        KeyBinding::new("shift-/", ShowShortcuts, outside_fields),
         KeyBinding::new(
             if cfg!(target_os = "macos") {
                 "cmd-q"
@@ -93,11 +95,13 @@ impl Rollscan {
                 this.looked = true;
                 this.follow_status(window, cx);
             }),
-            cx.subscribe_in(&scan, window, |this, _, event: &ScanEvent, window, cx| {
-                match event {
+            cx.subscribe_in(
+                &scan,
+                window,
+                |this, _, event: &ScanEvent, window, cx| match event {
                     ScanEvent::OpenConvert => this.show(Mode::Convert, window, cx),
-                }
-            }),
+                },
+            ),
             cx.subscribe_in(
                 &port,
                 window,
@@ -265,7 +269,11 @@ impl Rollscan {
 
     fn show_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (title, keys, hint) = match self.mode {
-            Mode::Scan => ("Keyboard shortcuts: Scan", scan::SHORTCUTS, scan::SHORTCUTS_HINT),
+            Mode::Scan => (
+                "Keyboard shortcuts: Scan",
+                scan::SHORTCUTS,
+                scan::SHORTCUTS_HINT,
+            ),
             Mode::Convert => (
                 "Keyboard shortcuts: Convert",
                 convert::SHORTCUTS,
@@ -288,15 +296,13 @@ impl Rollscan {
                     .child(div().text_sm().child(*what))
             });
             dialog.title(title).w(px(560.)).child(
-                v_flex()
-                    .children(rows)
-                    .child(
-                        div()
-                            .pt_3()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(hint),
-                    ),
+                v_flex().children(rows).child(
+                    div()
+                        .pt_3()
+                        .text_sm()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(hint),
+                ),
             )
         });
     }
@@ -305,7 +311,11 @@ impl Rollscan {
         let snap = self.status.read(cx).snap();
         let (state, tip): (SharedString, SharedString) = match (&snap.camera, self.looked) {
             (Some(model), _) => {
-                let untested = if model.contains("X-T5") { "" } else { " (untested)" };
+                let untested = if model.contains("X-T5") {
+                    ""
+                } else {
+                    " (untested)"
+                };
                 (format!("{model}{untested}").into(), model.clone().into())
             }
             (None, false) => ("Looking…".into(), "Looking for the camera".into()),
@@ -318,9 +328,15 @@ impl Rollscan {
                 "Connect the camera in tethered USB mode, then Refresh".into(),
             ),
         };
-        chip("camera", IconName::Camera, "Camera", snap.camera.is_some(), cx)
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
-            .child(div().text_color(cx.theme().muted_foreground).child(state))
+        chip(
+            "camera",
+            IconName::Camera,
+            "Camera",
+            snap.camera.is_some(),
+            cx,
+        )
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .child(div().text_color(cx.theme().muted_foreground).child(state))
     }
 
     fn scanner_chip(&self, cx: &App) -> impl IntoElement {
@@ -330,7 +346,14 @@ impl Rollscan {
         } else {
             "Not connected"
         };
-        chip("scanner", IconName::Usb, "Scanner", snap.arduino.is_some(), cx).child(
+        chip(
+            "scanner",
+            IconName::Usb,
+            "Scanner",
+            snap.arduino.is_some(),
+            cx,
+        )
+        .child(
             div().w(px(160.)).child(
                 Select::new(&self.port)
                     .small()
@@ -342,13 +365,7 @@ impl Rollscan {
 }
 
 /// A device in the bar: its name, lit when connected.
-fn chip(
-    id: &'static str,
-    icon: IconName,
-    name: &'static str,
-    on: bool,
-    cx: &App,
-) -> Stateful<Div> {
+fn chip(id: &'static str, icon: IconName, name: &'static str, on: bool, cx: &App) -> Stateful<Div> {
     let theme = cx.theme();
     h_flex()
         .id(id)
@@ -366,8 +383,6 @@ fn chip(
         }))
         .child(div().font_weight(FontWeight::MEDIUM).child(name))
 }
-
-use gpui_kit::component::tooltip::Tooltip;
 
 impl Focusable for Rollscan {
     fn focus_handle(&self, _: &App) -> FocusHandle {
@@ -399,21 +414,17 @@ impl Render for Rollscan {
                     .child(div().font_weight(FontWeight::SEMIBOLD).child("Rollscan")),
             )
             .child(
-                ButtonGroup::new("mode")
-                    .outline()
+                TabBar::new("mode")
+                    .segmented()
                     .small()
-                    .child(
-                        Button::new("mode-scan")
-                            .label("Scan")
-                            .selected(mode == Mode::Scan),
-                    )
-                    .child(
-                        Button::new("mode-convert")
-                            .label("Convert")
-                            .selected(mode == Mode::Convert),
-                    )
-                    .on_click(cx.listener(|this, picked: &Vec<usize>, window, cx| {
-                        let mode = if picked.first() == Some(&1) {
+                    .selected_index(match mode {
+                        Mode::Scan => 0,
+                        Mode::Convert => 1,
+                    })
+                    .child(Tab::new().label("Scan"))
+                    .child(Tab::new().label("Convert"))
+                    .on_click(cx.listener(|this, picked: &usize, window, cx| {
+                        let mode = if *picked == 1 {
                             Mode::Convert
                         } else {
                             Mode::Scan
@@ -474,9 +485,9 @@ impl Render for Rollscan {
             .size_full()
             .bg(theme.background)
             .text_color(theme.foreground)
-            .on_action(cx.listener(|this, _: &ShowShortcuts, window, cx| {
-                this.show_shortcuts(window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &ShowShortcuts, window, cx| this.show_shortcuts(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &Quit, window, cx| this.quit(window, cx)))
             // RAW files dropped anywhere on the window go to Convert
             .drag_over::<ExternalPaths>(|style, _, _, cx| {

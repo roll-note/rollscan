@@ -39,7 +39,9 @@ impl Picture {
     pub fn from_jpeg(jpeg: &[u8]) -> Result<Picture, String> {
         let options = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::BGRA);
         let mut decoder = JpegDecoder::new_with_options(ZCursor::new(jpeg), options);
-        let bgra = decoder.decode().map_err(|e| format!("unreadable picture: {e:?}"))?;
+        let bgra = decoder
+            .decode()
+            .map_err(|e| format!("unreadable picture: {e:?}"))?;
         let (w, h) = decoder
             .dimensions()
             .ok_or_else(|| "unreadable picture: no size".to_string())?;

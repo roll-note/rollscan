@@ -105,7 +105,11 @@ pub enum Happened {
     /// A new picture was checked: `Session::latest_jpeg`.
     Image,
     /// A frame of the scan was saved, with the files it was saved as.
-    Frame { n: u32, of: u32, files: Vec<PathBuf> },
+    Frame {
+        n: u32,
+        of: u32,
+        files: Vec<PathBuf>,
+    },
 }
 
 impl Happened {
