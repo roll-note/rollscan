@@ -7,3 +7,5 @@ src/content/docs/docs/*.md
 src/assets/repo/
 public/repo/
 public/favicon.svg
+public/install.sh
+public/install.ps1

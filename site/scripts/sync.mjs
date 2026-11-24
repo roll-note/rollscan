@@ -1,7 +1,7 @@
 // Copies what the site shows from the repository into the site, before Astro builds it:
 // the documentation pages (scripts/docs-map.mjs), the pictures they show, the STL files
-// for the 3D views and the icon. Everything written here is ignored by git
-// (site/.gitignore); the repository's own files stay the only source.
+// for the 3D views, the icon and the install scripts. Everything written here is ignored
+// by git (site/.gitignore); the repository's own files stay the only source.
 //
 // Links between the pages are rewritten for the site: a link to another page becomes a
 // link to that page on the site, a picture is handed to Astro (which resizes it), and a
@@ -59,6 +59,10 @@ export function sync() {
 		recursive: true,
 	});
 	cpSync(path.join(REPO, 'icons/icon.svg'), path.join(SITE, 'public/favicon.svg'));
+	// Served at the site's root, for `curl -fsSL https://scan.roll-note.com/install.sh | sh`
+	// and `irm https://scan.roll-note.com/install.ps1 | iex`.
+	cpSync(path.join(REPO, 'packaging/install.sh'), path.join(SITE, 'public/install.sh'));
+	cpSync(path.join(REPO, 'packaging/windows/install.ps1'), path.join(SITE, 'public/install.ps1'));
 }
 
 function checkEveryDocIsListed() {
