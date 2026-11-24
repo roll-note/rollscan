@@ -6106,6 +6106,7 @@ dependencies = [
  "base64 0.23.1",
  "clap",
  "dirs 7.0.0",
+ "embed-resource",
  "gpui-kit",
  "image",
  "jpeg-encoder",

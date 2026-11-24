@@ -1,7 +1,7 @@
 name: Rust
 description: >-
-  Installs what the app needs to build on Linux (the system's web view, a C compiler),
-  a pinned Rust toolchain, and restores the build cache.
+  Installs what the app needs to build on Linux (the libraries GPUI draws the window
+  with, a C compiler), a pinned Rust toolchain, and restores the build cache.
 
 inputs:
   # Pinned so that a new Rust release, and the lints it brings, can't fail a pull
@@ -19,13 +19,14 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Install the web view's libraries
+    - name: Install GPUI's libraries
       shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
       run: |
         apt-get update
-        apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev build-essential $PACKAGES
+        apt-get install -y --no-install-recommends build-essential pkg-config \
+          libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev libxcb1-dev $PACKAGES
 
     - name: Install Rust
       shell: bash

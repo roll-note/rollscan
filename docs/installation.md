@@ -4,6 +4,11 @@ Rollscan is one app, installed and opened like any other. It needs
 **[gphoto2](http://www.gphoto.org/)** to control the camera over USB: the Debian/Ubuntu
 package installs it, and the Windows installer includes it.
 
+Its window is drawn by the graphics card, so the computer needs a working graphics driver:
+with **Vulkan** on Linux (Mesa for Intel and AMD, the NVIDIA driver; OpenGL stands in
+when there is no Vulkan), **DirectX 11** on Windows, **Metal** on macOS. Without one, the
+window can't open ([what to do](troubleshooting.md#the-window-doesnt-open)).
+
 Flashing the Arduino also takes **[arduino-cli](https://arduino.github.io/arduino-cli/)**
 or the **[Arduino IDE](https://www.arduino.cc/en/software)**.
 
@@ -65,7 +70,7 @@ set the camera up as [step 3 below](#windows) says. The script is
 ## Debian and Ubuntu
 
 ```bash
-sudo apt install ./"Rollscan_0.1.0_amd64.deb"
+sudo apt install ./"rollscan_0.1.0_amd64.deb"
 ```
 
 This also installs gphoto2 and a rule giving you the Arduino's serial port at once: no
@@ -91,8 +96,8 @@ group to join, no logging out. Open **Rollscan** from your applications menu.
 3. Make the AppImage runnable and open it:
 
    ```bash
-   chmod +x "Rollscan_0.1.0_amd64.AppImage"
-   ./"Rollscan_0.1.0_amd64.AppImage"
+   chmod +x "rollscan_0.1.0_x86_64.AppImage"
+   ./"rollscan_0.1.0_x86_64.AppImage"
    ```
 
 ## macOS
@@ -120,7 +125,7 @@ connects.
 > camera setup, calibration, live view, Check framing, scans and negative conversion.
 > Not tried on Windows 10, or with other cameras on Windows.
 
-1. Download `Rollscan_X.Y.Z_x64-setup.exe` and open it. It isn't signed: if Windows says
+1. Download `rollscan_X.Y.Z_x64-setup.exe` and open it. It isn't signed: if Windows says
    *"Windows protected your PC"*, click **More info**, then **Run anyway**. It installs
    for you alone, no administrator rights, gphoto2 included.
 2. Open **Rollscan** from the Start menu.
@@ -161,7 +166,6 @@ The app is also a command, `rollscan`, that does everything the buttons do:
 rollscan --help
 rollscan calibrate --format 35mm
 rollscan scan 35mm 36 --name roll42 --out ~/scans/roll42
-rollscan --no-window     # no window: open http://127.0.0.1:8765/ in a browser
 ```
 
 Where it is:
@@ -187,11 +191,15 @@ Then back to the build guide: [set up the camera](build-guide.md#8-set-up-the-ca
 
 ## Building it yourself
 
-You need [Rust](https://rustup.rs/) and, on Linux, the system web view's libraries:
+You need [Rust](https://rustup.rs/) and, on Linux, the libraries GPUI (what draws the
+window) builds against:
 
 ```bash
-sudo pacman -S webkit2gtk-4.1                             # Arch
-sudo apt install libwebkit2gtk-4.1-dev build-essential    # Debian / Ubuntu
+sudo pacman -S base-devel libxkbcommon-x11 fontconfig freetype2 libxcb    # Arch
+sudo apt install build-essential pkg-config libxkbcommon-x11-dev \
+    libfontconfig-dev libfreetype-dev libxcb1-dev                        # Debian / Ubuntu
+sudo dnf install gcc pkgconf-pkg-config libxkbcommon-x11-devel \
+    fontconfig-devel freetype-devel libxcb-devel                         # Fedora
 ```
 
 Then:
@@ -201,11 +209,18 @@ git clone https://forgejo.eliottbidault.fr/RollNote/rollscan.git
 cd rollscan
 cargo test                   # optional: runs the tests, no hardware needed
 cargo run                    # the app, from the clone
-cargo install tauri-cli --version "^2" --locked
-cargo tauri build            # the packages, in target/release/bundle/
+cargo run --features simulated -- --simulated    # the app against a simulated scanner
+cargo install cargo-packager --locked
 ```
 
-`cargo tauri build` makes the `.deb` and AppImage on Linux, the `.dmg` on a Mac.
+The packages are made by [cargo-packager](https://docs.crabnebula.dev/packager/), from
+`[package.metadata.packager]` in `Cargo.toml`, into `target/release/`:
+
+- **Linux:** `packaging/linux/build.sh` makes the `.deb` and the AppImage. It runs
+  `cargo packager --release` and adds to the `.deb` the script that makes the serial port
+  rule count at once, which cargo-packager can't add itself. Packages built on a newer
+  system than Debian 13 need that system's glibc: the released ones are built on Debian 13.
+- **macOS:** `cargo packager --release` makes `Rollscan.app` and the `.dmg`.
 
 The Windows installer bundles gphoto2 and wdi-simple (the camera setup tool), so a script
 builds it, on Windows, with Rust, Visual Studio 2022 Build Tools
@@ -215,4 +230,4 @@ builds it, on Windows, with Rust, Visual Studio 2022 Build Tools
 powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 ```
 
-It writes `target\release\bundle\nsis\Rollscan_X.Y.Z_x64-setup.exe`.
+It writes `target\release\rollscan_X.Y.Z_x64-setup.exe`.

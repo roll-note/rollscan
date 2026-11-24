@@ -87,7 +87,7 @@ export default defineConfig({
 		}),
 	],
 	vite: {
-		// The site reads the app's tokens and fonts (ui/) and pictures from the repository.
+		// The site reads the brand's tokens and fonts (brand/) and pictures from the repository.
 		server: { fs: { allow: ['..'] } },
 		// three.js (about 700 kB) is one chunk, loaded only when a 3D view is about to show.
 		build: { chunkSizeWarningLimit: 800 },

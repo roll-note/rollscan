@@ -30,3 +30,53 @@ zune-jpeg = "0.5.15"
 [target.'cfg(windows)'.dependencies]
 dirs = "7.0.0"
 windows-sys = { version = "0.61.2", features = ["Win32_System_Console"] }
+
+# build.rs: the app's icon, inside the Windows .exe
+[build-dependencies]
+embed-resource = "3.0.12"
+
+# The packages, made by cargo-packager (`cargo packager --release`, see
+# docs/installation.md): the .deb and the AppImage on Linux, the .app and the .dmg on
+# macOS, the installer on Windows (packaging/windows/build.ps1).
+[package.metadata.packager]
+product-name = "Rollscan"
+identifier = "fr.eliottbidault.rollscan"
+before-packaging-command = "cargo build --release --locked"
+description = "Scan film with a 3D-printed scanner and a tethered camera"
+long-description = "An Arduino advances the film, the camera centers and shoots every frame by itself."
+homepage = "https://scan.roll-note.com"
+authors = ["Eliott BIDAULT-HERVOUET"]
+publisher = "Eliott BIDAULT-HERVOUET"
+license-file = "LICENSE"
+category = "Photography"
+icons = [
+    "icons/32x32.png",
+    "icons/128x128.png",
+    "icons/128x128@2x.png",
+    "icons/icon.icns",
+    "icons/icon.ico",
+]
+# On Windows only: gphoto2 and wdi-simple, which build.ps1 puts in target/windows-tools/,
+# go to the tools\ folder next to the app (process::bundled_tools). Elsewhere that folder
+# doesn't exist and nothing is added.
+resources = [{ src = "target/windows-tools", target = "tools" }]
+
+[package.metadata.packager.deb]
+# gphoto2, and the libraries the window opens (readelf -d, and the ones GPUI loads itself:
+# Vulkan, Wayland)
+depends = [
+    "gphoto2",
+    "libxcb1",
+    "libxkbcommon0",
+    "libxkbcommon-x11-0",
+    "libwayland-client0",
+    "libwayland-egl1",
+    "libvulkan1",
+]
+# StartupWMClass: the window's app_id, so the menu entry and the window are one app
+desktop-template = "packaging/linux/rollscan.desktop"
+files = { "packaging/60-rollscan.rules" = "/usr/lib/udev/rules.d/60-rollscan.rules" }
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"
+installer-icon = "icons/icon.ico"

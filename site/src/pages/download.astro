@@ -170,14 +170,14 @@ const systems: System[] = [
 
 	<h2 id="source">From source</h2>
 	<p class="measure">
-		You need Rust and, on Linux, the system’s web view libraries:{' '}
+		You need Rust and, on Linux, the libraries the window is drawn with:{' '}
 		<a href="/docs/installation/#building-it-yourself">building it yourself</a>.
 	</p>
 	<Code
 		code={`git clone ${REPO_URL}.git
 cd rollscan
-cargo install tauri-cli --version "^2" --locked
-cargo tauri build`}
+cargo install cargo-packager --locked
+cargo packager --release`}
 		lang="sh"
 		frame="none"
 		wrap

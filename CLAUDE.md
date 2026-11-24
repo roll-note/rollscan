@@ -1,7 +1,7 @@
 # Rollscan
 
 Open-source film scanner: 3D-printed parts, an Arduino that advances the film, and a
-Rust + Tauri app that centers and shoots every frame. See `README.md` and
+Rust app, drawn with GPUI, that centers and shoots every frame. See `README.md` and
 `CONTRIBUTING.md` for how to build and test (`cargo test` needs no hardware).
 
 The repository lives on Forgejo at `forgejo.eliottbidault.fr/RollNote/rollscan`. Use the
@@ -11,7 +11,7 @@ The repository lives on Forgejo at `forgejo.eliottbidault.fr/RollNote/rollscan`.
 
 `site/` is the website, [scan.roll-note.com](https://scan.roll-note.com) (Astro +
 Starlight, see `site/README.md`). It shows the repository's own files: the docs, the
-hardware files, `README.md`'s status table, `src/formats.rs`, `ui/tokens.css`. So:
+hardware files, `README.md`'s status table, `src/formats.rs`, `brand/tokens.css`. So:
 
 - Docs are written in `docs/` as plain Markdown that reads well on Forgejo; never copy
   them into `site/`. A new `docs/*.md` goes into `site/scripts/docs-map.mjs`, or the
@@ -115,7 +115,7 @@ Open the pull request, then stop: merging is the maintainer's call.
 
 The version is `version` in `Cargo.toml`. Every pull request into `main` bumps it, in
 a commit of its own (`chore(release): X.Y.Z`): run `cargo check` after changing it so
-`Cargo.lock` follows, and commit both. `tauri.conf.json` has no version of its own.
+`Cargo.lock` follows, and commit both.
 
 The next version follows the commits since the last tag (`git describe --tags
 --abbrev=0`), not what `Cargo.toml` said before: a breaking change bumps the major

@@ -9,12 +9,10 @@ on:
     paths:
       - 'src/**'
       - 'examples/**'
-      - 'ui/**'
       - 'icons/**'
       - 'build.rs'
       - 'Cargo.toml'
       - 'Cargo.lock'
-      - 'tauri.conf.json'
       - '.forgejo/actions/rust/**'
       - '.forgejo/workflows/app.yml'
   workflow_dispatch:
@@ -29,7 +27,7 @@ env:
 jobs:
   linux:
     runs-on: docker
-    # Named, not the runner's default: the web view's libraries come from Debian.
+    # Named, not the runner's default: GPUI's libraries come from Debian.
     container:
       image: node:24-trixie
     timeout-minutes: 30
@@ -51,11 +49,6 @@ jobs:
 
       - name: Tests
         run: cargo test --locked
-
-      # The page's script is only run by the app's window, never by the tests: at least
-      # make sure it parses.
-      - name: Page script
-        run: node --check ui/app.js
 
   # Code behind cfg(windows) (the console, where settings and scans go, hidden folders,
   # gphoto2 run without a window) is only compiled for Windows. Check it against the

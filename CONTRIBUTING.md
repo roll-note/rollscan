@@ -24,7 +24,7 @@ says what to install first.
 cargo test
 cargo fmt                    # the formatting the pull request checks expect
 cargo clippy --all-targets   # must come out without a warning
-cargo run -- --no-window     # the app's page on http://127.0.0.1:8765/, without a window
+cargo run --features simulated -- --simulated    # the app, against a simulated scanner
 ```
 
 The tests need no hardware: they run against a simulated scanner

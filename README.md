@@ -127,7 +127,6 @@ base is in the app only):
 ```bash
 rollscan calibrate --format 35mm
 rollscan scan 35mm 36 --name roll42 --out ~/scans/roll42
-rollscan --no-window           # the app's page, for a browser instead of a window
 ```
 
 Something not working? See [troubleshooting](docs/troubleshooting.md).
@@ -150,9 +149,8 @@ Something not working? See [troubleshooting](docs/troubleshooting.md).
 | [`hardware/`](hardware/) | STL (print), STEP (edit), the CadQuery source, renders |
 | [`firmware/`](firmware/) | Arduino sketch |
 | [`src/`](src/) | The app (Rust), with its tests, run against a simulated scanner |
-| [`ui/`](ui/) | The app's page |
 | [`packaging/`](packaging/), [`icons/`](icons/) | What goes into the installable packages |
-| [`brand/`](brand/) | The logo: the mark, the wordmark and the lockup, for light and dark backgrounds |
+| [`brand/`](brand/) | The logo (the mark, the wordmark and the lockup, for light and dark backgrounds), and the colours and fonts the website uses (`tokens.css`, `fonts/`) |
 | [`reference/`](reference/), [`tools/`](tools/) | The Python the app was ported from, and the check that both find the same frames |
 | [`docs/`](docs/) | Build guide, installation, using the app, how it works, negative conversion, troubleshooting |
 | [`site/`](site/) | The website, built from the docs and the hardware files |

@@ -2,7 +2,7 @@
 #
 #   irm https://scan.roll-note.com/install.ps1 | iex
 #
-# Downloads the newest Rollscan_X.Y.Z_x64-setup.exe from Forgejo and runs it silently. It
+# Downloads the newest rollscan_X.Y.Z_x64-setup.exe from Forgejo and runs it silently. It
 # installs for you alone, gphoto2 included, with no administrator prompt. Setting the
 # camera up (once per camera, with an administrator prompt) stays in the app.
 #
