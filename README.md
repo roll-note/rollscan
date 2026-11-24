@@ -47,6 +47,7 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | macOS app | Written, **never run** |
 | Windows installer (gphoto2 included, the camera set up from the app) | Run on Windows 11 with the scanner (X-T5, Arduino Uno, 35mm negatives): installed, camera set up, calibration, live view, Check framing, scans and negative conversion |
 | Install command on Linux (`install.sh`) | Run in containers (Debian 13, Arch Linux, Fedora): installs the `.deb`, or the AppImage with gphoto2, a menu entry and the serial port rule. Not yet run on a desktop with the scanner |
+| Install command on macOS (`install.sh`, building the app on the Mac) | Written, **never run** on a Mac (its steps run on Linux with stand-ins for the Mac's commands) |
 | Install command on Windows (`install.ps1`) | Written, **never run** on Windows (its download and release lookup run in PowerShell on Linux) |
 
 Expect to tune the detection on your own negatives. Reports and pull requests are
@@ -104,7 +105,8 @@ In short:
    | macOS | the `.dmg` | Untested |
    | Windows | the `-setup.exe` installer | Run on Windows 11 with the scanner |
 
-   Or download and install it in one command, on Linux:
+   Or download and install it in one command, on Linux or macOS (untested on macOS,
+   where it builds the app):
 
    ```bash
    curl -fsSL https://scan.roll-note.com/install.sh | sh

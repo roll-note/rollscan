@@ -1,12 +1,15 @@
 #!/bin/sh
-# Installs Rollscan on Linux, or updates it to the latest release:
+# Installs Rollscan on Linux or macOS, or updates it to the latest release:
 #
 #   curl -fsSL https://scan.roll-note.com/install.sh | sh
 #
 # Debian, Ubuntu and their derivatives get the .deb package (gphoto2 and the serial port
 # rule come with it). Any other Linux gets the AppImage in ~/.local/bin, with a menu entry,
 # gphoto2 from its package manager and the serial port rule. Every command run as root is
-# announced first. macOS has no build yet: see docs/installation.md.
+# announced first.
+#
+# No Mac build is published, so on macOS the app is built on the Mac itself, from the
+# latest release's source, with Rust; gphoto2 comes from Homebrew.
 set -eu
 
 REPO_URL="https://forgejo.eliottbidault.fr/RollNote/rollscan"
@@ -131,15 +134,110 @@ EOF
     esac
 }
 
+# Finds Homebrew, which isn't on the PATH of a shell that never loaded its shellenv.
+find_brew() {
+    brew=$(command -v brew 2>/dev/null || true)
+    for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+        if [ -z "$brew" ] && [ -x "$candidate" ]; then
+            brew=$candidate
+        fi
+    done
+}
+
+install_brew_gphoto2() {
+    find_brew
+    if [ -z "$brew" ]; then
+        say "Installing Homebrew, which installs gphoto2 (https://brew.sh):"
+        # Its installer asks questions and the password: give it the terminal, not this
+        # script's standard input.
+        script=$(curl -fsSL --retry 3 https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh) \
+            || fail "could not download Homebrew's installer."
+        /bin/bash -c "$script" </dev/tty || fail "Homebrew didn't install. See https://brew.sh"
+        find_brew
+        [ -n "$brew" ] || fail "Homebrew installed, but brew can't be found."
+    fi
+    if "$brew" list --formula gphoto2 >/dev/null 2>&1; then
+        return
+    fi
+    say "Installing gphoto2, which controls the camera:"
+    "$brew" install gphoto2
+}
+
+# rustup's own environment file, which puts ~/.cargo/bin on the PATH.
+# shellcheck source=/dev/null
+install_rust() {
+    if [ -f "$HOME/.cargo/env" ]; then
+        . "$HOME/.cargo/env"
+    fi
+    if ! command -v cargo >/dev/null 2>&1; then
+        say "Installing Rust (rustup, in ~/.cargo), which builds the app:"
+        curl --proto '=https' --tlsv1.2 -fsSL --retry 3 https://sh.rustup.rs \
+            | sh -s -- -y --profile minimal --no-modify-path \
+            || fail "Rust didn't install. See https://rustup.rs"
+        . "$HOME/.cargo/env"
+    fi
+    if ! cargo tauri --version >/dev/null 2>&1; then
+        say "Installing Tauri's build tool (cargo install tauri-cli), the first time only:"
+        cargo install tauri-cli --version "^2" --locked
+    fi
+}
+
+install_macos() {
+    if ! xcode-select -p >/dev/null 2>&1; then
+        say "Building Rollscan needs Apple's command line tools. Opening their installer:"
+        xcode-select --install 2>/dev/null || true
+        fail "once they are installed, run this command again."
+    fi
+    if pgrep -x rollscan >/dev/null 2>&1; then
+        fail "Rollscan is open: quit it, then run this command again."
+    fi
+
+    tag=$(grep -o '"tag_name":"[^"]*"' "$work/releases.json" \
+        | sed 's/^"tag_name":"//; s/"$//' \
+        | head -n 1)
+    [ -n "$tag" ] || fail "no release found. See $DOCS"
+
+    install_brew_gphoto2
+    install_rust
+
+    say "Downloading Rollscan $tag's source"
+    download "$REPO_URL/archive/$tag.tar.gz" "$work/source.tar.gz"
+    mkdir "$work/source"
+    tar -xzf "$work/source.tar.gz" -C "$work/source" --strip-components 1
+
+    # Kept between runs, so an update only rebuilds what changed.
+    CARGO_TARGET_DIR="$HOME/Library/Caches/rollscan-build"
+    export CARGO_TARGET_DIR
+    say "Building Rollscan $tag: several minutes the first time."
+    (cd "$work/source" && cargo tauri build --bundles app)
+    app="$CARGO_TARGET_DIR/release/bundle/macos/Rollscan.app"
+    [ -d "$app" ] || fail "the build made no Rollscan.app. See $DOCS"
+
+    dest=/Applications
+    if [ ! -w "$dest" ]; then
+        dest="$HOME/Applications"
+        mkdir -p "$dest"
+    fi
+    rm -rf "$dest/Rollscan.app"
+    ditto "$app" "$dest/Rollscan.app"
+
+    say ""
+    say "Rollscan $tag is installed in $dest: open it from Launchpad or Spotlight."
+    say "As a command: $dest/Rollscan.app/Contents/MacOS/rollscan"
+    say "The build files are kept in $CARGO_TARGET_DIR for the next update; delete them"
+    say "to free the space."
+}
+
 main() {
     case "$(uname -s)" in
-        Linux) ;;
-        Darwin) fail "there is no Mac build yet: build the app yourself, as $DOCS explains." ;;
-        *) fail "this script is for Linux. See $DOCS" ;;
-    esac
-    case "$(uname -m)" in
-        x86_64 | amd64) ;;
-        *) fail "only x86_64 Linux has a build. Build the app yourself, as $DOCS explains." ;;
+        Linux)
+            case "$(uname -m)" in
+                x86_64 | amd64) ;;
+                *) fail "only x86_64 Linux has a build. Build the app yourself, as $DOCS explains." ;;
+            esac
+            ;;
+        Darwin) ;;
+        *) fail "this script is for Linux and macOS. See $DOCS" ;;
     esac
     command -v curl >/dev/null 2>&1 || fail "curl is missing: install it first."
 
@@ -149,7 +247,9 @@ main() {
     curl -fsSL --retry 3 -o "$work/releases.json" "$API/releases?limit=20" \
         || fail "could not reach Forgejo to find the latest release."
 
-    if command -v apt-get >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1; then
+    if [ "$(uname -s)" = Darwin ]; then
+        install_macos
+    elif command -v apt-get >/dev/null 2>&1 && command -v dpkg >/dev/null 2>&1; then
         install_deb
     else
         install_appimage

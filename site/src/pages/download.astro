@@ -110,9 +110,10 @@ const systems: System[] = [
 		name: 'macOS',
 		status: status('macOS'),
 		note: dmg
-			? 'Install gphoto2 with Homebrew first.'
-			: 'No Mac build is published yet: build the app on a Mac.',
+			? 'Install gphoto2 with Homebrew first, or let the command do it. The command is untested on a Mac.'
+			: 'No Mac build is published yet: the command builds the app on your Mac. Untested on a Mac.',
 		action: dmg ? download('.dmg', dmg) : fromSource,
+		command: installSh,
 		docs: '/docs/installation/#macos',
 	},
 ];
