@@ -2,7 +2,7 @@
 //! conversion found, its adjustments and curves), and what serves every negative (what is
 //! drawn, the colour layers, the clipping, where the files go).
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
+use gpui_kit::base::{Selectable as _, SelectableText};
 use gpui_kit::component::accordion::Accordion;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -32,11 +32,11 @@ fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyVi
     move |window, cx| Tooltip::new(text.clone()).build(window, cx)
 }
 
-fn muted(text: impl Into<SharedString>, cx: &App) -> Div {
+fn muted(id: &'static str, text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_sm()
         .text_color(cx.theme().muted_foreground)
-        .child(text.into())
+        .child(SelectableText::new(id, text))
 }
 
 /// A sub-heading in a group.
@@ -46,7 +46,7 @@ fn sub(text: &'static str, cx: &App) -> Div {
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(cx.theme().muted_foreground)
-        .child(text)
+        .child(SelectableText::new(text, text))
 }
 
 /// The numbers measured, side by side.
@@ -259,8 +259,8 @@ impl ConvertView {
                                 .justify_between()
                                 .text_xs()
                                 .text_color(theme.muted_foreground)
-                                .child(black)
-                                .child(white),
+                                .child(SelectableText::new("histogram-black", black))
+                                .child(SelectableText::new("histogram-white", white)),
                         ),
                 )
             })
@@ -270,7 +270,7 @@ impl ConvertView {
                 if checks.is_empty() {
                     checks.push((true, "Nothing to check in this conversion".into()));
                 }
-                head.child(v_flex().gap_1().children(checks.into_iter().map(|(ok, text)| {
+                head.child(v_flex().gap_1().children(checks.into_iter().enumerate().map(|(i, (ok, text))| {
                     h_flex()
                         .gap_2()
                         .items_start()
@@ -281,7 +281,7 @@ impl ConvertView {
                                 .flex_none()
                                 .text_color(if ok { theme.success } else { theme.warning }),
                         )
-                        .child(div().flex_1().min_w_0().child(text))
+                        .child(div().flex_1().min_w_0().child(SelectableText::new(("check", i), text)))
                 })))
             })
             .when(negative && !converted, |head| {
@@ -290,9 +290,13 @@ impl ConvertView {
                         .gap_1()
                         .text_sm()
                         .text_color(theme.muted_foreground)
-                        .child("Pick")
-                        .child(div().font_weight(FontWeight::BOLD).child("Positive"))
-                        .child("to adjust it."),
+                        .child(SelectableText::new("pick-hint-1", "Pick"))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::BOLD)
+                                .child(SelectableText::new("pick-hint-2", "Positive")),
+                        )
+                        .child(SelectableText::new("pick-hint-3", "to adjust it.")),
                 )
             });
 
@@ -339,7 +343,12 @@ impl ConvertView {
             .child(div().pt_2().child(self.adjust_row(Slider::Saturation, locked, grey, cx)));
 
         let details = match &report {
-            None => muted("Measured once the negative is converted.", cx).into_any_element(),
+            None => muted(
+                "details-none",
+                "Measured once the negative is converted.",
+                cx,
+            )
+            .into_any_element(),
             Some(r) => {
                 let row = |id: &'static str,
                            name: &'static str,
@@ -354,9 +363,13 @@ impl ConvertView {
                             div()
                                 .w(px(100.))
                                 .text_color(theme.muted_foreground)
-                                .child(name),
+                                .child(SelectableText::new("name", name)),
                         )
-                        .child(div().font_family(mono.clone()).child(value))
+                        .child(
+                            div()
+                                .font_family(mono.clone())
+                                .child(SelectableText::new("value", value)),
+                        )
                 };
                 v_flex()
                     .gap_1()
@@ -449,7 +462,7 @@ impl ConvertView {
                     .when(value != 0, |l| l.font_weight(FontWeight::SEMIBOLD))
                     .when(off, |l| l.text_color(theme.muted_foreground))
                     .tooltip(tip(slider.tip()))
-                    .child(slider.label()),
+                    .child(SelectableText::new("label", slider.label())),
             )
             .child(
                 // a double click on the slider puts it back to no change
@@ -675,7 +688,7 @@ impl ConvertView {
                         .gap_2()
                         .text_sm()
                         .child(key_square(kind))
-                        .child(name),
+                        .child(SelectableText::new(name, name)),
                 )
                 .child(
                     div()
@@ -686,7 +699,7 @@ impl ConvertView {
                         .text_sm()
                         .text_color(theme.muted_foreground)
                         .tooltip(tip(state_tip))
-                        .child(state),
+                        .child(SelectableText::new("state", state)),
                 )
                 .child(
                     Button::new(clear_id)
@@ -780,7 +793,7 @@ impl ConvertView {
                 .gap_2()
                 .text_sm()
                 .tooltip(tip(tip_text))
-                .child(name)
+                .child(SelectableText::new("name", name))
                 .child(
                     div()
                         .flex_1()
@@ -795,7 +808,7 @@ impl ConvertView {
                     .child(field("layer-red-row", "Red", "Red's contrast as a share of green's, for every negative. Empty: measured on each.", &self.layer_red, room.busy))
                     .child(field("layer-blue-row", "Blue", "Blue's contrast as a share of green's, for every negative. Empty: measured on each.", &self.layer_blue, room.busy)),
             )
-            .child(muted(room.layers_text(measured), cx))
+            .child(muted("layers-text", room.layers_text(measured), cx))
             .child(
                 h_flex()
                     .gap_3()
@@ -869,7 +882,7 @@ impl ConvertView {
                             .text_sm()
                             .font_family(mono)
                             .tooltip(tip(out_dir.clone()))
-                            .child(short_path(&out_dir)),
+                            .child(SelectableText::new("path", short_path(&out_dir))),
                     )
                     .child(
                         Button::new("positives-browse")
@@ -889,11 +902,11 @@ impl ConvertView {
                     .max_h(px(200.))
                     .overflow_y_scroll()
                     .gap_1()
-                    .children(self.save_log.iter().map(|line| {
+                    .children(self.save_log.iter().enumerate().map(|(i, line)| {
                         div()
                             .text_xs()
                             .text_color(theme.muted_foreground)
-                            .child(line.clone())
+                            .child(SelectableText::new(("save-log", i), line.clone()))
                     })),
             );
 

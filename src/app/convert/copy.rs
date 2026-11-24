@@ -1,5 +1,6 @@
 //! The settings of the negative shown, copied to others: the parts ticked, to the
 //! negatives selected or to every other one.
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::radio::Radio;
@@ -41,7 +42,7 @@ impl Render for CopyDialog {
             div()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(text)
+                .child(SelectableText::new(text, text))
         };
         let parts = self.parts.iter().map(|(part, value)| {
             let part = *part;
@@ -69,11 +70,14 @@ impl Render for CopyDialog {
                         .text_sm()
                         .text_color(theme.muted_foreground)
                         .when_italic(none)
-                        .child(if none {
-                            "none".to_string()
-                        } else {
-                            value.clone()
-                        }),
+                        .child(SelectableText::new(
+                            SharedString::from(format!("copy-value-{}", part.key())),
+                            if none {
+                                "none".to_string()
+                            } else {
+                                value.clone()
+                            },
+                        )),
                 )
         });
         let n = self.targets();
@@ -83,7 +87,10 @@ impl Render for CopyDialog {
             .child(legend("What to copy"))
             .children(parts)
             .child(div().text_xs().text_color(theme.muted_foreground).child(
-                "Ticked parts replace theirs, \"none\" included. The others stay as they are.",
+                SelectableText::new(
+                    "copy-note",
+                    "Ticked parts replace theirs, \"none\" included. The others stay as they are.",
+                ),
             ))
             .child(legend("To"))
             .child(

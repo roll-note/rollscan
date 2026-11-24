@@ -1,6 +1,7 @@
 //! The strip of negatives under the picture: a small picture of each, what was done to
 //! it, and what acts on the ones selected.
 use gpui_kit::assets::IconName;
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::spinner::Spinner;
@@ -36,11 +37,14 @@ impl ConvertView {
                 div()
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(if count > 0 {
-                        plural(count, "negative")
-                    } else {
-                        "No negatives".to_string()
-                    }),
+                    .child(SelectableText::new(
+                        "count",
+                        if count > 0 {
+                            plural(count, "negative")
+                        } else {
+                            "No negatives".to_string()
+                        },
+                    )),
             )
             .when(count >= 2, |head| {
                 head.child(
@@ -66,7 +70,7 @@ impl ConvertView {
                     div()
                         .text_sm()
                         .text_color(theme.muted_foreground)
-                        .child(format!("{} selected", picked.len())),
+                        .child(SelectableText::new("picked", format!("{} selected", picked.len()))),
                 )
                 .child(
                     Button::new("convert-many")
@@ -138,7 +142,7 @@ impl ConvertView {
                             .text_xs()
                             .truncate()
                             .text_color(theme.muted_foreground)
-                            .child(format!("{name}: reading…")),
+                            .child(SelectableText::new("name", format!("{name}: reading…"))),
                     )
                     .into_any_element()
             }));
@@ -259,7 +263,7 @@ impl ConvertView {
                             .text_xs()
                             .truncate()
                             .when(current, |name| name.font_weight(FontWeight::SEMIBOLD))
-                            .child(n.name.clone()),
+                            .child(SelectableText::new("name", n.name.clone())),
                     )
                     .child(
                         Button::new(("remove", id))

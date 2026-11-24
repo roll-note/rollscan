@@ -1,7 +1,7 @@
 //! The picture of the negative shown, with what is drawn on it, the tools beside it, what
 //! a click does said under it, and the zoom.
 use gpui_kit::assets::IconName;
-use gpui_kit::base::Selectable as _;
+use gpui_kit::base::{Selectable as _, SelectableText};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::select::Select;
 use gpui_kit::component::spinner::Spinner;
@@ -431,14 +431,18 @@ impl ConvertView {
                     .gap_3()
                     .px_8()
                     .child(Icon::new(IconName::Film).size(px(40.)).text_color(theme.muted_foreground))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("No negative yet"))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(SelectableText::new("empty-title", "No negative yet")),
+                    )
                     .child(
                         div()
                             .max_w(px(460.))
                             .text_center()
                             .text_sm()
                             .text_color(theme.muted_foreground)
-                            .child("Add the RAW files of a colour negative, shot on the scanner, or drop them on the window. Each one shows here as it was shot, until it is converted."),
+                            .child(SelectableText::new("empty-hint", "Add the RAW files of a colour negative, shot on the scanner, or drop them on the window. Each one shows here as it was shot, until it is converted.")),
                     )
                     .child(
                         Button::new("add-negatives-empty")
@@ -463,7 +467,7 @@ impl ConvertView {
                     .bg(theme.background.opacity(0.8))
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("As shot"),
+                    .child(SelectableText::new("as-shot", "As shot")),
             );
         }
         // beside the picture, so that it keeps the window's height: what a click on it
@@ -500,7 +504,7 @@ impl ConvertView {
                             .text_sm()
                             .text_color(colour)
                             .child(icon)
-                            .child(text),
+                            .child(SelectableText::new("said", text)),
                     ),
             );
         }
@@ -672,7 +676,7 @@ impl ConvertView {
                         gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
                     })
                     .child(Icon::new(IconName::Info).small().flex_none())
-                    .child(div().min_w_0().truncate().child(hint)),
+                    .child(div().min_w_0().truncate().child(SelectableText::new("hint", hint))),
             )
             .when(shape_shown, |foot| {
                 foot.child(
@@ -683,7 +687,7 @@ impl ConvertView {
                         .tooltip(|window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new("The shape of the frame drawn: a film format's, whichever way round it is drawn, or free. A frame already drawn takes the new shape, kept inside it and centred on it.").build(window, cx)
                         })
-                        .child("Shape")
+                        .child(SelectableText::new("label", "Shape"))
                         .child(div().w(px(200.)).child(Select::new(&self.shape).small())),
                 )
             })
