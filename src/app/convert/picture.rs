@@ -428,8 +428,8 @@ impl ConvertView {
                     .size_full()
                     .items_center()
                     .justify_center()
-                    .gap_3()
-                    .px_8()
+                    .gap_4()
+                    .px_10()
                     .child(Icon::new(IconName::Film).size(px(40.)).text_color(theme.muted_foreground))
                     .child(
                         div()
@@ -494,9 +494,9 @@ impl ConvertView {
                     .justify_center()
                     .child(
                         h_flex()
-                            .gap_2()
-                            .px_3()
-                            .py_2()
+                            .gap_3()
+                            .px_4()
+                            .py_3()
                             .max_w(px(640.))
                             .rounded(radius)
                             .border_1()
@@ -577,8 +577,8 @@ impl ConvertView {
         v_flex()
             .flex_none()
             .items_center()
-            .gap_2()
-            .p_2()
+            .gap_3()
+            .p_3()
             .border_r_1()
             .border_color(cx.theme().border)
             .child(group.on_click(cx.listener(|this, picked: &Vec<usize>, window, cx| {
@@ -660,9 +660,9 @@ impl ConvertView {
         let tip = hint.clone();
         h_flex()
             .flex_none()
-            .gap_3()
-            .px_3()
-            .py_2()
+            .gap_4()
+            .px_4()
+            .py_3()
             .border_t_1()
             .border_color(theme.border)
             .child(
@@ -670,7 +670,7 @@ impl ConvertView {
                     .id("draw-text")
                     .flex_1()
                     .min_w_0()
-                    .gap_2()
+                    .gap_3()
                     .text_sm()
                     .text_color(theme.muted_foreground)
                     .tooltip(move |window, cx| {
@@ -683,7 +683,7 @@ impl ConvertView {
                 foot.child(
                     h_flex()
                         .id("frame-shape-row")
-                        .gap_2()
+                        .gap_3()
                         .text_sm()
                         .tooltip(|window, cx| {
                             gpui_kit::component::tooltip::Tooltip::new("The shape of the frame drawn: a film format's, whichever way round it is drawn, or free. A frame already drawn takes the new shape, kept inside it and centred on it.").build(window, cx)
@@ -694,7 +694,7 @@ impl ConvertView {
             })
             .child(
                 h_flex()
-                    .gap_1()
+                    .gap_1p5()
                     .child(
                         Button::new("zoom-out")
                             .ghost()

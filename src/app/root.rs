@@ -283,8 +283,8 @@ impl Rollscan {
         window.open_dialog(cx, move |dialog, _, cx| {
             let rows = keys.iter().enumerate().map(|(i, (keys, what))| {
                 h_flex()
-                    .gap_4()
-                    .py_1()
+                    .gap_5()
+                    .py_1p5()
                     .child(
                         div()
                             .w(px(150.))
@@ -302,7 +302,7 @@ impl Rollscan {
             dialog.title(title).w(px(560.)).child(
                 v_flex().children(rows).child(
                     div()
-                        .pt_3()
+                        .pt_4()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
                         .child(SelectableText::new("shortcuts-hint", hint)),
@@ -377,8 +377,8 @@ fn chip(id: &'static str, icon: IconName, name: &'static str, on: bool, cx: &App
     let theme = cx.theme();
     h_flex()
         .id(id)
-        .gap_2()
-        .px_3()
+        .gap_3()
+        .px_4()
         .h(px(32.))
         .rounded(theme.radius)
         .border_1()
@@ -408,14 +408,14 @@ impl Render for Rollscan {
         let idle = self.status.read(cx).snap().idle();
         let mode = self.mode;
         let bar = h_flex()
-            .gap_3()
-            .px_3()
-            .py_2()
+            .gap_4()
+            .px_4()
+            .py_3()
             .border_b_1()
             .border_color(theme.border)
             .child(
                 h_flex()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         img(ImageSource::Image(std::sync::Arc::new(Image::from_bytes(
                             ImageFormat::Png,

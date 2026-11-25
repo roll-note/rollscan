@@ -48,7 +48,7 @@ impl Render for CopyDialog {
             let part = *part;
             let none = value.is_empty();
             h_flex()
-                .gap_3()
+                .gap_4()
                 .child(
                     div().w(px(120.)).child(
                         Checkbox::new(SharedString::from(format!("copy-{}", part.key())))
@@ -83,7 +83,7 @@ impl Render for CopyDialog {
         let n = self.targets();
         let ready = !self.ticked.is_empty() && n > 0;
         v_flex()
-            .gap_3()
+            .gap_4()
             .child(legend("What to copy"))
             .children(parts)
             .child(div().text_xs().text_color(theme.muted_foreground).child(
@@ -118,8 +118,8 @@ impl Render for CopyDialog {
             )
             .child(
                 h_flex()
-                    .pt_2()
-                    .gap_2()
+                    .pt_3()
+                    .gap_3()
                     .justify_end()
                     .child(
                         Button::new("copy-cancel")

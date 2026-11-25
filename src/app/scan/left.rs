@@ -15,7 +15,7 @@ use super::{Controls, ScanView, texts};
 
 /// A group of the panel, under its title.
 pub(super) fn group(title: &'static str) -> Div {
-    v_flex().gap_2().child(
+    v_flex().gap_3().child(
         div()
             .font_weight(FontWeight::SEMIBOLD)
             .child(SelectableText::new(title, title)),
@@ -24,7 +24,7 @@ pub(super) fn group(title: &'static str) -> Div {
 
 /// What a control is, over it.
 pub(super) fn field_label(text: impl IntoElement) -> Div {
-    div().pt_1().text_sm().child(text)
+    div().pt_1p5().text_sm().child(text)
 }
 
 /// A line of help, small and quiet; `id` tells it from the other lines of its group.
@@ -81,7 +81,7 @@ impl ScanView {
         let locked = controls.locked;
         let polarity = json!(s.polarity);
         let film = v_flex()
-            .gap_2()
+            .gap_3()
             .child(segmented("film", "film", FILMS, &s.film, locked, cx))
             .child(field_label(SelectableText::new("frame-size", "Frame size")))
             .child(
@@ -107,12 +107,12 @@ impl ScanView {
 
         let muted = cx.theme().muted_foreground;
         let roll = v_flex()
-            .gap_1()
+            .gap_1p5()
             .child(field_label(SelectableText::new("name", "Name")))
             .child(Input::new(&self.name).small().disabled(locked))
             .child(field_label(
                 h_flex()
-                    .gap_1()
+                    .gap_1p5()
                     .child(SelectableText::new("file-name", "File name"))
                     .child(
                         div()
@@ -125,7 +125,7 @@ impl ScanView {
             .child(field_label(SelectableText::new("saved-in", "Saved in")))
             .child(
                 h_flex()
-                    .gap_1()
+                    .gap_1p5()
                     .child(
                         div()
                             .flex_1()
@@ -158,18 +158,18 @@ impl ScanView {
             )
             .child(
                 h_flex()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         v_flex()
                             .flex_1()
-                            .gap_1()
+                            .gap_1p5()
                             .child(field_label(SelectableText::new("frames", "Frames")))
                             .child(NumberInput::new(&self.frames).small().disabled(locked)),
                     )
                     .child(
                         v_flex()
                             .flex_1()
-                            .gap_1()
+                            .gap_1p5()
                             .child(field_label(SelectableText::new(
                                 "first-number",
                                 "First number",
@@ -184,8 +184,8 @@ impl ScanView {
             .flex_none()
             .h_full()
             .overflow_y_scroll()
-            .p_4()
-            .gap_6()
+            .p_5()
+            .gap_8()
             .child(group("Film").child(film))
             .child(group("Roll").child(roll))
             .child(self.render_setup(snap, controls, cx))
@@ -207,8 +207,8 @@ impl ScanView {
         let open = self.setup_open;
         let summary = h_flex()
             .id("setup-summary")
-            .gap_2()
-            .py_1()
+            .gap_3()
+            .py_1p5()
             .cursor_pointer()
             .child(div().font_weight(FontWeight::SEMIBOLD).child("Setup"))
             .child(
@@ -234,8 +234,8 @@ impl ScanView {
                 cx.notify();
             }));
         let body = v_flex()
-            .gap_2()
-            .pt_1()
+            .gap_3()
+            .pt_1p5()
             .child(
                 div()
                     .text_sm()
@@ -279,7 +279,7 @@ impl ScanView {
             ));
         Collapsible::new()
             .open(open)
-            .pt_3()
+            .pt_4()
             .border_t_1()
             .border_color(theme.border)
             .child(summary)

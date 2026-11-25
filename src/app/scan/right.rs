@@ -28,7 +28,7 @@ impl ScanView {
                 .enumerate()
                 .map(|(i, (ok, text))| {
                     h_flex()
-                        .gap_2()
+                        .gap_3()
                         .items_start()
                         .text_sm()
                         .text_color(if ok {
@@ -67,9 +67,9 @@ impl ScanView {
                 NoteKind::Error => (IconName::CircleAlert, theme.danger),
             };
             h_flex()
-                .gap_2()
+                .gap_3()
                 .items_start()
-                .p_2()
+                .p_3()
                 .rounded(theme.radius)
                 .border_1()
                 .border_color(colour.opacity(0.4))
@@ -122,7 +122,7 @@ impl ScanView {
             .min_h(px(96.))
             .overflow_y_scroll()
             .track_scroll(&self.log_scroll)
-            .gap_1()
+            .gap_1p5()
             .text_sm()
             .text_color(theme.muted_foreground)
             .when(self.log.is_empty(), |log| {
@@ -140,8 +140,8 @@ impl ScanView {
             .w(px(300.))
             .flex_none()
             .h_full()
-            .p_4()
-            .gap_4()
+            .p_5()
+            .gap_5()
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -149,11 +149,11 @@ impl ScanView {
             )
             .child(
                 v_flex()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         h_flex()
                             .items_baseline()
-                            .gap_2()
+                            .gap_3()
                             .child(
                                 div()
                                     .text_3xl()
@@ -169,7 +169,7 @@ impl ScanView {
                     )
                     .child(Progress::new("scan-progress").value(full * 100.0)),
             )
-            .child(v_flex().gap_1().children(ready))
+            .child(v_flex().gap_1p5().children(ready))
             .child(scan_button)
             .children(note)
             .when(controls.scan_shown && scanned > 0, |panel| {
@@ -185,7 +185,7 @@ impl ScanView {
             })
             .child(
                 div()
-                    .pt_3()
+                    .pt_4()
                     .border_t_1()
                     .border_color(theme.border)
                     .text_sm()

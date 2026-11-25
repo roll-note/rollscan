@@ -42,7 +42,7 @@ fn muted(id: &'static str, text: impl Into<SharedString>, cx: &App) -> Div {
 /// A sub-heading in a group.
 fn sub(text: &'static str, cx: &App) -> Div {
     div()
-        .pt_2()
+        .pt_3()
         .text_xs()
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(cx.theme().muted_foreground)
@@ -95,20 +95,20 @@ impl ConvertView {
             .h_full()
             .border_l_1()
             .border_color(theme.border)
-            .child(div().key_context("Tabs").px_2().pt_2().child(tabs))
+            .child(div().key_context("Tabs").px_3().pt_3().child(tabs))
             .child(
                 div()
                     .id("inspector-scroll")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p_3()
+                    .p_4()
                     .child(body),
             )
             .child(
                 h_flex()
-                    .gap_2()
-                    .p_3()
+                    .gap_3()
+                    .p_4()
                     .border_t_1()
                     .border_color(theme.border)
                     .child(
@@ -153,7 +153,7 @@ impl ConvertView {
         let theme = cx.theme().colors;
         let title = h_flex()
             .id(SharedString::from(format!("fold-{name}")))
-            .gap_2()
+            .gap_3()
             .tooltip(tip(title_tip))
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
             .when(!note.is_empty(), |t| {
@@ -214,11 +214,11 @@ impl ConvertView {
                 this.show_converted(picked.first() == Some(&1), window, cx)
             }));
         let head = v_flex()
-            .gap_3()
-            .pb_3()
+            .gap_4()
+            .pb_4()
             .child(
                 h_flex()
-                    .gap_2()
+                    .gap_3()
                     .child(shown)
                     .child(div().flex_1())
                     .child(
@@ -240,7 +240,7 @@ impl ConvertView {
                 head.child(
                     v_flex()
                         .id("histogram")
-                        .gap_1()
+                        .gap_1p5()
                         .tooltip(tip("The frame's red, green and blue, from black at the left to white at the right, and the share of it clipped to black and to white"))
                         .child(
                             canvas(
@@ -270,9 +270,9 @@ impl ConvertView {
                 if checks.is_empty() {
                     checks.push((true, "Nothing to check in this conversion".into()));
                 }
-                head.child(v_flex().gap_1().children(checks.into_iter().enumerate().map(|(i, (ok, text))| {
+                head.child(v_flex().gap_1p5().children(checks.into_iter().enumerate().map(|(i, (ok, text))| {
                     h_flex()
-                        .gap_2()
+                        .gap_3()
                         .items_start()
                         .text_sm()
                         .child(
@@ -287,7 +287,7 @@ impl ConvertView {
             .when(negative && !converted, |head| {
                 head.child(
                     h_flex()
-                        .gap_1()
+                        .gap_1p5()
                         .text_sm()
                         .text_color(theme.muted_foreground)
                         .child(SelectableText::new("pick-hint-1", "Pick"))
@@ -312,11 +312,11 @@ impl ConvertView {
             count(adjusted.changed(&Slider::COLOUR) + usize::from(adjusted.black_and_white));
         let curves_note = count(adjusted.curves_changed());
         let tone = v_flex()
-            .gap_2()
+            .gap_3()
             .children(Slider::TONE.map(|s| self.adjust_row(s, locked, false, cx)));
         let grey = adjusted.black_and_white;
         let colour = v_flex()
-            .gap_2()
+            .gap_3()
             .child(
                 div()
                     .id("adj-bw-row")
@@ -340,7 +340,7 @@ impl ConvertView {
             .child(sub("Highlights", cx))
             .child(self.adjust_row(Slider::HighlightWarmth, locked, false, cx))
             .child(self.adjust_row(Slider::HighlightTint, locked, false, cx))
-            .child(div().pt_2().child(self.adjust_row(Slider::Saturation, locked, grey, cx)));
+            .child(div().pt_3().child(self.adjust_row(Slider::Saturation, locked, grey, cx)));
 
         let details = match &report {
             None => muted(
@@ -356,7 +356,7 @@ impl ConvertView {
                            value: String| {
                     h_flex()
                         .id(id)
-                        .gap_3()
+                        .gap_4()
                         .text_sm()
                         .tooltip(tip(tip_text))
                         .child(
@@ -372,7 +372,7 @@ impl ConvertView {
                         )
                 };
                 v_flex()
-                    .gap_1()
+                    .gap_1p5()
                     .child(row("m-base", "Film base", "The bare film as the sensor read it, red, green and blue", numbers(&r.base, 3)))
                     .child(row("m-wb", "White balance", "What each channel is multiplied by so that the film base comes out grey, green kept as it is", numbers(&r.wb, 2)))
                     .child(row("m-black", "Black at", "Where black is set in each channel, from the shadows clipped", numbers(&r.levels.lo, 2)))
@@ -388,7 +388,7 @@ impl ConvertView {
         };
 
         v_flex()
-            .gap_1()
+            .gap_1p5()
             .child(head)
             .child(self.fold(
                 "tone",
@@ -452,7 +452,7 @@ impl ConvertView {
         let value = adjusted_of(&self.room).get(slider);
         let index = Slider::ALL.iter().position(|&s| s == slider).unwrap_or(0);
         h_flex()
-            .gap_2()
+            .gap_3()
             .child(
                 div()
                     .id(("adj-label", index))
@@ -555,10 +555,10 @@ impl ConvertView {
         )
         .size(px(CURVE_SIDE));
         v_flex()
-            .gap_2()
+            .gap_3()
             .child(
                 h_flex()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         group.on_click(cx.listener(|this, picked: &Vec<usize>, window, cx| {
                             if let Some(&i) = picked.first() {
@@ -681,11 +681,11 @@ impl ConvertView {
                          cx: &mut Context<Self>| {
             let state_tip = state.clone();
             h_flex()
-                .gap_2()
+                .gap_3()
                 .child(
                     h_flex()
                         .w(px(80.))
-                        .gap_2()
+                        .gap_3()
                         .text_sm()
                         .child(key_square(kind))
                         .child(SelectableText::new(name, name)),
@@ -721,7 +721,7 @@ impl ConvertView {
                 )
         };
         let drawn = v_flex()
-            .gap_2()
+            .gap_3()
             .child(drawn_row(
                 Kind::Base,
                 "Base",
@@ -790,7 +790,7 @@ impl ConvertView {
             h_flex()
                 .id(id)
                 .flex_1()
-                .gap_2()
+                .gap_3()
                 .text_sm()
                 .tooltip(tip(tip_text))
                 .child(SelectableText::new("name", name))
@@ -801,17 +801,17 @@ impl ConvertView {
                 )
         };
         let layers = v_flex()
-            .gap_2()
+            .gap_3()
             .child(
                 h_flex()
-                    .gap_3()
+                    .gap_4()
                     .child(field("layer-red-row", "Red", "Red's contrast as a share of green's, for every negative. Empty: measured on each.", &self.layer_red, room.busy))
                     .child(field("layer-blue-row", "Blue", "Blue's contrast as a share of green's, for every negative. Empty: measured on each.", &self.layer_blue, room.busy)),
             )
             .child(muted("layers-text", room.layers_text(measured), cx))
             .child(
                 h_flex()
-                    .gap_3()
+                    .gap_4()
                     .child(
                         Button::new("layers-keep")
                             .link()
@@ -851,7 +851,7 @@ impl ConvertView {
                     ),
             );
         let clipping = h_flex()
-            .gap_3()
+            .gap_4()
             .child(field(
                 "clip-shadows-row",
                 "Shadows",
@@ -869,10 +869,10 @@ impl ConvertView {
 
         let out_dir = self.out_dir(cx);
         let saving = v_flex()
-            .gap_2()
+            .gap_3()
             .child(
                 h_flex()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         div()
                             .id("positives-path")
@@ -901,7 +901,7 @@ impl ConvertView {
                     .id("convert-log")
                     .max_h(px(200.))
                     .overflow_y_scroll()
-                    .gap_1()
+                    .gap_1p5()
                     .children(self.save_log.iter().enumerate().map(|(i, line)| {
                         div()
                             .text_xs()
@@ -916,7 +916,7 @@ impl ConvertView {
             "auto"
         };
         v_flex()
-            .gap_1()
+            .gap_1p5()
             .child(self.fold(
                 "drawn",
                 "Drawn on the picture",

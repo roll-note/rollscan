@@ -29,9 +29,9 @@ impl ConvertView {
         let others_picked = picked.iter().any(|&id| Some(id) != room.current);
 
         let head = h_flex()
-            .gap_3()
-            .px_3()
-            .py_1()
+            .gap_4()
+            .px_4()
+            .py_1p5()
             .min_h(px(36.))
             .child(
                 div()
@@ -128,7 +128,7 @@ impl ConvertView {
                     .id(("loading", i))
                     .w(px(TILE_W))
                     .flex_none()
-                    .gap_1()
+                    .gap_1p5()
                     .child(
                         h_flex()
                             .h(px(THUMB_H))
@@ -155,9 +155,9 @@ impl ConvertView {
                 h_flex()
                     .id("negatives")
                     .items_start()
-                    .gap_2()
-                    .px_3()
-                    .pb_3()
+                    .gap_3()
+                    .px_4()
+                    .pb_4()
                     .overflow_x_scroll()
                     .track_scroll(&self.strip_scroll)
                     .child(add)
@@ -227,8 +227,8 @@ impl ConvertView {
             .relative()
             .w(px(TILE_W))
             .flex_none()
-            .gap_1()
-            .p_1()
+            .gap_1p5()
+            .p_1p5()
             .rounded(radius)
             .border_2()
             .border_color(if current {
@@ -240,7 +240,7 @@ impl ConvertView {
             .child(picture)
             .child(
                 h_flex()
-                    .gap_1()
+                    .gap_1p5()
                     .child(
                         Checkbox::new(("select", id))
                             .checked(selected)

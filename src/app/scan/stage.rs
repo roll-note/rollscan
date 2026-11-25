@@ -65,8 +65,8 @@ impl ScanView {
                             .child(
                                 div()
                                     .max_w(px(320.))
-                                    .px_3()
-                                    .py_2()
+                                    .px_4()
+                                    .py_3()
                                     .rounded(cx.theme().radius)
                                     .bg(gpui_kit::black().opacity(0.7))
                                     .text_color(gpui_kit::white())
@@ -84,8 +84,8 @@ impl ScanView {
 
         v_flex()
             .size_full()
-            .p_4()
-            .gap_3()
+            .p_5()
+            .gap_4()
             .child(picture_area)
             .when_some(self.base_step, |stage, step| {
                 stage.child(self.render_base_step(step, snap, cx))
@@ -260,7 +260,7 @@ impl ScanView {
             .flex()
             .items_center()
             .justify_center()
-            .p_6()
+            .p_8()
             .child(
                 Empty::new()
                     .header(
@@ -354,8 +354,8 @@ impl ScanView {
             .left_3()
             .right_3()
             .bottom_3()
-            .gap_3()
-            .p_3()
+            .gap_4()
+            .p_4()
             .rounded(theme.radius)
             .border_1()
             .border_l_4()
@@ -381,7 +381,7 @@ impl ScanView {
             )
             .child(
                 h_flex()
-                    .gap_2()
+                    .gap_3()
                     .child(
                         Button::new("shoot")
                             .primary()
@@ -411,7 +411,7 @@ impl ScanView {
         let asking = step == BaseStep::Base;
         let actions = h_flex()
             .flex_wrap()
-            .gap_2()
+            .gap_3()
             .when(asking, |actions| {
                 actions
                     .child(
@@ -483,8 +483,8 @@ impl ScanView {
                     })),
             );
         v_flex()
-            .gap_2()
-            .p_3()
+            .gap_3()
+            .p_4()
             .rounded(theme.radius)
             .border_1()
             .border_l_4()
@@ -543,8 +543,8 @@ impl ScanView {
             }));
         let transport =
             h_flex()
-                .gap_1()
-                .p_1()
+                .gap_1p5()
+                .p_1p5()
                 .rounded(cx.theme().radius_lg)
                 .border_1()
                 .border_color(cx.theme().border)
@@ -562,7 +562,7 @@ impl ScanView {
                 .child(steps)
                 .child(
                     div()
-                        .px_1()
+                        .px_1p5()
                         .text_sm()
                         .text_color(cx.theme().muted_foreground)
                         .child(SelectableText::new("step-unit", "mm")),
@@ -578,7 +578,7 @@ impl ScanView {
         h_flex()
             .flex_wrap()
             .justify_center()
-            .gap_3()
+            .gap_4()
             .child(transport)
             .when(controls.test_shot_shown, |bar| {
                 bar.child(
@@ -604,7 +604,7 @@ impl ScanView {
 fn legend(cx: &App) -> impl IntoElement {
     let key = |swatch: Div, text: &'static str| {
         h_flex()
-            .gap_1()
+            .gap_1p5()
             .child(swatch)
             .child(SelectableText::new(text, text))
     };
@@ -612,7 +612,7 @@ fn legend(cx: &App) -> impl IntoElement {
     h_flex()
         .flex_wrap()
         .justify_center()
-        .gap_4()
+        .gap_5()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
         .child(key(
