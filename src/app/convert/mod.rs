@@ -1,0 +1,1633 @@
+//! Convert: RAW files of colour negatives in, positives out. The picture with its tools,
+//! the negatives in a strip under it, and a panel with two tabs: the negative shown, and
+//! what serves the whole roll. What is drawn on one negative (the film's base, the frame)
+//! serves for all of them.
+mod copy;
+mod curves;
+mod geometry;
+mod histogram;
+mod inspector;
+mod picture;
+mod room;
+mod strip;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::select::{SelectEvent, SelectState};
+use gpui_kit::component::slider::{SliderEvent, SliderState};
+use gpui_kit::component::{IndexPath, WindowExt as _};
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use self::curves::Channel;
+use self::geometry::{Area, SHAPES, Shown, area_in_picture, turned};
+use self::histogram::Histogram;
+use self::room::{Adjusted, CopyPart, Layers, LayersHow, Room, Slider, ThumbKey, Tool, plural};
+use super::Backend;
+use super::picture::Zoom;
+use super::pixels::{self, Picture};
+use super::prefs;
+use super::status::Status;
+use crate::darkroom::Added;
+use crate::negative::Report;
+use crate::operations::Rgb;
+
+actions!(
+    convert,
+    [
+        Previous,
+        Next,
+        SelectAll,
+        ToggleConverted,
+        CropView,
+        HoldShot,
+        SaveShown,
+        PickGrey,
+        TurnLeft,
+        TurnRight,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
+        Back,
+        MoveTool,
+        DrawBase,
+        DrawFrame,
+        DrawGreys,
+        HoldSpace,
+    ]
+);
+
+const CONTEXT: &str = "Convert";
+/// The keys, in a field and anywhere else in Convert.
+const KEYS: &str = "Convert && !Input";
+/// The arrows belong to a slider or the tabs when one has the keyboard.
+const ARROWS: &str = "Convert && !Input && !Slider && !Tabs";
+
+pub fn init(cx: &mut App) {
+    let keys = Some(KEYS);
+    cx.bind_keys([
+        KeyBinding::new("left", Previous, Some(ARROWS)),
+        KeyBinding::new("right", Next, Some(ARROWS)),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "cmd-a"
+            } else {
+                "ctrl-a"
+            },
+            SelectAll,
+            keys,
+        ),
+        KeyBinding::new("y", ToggleConverted, keys),
+        KeyBinding::new("c", CropView, keys),
+        KeyBinding::new("b", HoldShot, keys),
+        KeyBinding::new("s", SaveShown, keys),
+        KeyBinding::new("g", PickGrey, keys),
+        KeyBinding::new("[", TurnLeft, keys),
+        KeyBinding::new("]", TurnRight, keys),
+        KeyBinding::new("+", ZoomIn, keys),
+        KeyBinding::new("shift-=", ZoomIn, keys),
+        KeyBinding::new("=", ZoomIn, keys),
+        KeyBinding::new("-", ZoomOut, keys),
+        KeyBinding::new("0", ZoomReset, keys),
+        KeyBinding::new("escape", Back, keys),
+        KeyBinding::new("h", MoveTool, keys),
+        KeyBinding::new("1", DrawBase, keys),
+        KeyBinding::new("2", DrawFrame, keys),
+        KeyBinding::new("3", DrawGreys, keys),
+        // the same keys unshifted on a French keyboard ("é" already comes as "2")
+        KeyBinding::new("&", DrawBase, keys),
+        KeyBinding::new("\"", DrawGreys, keys),
+        KeyBinding::new("space", HoldSpace, keys),
+    ]);
+}
+
+/// The Shortcuts dialog's list while Convert is shown: keys, what they do.
+pub const SHORTCUTS: &[(&str, &str)] = &[
+    ("← →", "Show the previous or the next negative"),
+    (
+        "Ctrl + click",
+        "Select a negative in the strip, or take it out of the selection",
+    ),
+    (
+        "Shift + click",
+        "Select the negatives from the last one clicked to this one",
+    ),
+    ("Ctrl + A", "Select every negative; Esc selects none"),
+    ("Y", "Convert the negative shown, or show it as shot again"),
+    ("C", "Show only the frame, or the whole picture again"),
+    ("B, held", "Show the negative as shot, to compare"),
+    ("S", "Save the positive shown"),
+    (
+        "H",
+        "Move: a click draws nothing, a drag moves the picture once zoomed in",
+    ),
+    (
+        "1 2 3",
+        "Draw the film base, the frame or greys; Esc goes back to Move",
+    ),
+    ("G", "Pick a grey; Esc stops"),
+    ("[ ]", "Turn the negative shown a quarter left or right"),
+    ("+ -", "Zoom in or out of the picture"),
+    ("0", "Show the whole picture"),
+    ("?", "Show this list"),
+];
+pub const SHORTCUTS_HINT: &str = "Shortcuts wait while you type in a field. On the picture, the mouse wheel zooms; dragging draws, and moves the picture with Space held or the middle button.";
+
+/// The longest side of a negative's small picture in the strip.
+const THUMB_SIDE: f32 = 240.0;
+
+/// What the line over the bottom of the picture says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Say {
+    /// Goes away by itself.
+    Info,
+    /// Something under way: said only when it takes a moment.
+    Busy,
+    Error,
+}
+
+/// The panel's tabs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Tab {
+    This,
+    Roll,
+}
+
+/// The negative shown as it was last made: its picture, and what its conversion found
+/// when it is a positive.
+struct Made {
+    id: u64,
+    rgb: Arc<Rgb>,
+    report: Option<Report>,
+    histogram: Option<Histogram>,
+}
+
+/// A picture made off the window's thread, with what it is.
+struct Developed {
+    rgb: Arc<Rgb>,
+    report: Option<Report>,
+    histogram: Option<Histogram>,
+    display: Picture,
+    turns: u8,
+    thumb: Picture,
+}
+
+/// What a press on the picture draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Base,
+    Frame,
+    Greys,
+    /// A grey for the mid-tones: warmth and tint are set from it.
+    Neutral,
+}
+
+/// A rectangle being drawn, or one taken hold of.
+struct Drawing {
+    kind: Kind,
+    from: (usize, usize),
+    area: Option<Area>,
+    grip: Option<geometry::Grip>,
+}
+
+/// An adjustment's slider and its field.
+struct AdjustWidgets {
+    slider: Slider,
+    state: Entity<SliderState>,
+    field: Entity<InputState>,
+}
+
+/// The groups that fold, open or not.
+const FOLDS: [(&str, bool); 8] = [
+    ("tone", true),
+    ("colour", true),
+    ("curves", false),
+    ("details", false),
+    ("drawn", true),
+    ("layers", true),
+    ("clipping", true),
+    ("saving", true),
+];
+
+pub struct ConvertView {
+    backend: Backend,
+    status: Entity<Status>,
+    focus_handle: FocusHandle,
+    room: Room,
+    /// The negative shown as last made, and its picture as drawn (turned) with the
+    /// negative and the turn it was made for.
+    made: Option<Made>,
+    display: Option<Picture>,
+    display_key: Option<(u64, u8)>,
+    /// The negative as shot, drawn over its positive while B is held.
+    shot: Option<Picture>,
+    shot_key: Option<(u64, u8)>,
+    before: bool,
+    /// The small pictures in the strip, with what they show.
+    thumbs: HashMap<u64, (ThumbKey, Option<Picture>)>,
+    thumbing: bool,
+    remaking: bool,
+    /// Only the last picture asked for is shown.
+    seq: u64,
+    in_flight: usize,
+    develop_again: bool,
+    /// Files waiting to be read, one at a time in the order they came.
+    adding: Vec<PathBuf>,
+    reading: bool,
+    zoom: Zoom,
+    place: Bounds<Pixels>,
+    drawing: Option<Drawing>,
+    panning: Option<Point<Pixels>>,
+    space_held: bool,
+    cursor: CursorStyle,
+    said: Option<(SharedString, Say)>,
+    say_timer: Option<Task<()>>,
+    save_log: Vec<String>,
+    tab: Tab,
+    folds: HashMap<&'static str, bool>,
+    curve_channel: Channel,
+    curve_drag: Option<(Channel, usize, Vec<[f32; 2]>)>,
+    copy_parts: Vec<CopyPart>,
+    adjusts: Vec<AdjustWidgets>,
+    clip_shadows: Entity<InputState>,
+    clip_highlights: Entity<InputState>,
+    layer_red: Entity<InputState>,
+    layer_blue: Entity<InputState>,
+    shape: Entity<SelectState<Vec<SharedString>>>,
+    strip_scroll: ScrollHandle,
+    /// The layers measured the fields' placeholders show.
+    placeholders_of: Option<Option<[f32; 3]>>,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl ConvertView {
+    pub fn new(
+        backend: Backend,
+        status: Entity<Status>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut subscriptions = vec![cx.observe(&status, |_, _, cx| cx.notify())];
+        let mut adjusts = Vec::new();
+        for slider in Slider::ALL {
+            let state = cx.new(|_| {
+                SliderState::new()
+                    .min(-100.)
+                    .max(100.)
+                    .step(1.)
+                    .default_value(0.)
+            });
+            let field = cx.new(|cx| InputState::new(window, cx).default_value("0"));
+            subscriptions.push(cx.subscribe_in(
+                &state,
+                window,
+                move |this, _, event: &SliderEvent, window, cx| {
+                    if let SliderEvent::Change(value) = event {
+                        this.adjust_to(slider, value.start() as f64, window, cx);
+                    }
+                },
+            ));
+            subscriptions.push(cx.subscribe_in(
+                &field,
+                window,
+                move |this, field, event: &InputEvent, window, cx| {
+                    let text = field.read(cx).value().trim().to_string();
+                    match event {
+                        // "-" or an empty field are on the way to a number
+                        InputEvent::Change if text.is_empty() || text == "-" => {}
+                        InputEvent::Change => this.adjust_to(slider, typed(&text), window, cx),
+                        // leaving the field shows what was kept: a value out of range
+                        // held, an empty one as 0
+                        InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                            this.adjust_to(slider, typed(&text), window, cx);
+                            this.sync_fields(true, window, cx);
+                        }
+                        InputEvent::Focus => {}
+                    }
+                },
+            ));
+            adjusts.push(AdjustWidgets {
+                slider,
+                state,
+                field,
+            });
+        }
+
+        let clip_shadows = cx.new(|cx| InputState::new(window, cx).default_value("0.5"));
+        let clip_highlights = cx.new(|cx| InputState::new(window, cx).default_value("0.001"));
+        for (field, shadows) in [(&clip_shadows, true), (&clip_highlights, false)] {
+            subscriptions.push(cx.subscribe_in(
+                field,
+                window,
+                move |this, field, event: &InputEvent, window, cx| {
+                    if let InputEvent::Change = event {
+                        let value = typed(field.read(cx).value().trim()) as f32;
+                        if shadows {
+                            this.room.clip_shadows = value;
+                        } else {
+                            this.room.clip_highlights = value;
+                        }
+                        this.changed(window, cx);
+                        if this.room.is_converted(this.room.current) {
+                            this.develop_soon(window, cx);
+                        }
+                    }
+                },
+            ));
+        }
+        let layer_red = cx.new(|cx| InputState::new(window, cx).placeholder("auto"));
+        let layer_blue = cx.new(|cx| InputState::new(window, cx).placeholder("auto"));
+        for field in [&layer_red, &layer_blue] {
+            subscriptions.push(cx.subscribe_in(
+                field,
+                window,
+                |this, _, event: &InputEvent, window, cx| {
+                    if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                        this.layers_typed(window, cx);
+                    }
+                },
+            ));
+        }
+
+        let frame_shape = prefs::get("frame-shape")
+            .and_then(|v| v.as_f64())
+            .map(|v| v as f32)
+            .filter(|v| SHAPES.iter().any(|(ratio, _)| ratio == v))
+            .unwrap_or(0.0);
+        let shape_index = SHAPES.iter().position(|(r, _)| *r == frame_shape);
+        let shape = cx.new(|cx| {
+            SelectState::new(
+                SHAPES
+                    .iter()
+                    .map(|(_, name)| SharedString::from(*name))
+                    .collect(),
+                shape_index.map(IndexPath::new),
+                window,
+                cx,
+            )
+        });
+        subscriptions.push(cx.subscribe_in(
+            &shape,
+            window,
+            |this, _, event: &SelectEvent<Vec<SharedString>>, window, cx| {
+                let SelectEvent::Confirm(Some(name)) = event else {
+                    return;
+                };
+                let Some(&(ratio, _)) = SHAPES.iter().find(|(_, n)| *n == name.as_ref()) else {
+                    return;
+                };
+                prefs::set("frame-shape", json!(ratio));
+                this.room.set_frame_shape(ratio);
+                this.changed(window, cx);
+                this.develop_if_converted(window, cx);
+            },
+        ));
+        // the window left with a key held: it is not held any more
+        subscriptions.push(cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.space_held = false;
+                if this.before {
+                    this.hold_shot(false, window, cx);
+                }
+            }
+        }));
+
+        let kept = prefs::get("folds");
+        let folds = FOLDS
+            .into_iter()
+            .map(|(name, open)| {
+                let kept = kept.as_ref().and_then(|k| k[name].as_bool());
+                (name, kept.unwrap_or(open))
+            })
+            .collect();
+        let copy_parts = prefs::get("copy")
+            .and_then(|v| {
+                v.as_array().map(|parts| {
+                    parts
+                        .iter()
+                        .filter_map(|p| p.as_str().and_then(CopyPart::from_key))
+                        .collect()
+                })
+            })
+            .unwrap_or_else(|| CopyPart::FIRST.to_vec());
+        let mut room = Room::default();
+        room.frame_shape = frame_shape;
+
+        ConvertView {
+            backend,
+            status,
+            focus_handle: cx.focus_handle(),
+            room,
+            made: None,
+            display: None,
+            display_key: None,
+            shot: None,
+            shot_key: None,
+            before: false,
+            thumbs: HashMap::new(),
+            thumbing: false,
+            remaking: false,
+            seq: 0,
+            in_flight: 0,
+            develop_again: false,
+            adding: Vec::new(),
+            reading: false,
+            zoom: Zoom::FIT,
+            place: Bounds::default(),
+            drawing: None,
+            panning: None,
+            space_held: false,
+            cursor: CursorStyle::Arrow,
+            said: None,
+            say_timer: None,
+            save_log: Vec::new(),
+            tab: Tab::This,
+            folds,
+            curve_channel: Channel::Master,
+            curve_drag: None,
+            copy_parts,
+            adjusts,
+            clip_shadows,
+            clip_highlights,
+            layer_red,
+            layer_blue,
+            shape,
+            strip_scroll: ScrollHandle::new(),
+            placeholders_of: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    /// RAW files dropped on the window, picked, or saved by the latest scan: each taken
+    /// in where it lies, the ones that can't be read said so.
+    pub fn add_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        for path in paths {
+            self.room.loading.push(file_name(&path));
+            self.adding.push(path);
+        }
+        self.read_next(window, cx);
+        cx.notify();
+    }
+
+    /// The next file waiting read, off the window's thread.
+    fn read_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reading || self.adding.is_empty() {
+            return;
+        }
+        self.reading = true;
+        let path = self.adding.remove(0);
+        let name = file_name(&path);
+        let read = self
+            .backend
+            .run(cx, move |backend| Ok(backend.darkroom.add_path(&path)?));
+        cx.spawn_in(window, async move |this, cx| {
+            let done = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.reading = false;
+                if let Some(at) = this.room.loading.iter().position(|n| *n == name) {
+                    this.room.loading.remove(at);
+                }
+                match done {
+                    Ok(added) => {
+                        let id = added.id;
+                        this.room.negatives.push(added);
+                        if this.room.current.is_none() {
+                            this.select(Some(id), window, cx);
+                        }
+                    }
+                    Err(e) => {
+                        let said = if e.contains(name.as_str()) {
+                            e.to_string()
+                        } else {
+                            format!("{name}: {e}")
+                        };
+                        window.push_notification(Notification::error(said), cx);
+                    }
+                }
+                this.changed(window, cx);
+                this.read_next(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// RAW files picked in the system's file picker.
+    fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.room.busy {
+            return;
+        }
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: Some("Add".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let picked = picked.await;
+            let _ = this.update_in(cx, |this, window, cx| match picked {
+                Ok(Ok(Some(paths))) => this.add_paths(paths, window, cx),
+                Ok(Ok(None)) | Err(_) => {}
+                Ok(Err(e)) => window.push_notification(
+                    Notification::error(format!("Can't open the file picker: {e}")),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    /// Another folder for the scans and the positives, picked in the system's picker.
+    fn pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Use this folder".into()),
+        });
+        let status = self.status.clone();
+        let backend = self.backend.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let folder = match picked.await {
+                Ok(Ok(Some(paths))) => paths.into_iter().next(),
+                Ok(Ok(None)) | Err(_) => None,
+                Ok(Err(e)) => {
+                    let _ = cx.update(|window, cx| {
+                        window.push_notification(
+                            Notification::error(format!("Can't open the folder picker: {e}")),
+                            cx,
+                        )
+                    });
+                    None
+                }
+            };
+            let Some(folder) = folder else {
+                return;
+            };
+            let Ok(set) = cx.update(|_, cx| {
+                backend.run(cx, move |backend| {
+                    let mut changes = serde_json::Map::new();
+                    changes.insert(
+                        "out_dir".into(),
+                        Value::String(folder.to_string_lossy().into_owned()),
+                    );
+                    backend.session.update_settings(changes)
+                })
+            }) else {
+                return;
+            };
+            let done = set.await;
+            let _ = cx.update(|window, cx| {
+                if let Err(e) = done {
+                    window.push_notification(Notification::error(e), cx);
+                }
+                status.update(cx, |status, cx| status.reload(cx));
+            });
+        })
+        .detach();
+    }
+
+    /// Where the positives are saved: the scans' folder.
+    fn out_dir(&self, cx: &App) -> String {
+        self.status.read(cx).snap().settings.out_dir.clone()
+    }
+
+    // ---- what is shown
+
+    /// Says what the app is doing or what went wrong, over the bottom of the picture.
+    /// Making a positive again takes a moment as a slider moves: said only when it takes
+    /// longer.
+    fn say(&mut self, text: impl Into<SharedString>, kind: Say, cx: &mut Context<Self>) {
+        let text: SharedString = text.into();
+        self.say_timer = None;
+        if text.is_empty() {
+            self.said = None;
+            cx.notify();
+            return;
+        }
+        if kind == Say::Busy && self.said.is_none() {
+            self.say_timer = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.said = Some((text, kind));
+                    cx.notify();
+                });
+            }));
+            return;
+        }
+        self.said = Some((text, kind));
+        if kind == Say::Info {
+            self.say_timer = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(Duration::from_secs(6)).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.said = None;
+                    cx.notify();
+                });
+            }));
+        }
+        cx.notify();
+    }
+
+    /// Shows the negative `id` (none: nothing), as shot or converted as set now.
+    fn select(&mut self, id: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.room.current != id {
+            pixels::replace(&mut self.display, None, window);
+            self.display_key = None;
+            self.made = None;
+        }
+        if self.shot_key.is_some_and(|(of, _)| Some(of) != id) {
+            pixels::replace(&mut self.shot, None, window);
+            self.shot_key = None;
+        }
+        self.room.current = id;
+        self.changed(window, cx);
+        if id.is_none() {
+            self.say("", Say::Info, cx);
+        } else {
+            self.develop(window, cx);
+        }
+    }
+
+    /// The negative before or after the one shown, brought into sight in the strip.
+    fn step(&mut self, by: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(next) = self.room.step(by) {
+            self.select(Some(next), window, cx);
+        }
+        if let Some(at) = self
+            .room
+            .current
+            .and_then(|id| self.room.negatives.iter().position(|n| n.id == id))
+        {
+            // the strip starts with the button that adds files
+            self.strip_scroll.scroll_to_item(at + 1);
+        }
+    }
+
+    /// Shows the negative shown again: as shot, or converted with what is set now.
+    fn develop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(negative) = self.room.current_negative().cloned() else {
+            return;
+        };
+        self.seq += 1;
+        let seq = self.seq;
+        let id = negative.id;
+        let converted = self.room.converted.contains(&id);
+        let recipe = self.room.recipe_for(id);
+        let key = self.room.thumb_key(id);
+        let turns = self.room.turns_of(id);
+        let frame = self.room.frame_of(id);
+        self.say(if converted { "Converting…" } else { "" }, Say::Busy, cx);
+        self.in_flight += 1;
+        let job = self.backend.run(cx, move |backend| {
+            let (rgb, report) = if converted {
+                let (rgb, report) = backend.darkroom.preview(id, &recipe)?;
+                (rgb, Some(report))
+            } else {
+                (backend.darkroom.negative(id)?, None)
+            };
+            let histogram = report
+                .as_ref()
+                .map(|_| Histogram::of(&rgb, frame_part(&rgb, &negative, frame)));
+            Ok(Developed {
+                display: display_of(&rgb, turns),
+                thumb: thumb_of(&rgb, &negative, frame, turns),
+                rgb: Arc::new(rgb),
+                report,
+                histogram,
+                turns,
+            })
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = job.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.developed(id, seq, key, done, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    fn developed(
+        &mut self,
+        id: u64,
+        seq: u64,
+        key: ThumbKey,
+        done: Result<Developed, SharedString>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.in_flight -= 1;
+        if seq == self.seq {
+            match done {
+                Ok(made) if self.room.current == Some(id) => {
+                    if let Some(report) = &made.report
+                        && let Some(base) = &mut self.room.base
+                        && base.from == Some(id)
+                    {
+                        base.rgb = Some(report.base);
+                    }
+                    pixels::replace(&mut self.display, Some(made.display), window);
+                    self.display_key = Some((id, made.turns));
+                    self.made = Some(Made {
+                        id,
+                        rgb: made.rgb,
+                        report: made.report,
+                        histogram: made.histogram,
+                    });
+                    self.set_thumb(id, key, Some(made.thumb), window);
+                    self.say("", Say::Info, cx);
+                }
+                Ok(_) => {}
+                Err(e) => self.say(e, Say::Error, cx),
+            }
+        }
+        if self.in_flight == 0 && self.develop_again {
+            self.develop_again = false;
+            self.develop(window, cx);
+        }
+        self.changed(window, cx);
+    }
+
+    /// While a slider moves, the positive follows it: made again as soon as the last one
+    /// is shown, with the values set by then. One at a time, so the app never falls
+    /// behind.
+    fn develop_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_flight > 0 {
+            self.develop_again = true;
+        } else {
+            self.develop(window, cx);
+        }
+    }
+
+    /// The settings change what a converted negative looks like: one shown as shot stays
+    /// as it is.
+    fn develop_if_converted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.room.is_converted(self.room.current) {
+            self.develop(window, cx);
+        }
+    }
+
+    /// The negative shown, as shot or as a positive.
+    fn show_converted(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.room.current else {
+            return;
+        };
+        if self.room.busy {
+            return;
+        }
+        if on {
+            self.room.converted.insert(id);
+        } else {
+            self.room.converted.remove(&id);
+        }
+        self.changed(window, cx);
+        self.develop(window, cx);
+    }
+
+    /// The negatives selected: all into positives, or all back as shot.
+    fn convert_many(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = self.room.picked_ids();
+        let back = picked.iter().all(|id| self.room.converted.contains(id));
+        for id in &picked {
+            if back {
+                self.room.converted.remove(id);
+            } else {
+                self.room.converted.insert(*id);
+            }
+        }
+        self.changed(window, cx);
+        if self.room.current.is_some_and(|id| picked.contains(&id)) {
+            self.develop(window, cx);
+        }
+    }
+
+    /// The base drawn on a negative still shown as shot: measured now, without converting
+    /// what is shown, so that it serves for the other negatives.
+    fn measure_base(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let recipe = self.room.recipe_for(id);
+        let job = self.backend.run(cx, move |backend| {
+            Ok(backend.darkroom.preview(id, &recipe)?.1.base)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = job.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match done {
+                    Ok(rgb) => {
+                        if let Some(base) = &mut this.room.base
+                            && base.from == Some(id)
+                        {
+                            base.rgb = Some(rgb);
+                        }
+                    }
+                    Err(e) => window.push_notification(Notification::error(e), cx),
+                }
+                this.changed(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The colour layers' contrasts, solved from the greys picked: set for every
+    /// negative. A pick the app refuses (bare film, say) is taken back.
+    fn solve_layers(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(greys) = self.room.greys.as_ref().map(|g| g.areas.clone()) else {
+            return;
+        };
+        let recipe = self.room.recipe_for(id);
+        let job = self.backend.run(cx, move |backend| {
+            Ok(backend.darkroom.layers_from(id, &recipe, &greys)?)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = job.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match done {
+                    Ok(rgb) => {
+                        let from = this.room.negative(id).map(|n| n.name.clone());
+                        this.room.layers = Some(Layers {
+                            rgb,
+                            how: LayersHow::Greys,
+                            from,
+                        });
+                    }
+                    Err(e) => {
+                        this.room.grey_refused();
+                        window.push_notification(Notification::error(e), cx);
+                    }
+                }
+                this.changed(window, cx);
+                this.develop_if_converted(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The grey picker: what is under the click comes out grey, warmth and tint set so.
+    fn pick_neutral(&mut self, id: u64, area: Area, window: &mut Window, cx: &mut Context<Self>) {
+        self.room.picking = false;
+        let recipe = self.room.recipe_for(id);
+        let job = self.backend.run(cx, move |backend| {
+            Ok(backend.darkroom.neutral(id, &recipe, area)?)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = job.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match done {
+                    Ok((warmth, tint)) => {
+                        let mut mine = this.room.adjusted(id);
+                        mine.set(Slider::Warmth, (warmth * 100.0).round() as i32);
+                        mine.set(Slider::Tint, (tint * 100.0).round() as i32);
+                        this.room.set_adjusted(id, mine);
+                    }
+                    Err(e) => window.push_notification(Notification::error(e), cx),
+                }
+                this.changed(window, cx);
+                this.develop_if_converted(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    // ---- what is set on the negative shown
+
+    /// One adjustment of the negative shown set to a value, from its slider, typed, or
+    /// put back to none: kept with the negative, and the positive made again.
+    fn adjust_to(
+        &mut self,
+        slider: Slider,
+        value: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self
+            .room
+            .current
+            .filter(|id| self.room.converted.contains(id))
+        else {
+            return;
+        };
+        let mut mine = self.room.adjusted(id);
+        let value = if value.is_finite() {
+            value.round() as i32
+        } else {
+            0
+        };
+        if mine.get(slider) == value.clamp(-100, 100) {
+            return;
+        }
+        mine.set(slider, value);
+        self.room.set_adjusted(id, mine);
+        self.changed(window, cx);
+        self.develop_soon(window, cx);
+    }
+
+    /// Black and white, on or off.
+    fn set_black_and_white(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self
+            .room
+            .current
+            .filter(|id| self.room.converted.contains(id))
+        else {
+            return;
+        };
+        let mut mine = self.room.adjusted(id);
+        mine.black_and_white = on;
+        self.room.set_adjusted(id, mine);
+        self.changed(window, cx);
+        self.develop_soon(window, cx);
+    }
+
+    /// Every adjustment and curve of the negative shown back to none.
+    fn reset_adjustments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.room.current {
+            self.room.adjust.remove(&id);
+        }
+        self.changed(window, cx);
+        self.develop_if_converted(window, cx);
+    }
+
+    /// The curve of a channel set for the negative shown, and the positive made again.
+    fn set_curve(
+        &mut self,
+        channel: Channel,
+        points: Vec<[f32; 2]>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(id) = self
+            .room
+            .current
+            .filter(|id| self.room.converted.contains(id))
+        else {
+            return;
+        };
+        let mut mine = self.room.adjusted(id);
+        mine.set_curve(channel, points);
+        self.room.set_adjusted(id, mine);
+        self.changed(window, cx);
+        self.develop_soon(window, cx);
+    }
+
+    /// The negative shown turned a quarter, left or right: on the screen now, in the
+    /// file saved.
+    fn turn(&mut self, by: i8, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.room.current else {
+            return;
+        };
+        if self.room.busy {
+            return;
+        }
+        self.room.turn(id, by);
+        self.changed(window, cx);
+    }
+
+    fn toggle_crop_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.room.current else {
+            return;
+        };
+        if self.room.frame_of(id).is_none() {
+            return;
+        }
+        self.room.crop_view = !self.room.crop_view;
+        self.zoom = Zoom::FIT;
+        self.changed(window, cx);
+    }
+
+    fn pick_grey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.room.is_converted(self.room.current) || self.room.busy {
+            return;
+        }
+        self.room.picking = !self.room.picking;
+        self.changed(window, cx);
+    }
+
+    fn use_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.room.current.is_none() || self.room.tool == tool {
+            return;
+        }
+        self.room.tool = tool;
+        self.changed(window, cx);
+    }
+
+    /// B held shows the negative as shot over its positive; the picture is made once.
+    fn hold_shot(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.before = on;
+        cx.notify();
+        let Some(id) = self
+            .room
+            .current
+            .filter(|id| self.room.converted.contains(id))
+        else {
+            return;
+        };
+        let turns = self.room.turns_of(id);
+        if !on || self.shot_key == Some((id, turns)) {
+            return;
+        }
+        let job = self.backend.run(cx, move |backend| {
+            Ok(display_of(&backend.darkroom.negative(id)?, turns))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = job.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match done {
+                    Ok(picture) if this.room.current == Some(id) => {
+                        pixels::replace(&mut this.shot, Some(picture), window);
+                        this.shot_key = Some((id, turns));
+                    }
+                    Ok(_) => {}
+                    Err(e) => window.push_notification(Notification::error(e), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The layers typed: both fields empty measures them on each negative again; one
+    /// left empty keeps what was measured for it.
+    fn layers_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let red = self.layer_red.read(cx).value().to_string();
+        let blue = self.layer_blue.read(cx).value().to_string();
+        let measured = self.measured_layers();
+        self.room.layers_typed(&red, &blue, measured);
+        self.sync_fields(true, window, cx);
+        self.changed(window, cx);
+        self.develop_if_converted(window, cx);
+    }
+
+    /// The layers measured on the negative shown, when its conversion measured them.
+    fn measured_layers(&self) -> Option<[f32; 3]> {
+        self.report()
+            .filter(|r| r.layers_measured)
+            .map(|r| r.layers)
+    }
+
+    /// What the conversion of the negative shown found, when it is shown converted.
+    fn report(&self) -> Option<&Report> {
+        self.made
+            .as_ref()
+            .filter(|m| Some(m.id) == self.room.current)
+            .and_then(|m| m.report.as_ref())
+    }
+
+    fn remove_negative(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let job = self
+            .backend
+            .run(cx, move |backend| Ok(backend.darkroom.remove(id)?));
+        cx.spawn_in(window, async move |this, cx| {
+            let done = job.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Err(e) = done {
+                    window.push_notification(Notification::error(e), cx);
+                    return;
+                }
+                if let Some((_, Some(picture))) = this.thumbs.remove(&id) {
+                    let _ = window.drop_image(picture.image);
+                }
+                match this.room.remove(id) {
+                    Some(next) => this.select(next, window, cx),
+                    None => this.changed(window, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Saves a 16-bit TIFF of each negative, one after the other, said in the log.
+    fn save(&mut self, ids: Vec<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.room.busy || ids.is_empty() {
+            return;
+        }
+        self.room.busy = true;
+        self.changed(window, cx);
+        let out_dir = self.out_dir(cx);
+        let folder = crate::settings::expand_user(&out_dir);
+        let count = ids.len();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut failed = 0;
+            for (i, id) in ids.into_iter().enumerate() {
+                let folder = folder.clone();
+                let Ok(Some((name, recipe, job))) = this.update(cx, |this, cx| {
+                    let name = this.room.negative(id)?.name.clone();
+                    let said = if count > 1 {
+                        format!("Saving {name} ({} of {count})…", i + 1)
+                    } else {
+                        format!("Saving {name}…")
+                    };
+                    this.say(said, Say::Busy, cx);
+                    let recipe = this.room.recipe_for(id);
+                    let given = recipe.clone();
+                    let job = this.backend.run(cx, move |backend| {
+                        Ok(backend.darkroom.save(id, &given, &folder)?)
+                    });
+                    Some((name, recipe, job))
+                }) else {
+                    continue;
+                };
+                let done = job.await;
+                let _ = this.update(cx, |this, cx| {
+                    let line = match done {
+                        Ok(saved) => {
+                            this.room.saved.insert(id, recipe);
+                            let file = saved
+                                .path
+                                .file_name()
+                                .map(|f| f.to_string_lossy().into_owned())
+                                .unwrap_or_default();
+                            let told = saved.report.warnings.len();
+                            let check = if told > 0 {
+                                format!(" ({} to check)", plural(told, "thing"))
+                            } else {
+                                String::new()
+                            };
+                            format!("{file}, {} × {}{check}", saved.w, saved.h)
+                        }
+                        Err(e) => {
+                            failed += 1;
+                            format!("{name} was not saved: {e}")
+                        }
+                    };
+                    this.save_log.push(line);
+                    cx.notify();
+                });
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.room.busy = false;
+                let saved = count - failed;
+                if failed > 0 {
+                    this.say(
+                        format!("{failed} of {count} not saved: see Roll, Saved in."),
+                        Say::Error,
+                        cx,
+                    );
+                } else {
+                    this.say(
+                        format!(
+                            "{} saved in {}.",
+                            plural(saved, "positive"),
+                            short_path(&out_dir)
+                        ),
+                        Say::Info,
+                        cx,
+                    );
+                }
+                this.changed(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn save_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.room.current {
+            self.save(vec![id], window, cx);
+        }
+    }
+
+    /// The negatives selected, or all of them.
+    fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = self.room.picked_ids();
+        let ids = if picked.is_empty() {
+            self.room.negatives.iter().map(|n| n.id).collect()
+        } else {
+            picked
+        };
+        self.save(ids, window, cx);
+    }
+
+    /// The group `name` folded or not, kept for the next run.
+    fn set_fold(&mut self, name: &'static str, open: bool, cx: &mut Context<Self>) {
+        self.folds.insert(name, open);
+        let kept: serde_json::Map<String, Value> = self
+            .folds
+            .iter()
+            .map(|(k, v)| (k.to_string(), json!(v)))
+            .collect();
+        prefs::set("folds", Value::Object(kept));
+        cx.notify();
+    }
+
+    fn folded(&self, name: &str) -> bool {
+        !self.folds.get(name).copied().unwrap_or(true)
+    }
+
+    // ---- after each change
+
+    /// After anything changed: what follows from it, and the window drawn again.
+    fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let converted = self.room.is_converted(self.room.current);
+        if !converted || self.room.busy {
+            self.room.picking = false;
+        }
+        // in black and white, only the curve of all three channels is left
+        if let Some(id) = self.room.current
+            && self.room.adjusted(id).black_and_white
+        {
+            self.curve_channel = Channel::Master;
+        }
+        self.sync_fields(false, window, cx);
+        self.remake_current(window, cx);
+        self.thumbs_soon(window, cx);
+        cx.notify();
+    }
+
+    /// The sliders and fields show what is set on the negative shown; what is being
+    /// typed is left alone unless `all`.
+    fn sync_fields(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let adjusted = self
+            .room
+            .current
+            .map(|id| self.room.adjusted(id))
+            .unwrap_or_default();
+        for widgets in &self.adjusts {
+            let value = adjusted.get(widgets.slider);
+            widgets.state.update(cx, |state, cx| {
+                if state.value().start() != value as f32 {
+                    state.set_value(value as f32, window, cx);
+                }
+            });
+            set_field(&widgets.field, &value.to_string(), all, window, cx);
+        }
+        let layers = self.room.layers.as_ref().map(|l| l.rgb);
+        let measured = self.measured_layers();
+        let placeholders = self.placeholders_of != Some(measured);
+        self.placeholders_of = Some(measured);
+        for (field, c) in [(&self.layer_red, 0), (&self.layer_blue, 2)] {
+            let text = layers.map(|l| format!("{:.2}", l[c])).unwrap_or_default();
+            set_field(field, &text, all, window, cx);
+            if placeholders {
+                let placeholder =
+                    measured.map_or_else(|| "auto".to_string(), |m| format!("{:.2}", m[c]));
+                field.update(cx, |field, cx| {
+                    field.set_placeholder(placeholder, window, cx)
+                });
+            }
+        }
+    }
+
+    /// The picture of the negative shown turned as it is now, and its small picture in
+    /// the strip showing what it is now, made again from the picture last made.
+    fn remake_current(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(negative) = self.room.current_negative().cloned() else {
+            return;
+        };
+        let id = negative.id;
+        let Some(made) = self.made.as_ref().filter(|m| m.id == id) else {
+            return;
+        };
+        if self.remaking || self.in_flight > 0 {
+            return;
+        }
+        let turns = self.room.turns_of(id);
+        let display = self.display_key != Some((id, turns));
+        let key = self.room.thumb_key(id);
+        // a positive comes with a report: the small picture follows only what it is now
+        let thumb = made.report.is_some() == self.room.converted.contains(&id)
+            && self.thumbs.get(&id).is_none_or(|(k, _)| *k != key);
+        if !display && !thumb {
+            return;
+        }
+        self.remaking = true;
+        let rgb = made.rgb.clone();
+        let frame = self.room.frame_of(id);
+        let job = self.backend.run(cx, move |_| {
+            Ok((
+                display.then(|| display_of(&rgb, turns)),
+                thumb.then(|| thumb_of(&rgb, &negative, frame, turns)),
+            ))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = job.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.remaking = false;
+                if let Ok((display, thumb)) = done
+                    && this.room.current == Some(id)
+                {
+                    if let Some(display) = display {
+                        pixels::replace(&mut this.display, Some(display), window);
+                        this.display_key = Some((id, turns));
+                    }
+                    if let Some(thumb) = thumb {
+                        this.set_thumb(id, key, Some(thumb), window);
+                    }
+                }
+                this.changed(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The small pictures that no longer show what their negative is, made again one at
+    /// a time.
+    fn thumbs_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.thumbing {
+            return;
+        }
+        let Some(negative) = self
+            .room
+            .negatives
+            .iter()
+            .find(|n| {
+                Some(n.id) != self.room.current
+                    && self
+                        .thumbs
+                        .get(&n.id)
+                        .is_none_or(|(key, _)| *key != self.room.thumb_key(n.id))
+            })
+            .cloned()
+        else {
+            return;
+        };
+        self.thumbing = true;
+        let id = negative.id;
+        let key = self.room.thumb_key(id);
+        let converted = self.room.converted.contains(&id);
+        let recipe = self.room.recipe_for(id);
+        let (frame, turns) = (self.room.frame_of(id), self.room.turns_of(id));
+        let job = self.backend.run(cx, move |backend| {
+            let rgb = if converted {
+                backend.darkroom.preview(id, &recipe)?.0
+            } else {
+                backend.darkroom.negative(id)?
+            };
+            Ok(thumb_of(&rgb, &negative, frame, turns))
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = job.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.thumbing = false;
+                if this.room.negative(id).is_some() {
+                    match done {
+                        Ok(picture) => this.set_thumb(id, key, Some(picture), window),
+                        // left as it was, and not asked for again until it changes
+                        Err(_) => {
+                            let old = this.thumbs.remove(&id).and_then(|(_, p)| p);
+                            this.thumbs.insert(id, (key, old));
+                        }
+                    }
+                }
+                this.thumbs_soon(window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn set_thumb(&mut self, id: u64, key: ThumbKey, picture: Option<Picture>, window: &mut Window) {
+        let mut slot = self.thumbs.remove(&id).and_then(|(_, p)| p);
+        pixels::replace(&mut slot, picture, window);
+        self.thumbs.insert(id, (key, slot));
+    }
+
+    // ---- the keyboard
+
+    fn on_escape(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
+        // a grey being picked stops; a tool that draws gives way to Move; then the
+        // selection goes
+        if self.room.picking {
+            self.room.picking = false;
+        } else if self.room.tool != Tool::Hand {
+            self.room.tool = Tool::Hand;
+        } else if !self.room.selected.is_empty() {
+            self.room.selected.clear();
+        } else {
+            cx.propagate();
+            return;
+        }
+        self.changed(window, cx);
+    }
+
+    fn on_key_up(&mut self, event: &KeyUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "b" if self.before => self.hold_shot(false, window, cx),
+            "space" => {
+                self.space_held = false;
+                cx.notify();
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a picture of the negative shown is drawn: zooming has something to act on.
+    fn picture_shown(&self) -> bool {
+        self.display.is_some() && self.room.current_negative().is_some()
+    }
+
+    /// The picture drawn now and the turn it was made with: as shot while B is held over
+    /// a positive, the positive or the negative as shot otherwise.
+    fn drawn_picture(&self) -> Option<(&Picture, u8, bool)> {
+        let id = self.room.current?;
+        if self.before
+            && let (Some(shot), Some((of, turns))) = (&self.shot, self.shot_key)
+            && of == id
+        {
+            return Some((shot, turns, true));
+        }
+        let (of, turns) = self.display_key?;
+        (of == id).then_some(())?;
+        self.display.as_ref().map(|p| (p, turns, false))
+    }
+
+    /// How the negative shown is shown: turned as its picture is, and cropped to its
+    /// frame when asked.
+    fn shown(&self) -> Option<Shown> {
+        let negative = self.room.current_negative()?;
+        let (_, turns, _) = self.drawn_picture()?;
+        let part = if self.room.shows_crop() {
+            self.room.frame_of(negative.id)?
+        } else {
+            [0, negative.w, 0, negative.h]
+        };
+        Some(Shown {
+            w: negative.w,
+            h: negative.h,
+            turns,
+            part,
+        })
+    }
+}
+
+/// A number typed in a field, as the page's fields read it: nothing or no number is 0.
+fn typed(text: &str) -> f64 {
+    text.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+        .unwrap_or(0.0)
+}
+
+/// A field shows `text`, unless it is being typed in (and `all` is not asked).
+fn set_field(field: &Entity<InputState>, text: &str, all: bool, window: &mut Window, cx: &mut App) {
+    let focused = field.read(cx).focus_handle(cx).is_focused(window);
+    if (all || !focused) && field.read(cx).value() != text {
+        let text = text.to_string();
+        field.update(cx, |field, cx| field.set_value(text, window, cx));
+    }
+}
+
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
+}
+
+/// A folder shown by its last two parts.
+fn short_path(path: &str) -> String {
+    let sep = if path.contains('\\') { '\\' } else { '/' };
+    let parts: Vec<&str> = path.split(sep).filter(|p| !p.is_empty()).collect();
+    if parts.len() > 2 {
+        format!("…{sep}{}", parts[parts.len() - 2..].join(&sep.to_string()))
+    } else {
+        path.to_string()
+    }
+}
+
+/// A picture turned as the negative is shown.
+fn display_of(rgb: &Rgb, turns: u8) -> Picture {
+    if turns.is_multiple_of(4) {
+        Picture::from_rgb(rgb.w as u32, rgb.h as u32, &rgb.px)
+    } else {
+        let turned = turned(rgb, None, turns, 1.0);
+        Picture::from_rgb(turned.w as u32, turned.h as u32, &turned.px)
+    }
+}
+
+/// The part of a picture of `negative` its frame is, all of it without one.
+fn frame_part(rgb: &Rgb, negative: &Added, frame: Option<Area>) -> Area {
+    frame.map_or([0, rgb.w, 0, rgb.h], |f| {
+        area_in_picture(f, rgb.w, negative.w)
+    })
+}
+
+/// A negative's small picture: its frame alone, turned.
+fn thumb_of(rgb: &Rgb, negative: &Added, frame: Option<Area>, turns: u8) -> Picture {
+    let part = frame_part(rgb, negative, frame);
+    let k = THUMB_SIDE / (part[1] - part[0]).max(part[3] - part[2]).max(1) as f32;
+    let small = turned(rgb, Some(part), turns, k);
+    Picture::from_rgb(small.w as u32, small.h as u32, &small.px)
+}
+
+impl Focusable for ConvertView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for ConvertView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let stage = v_flex_full()
+            .child(self.render_stage(window, cx))
+            .child(self.render_strip(cx));
+        div()
+            .id("convert")
+            .key_context(CONTEXT)
+            .track_focus(&self.focus_handle)
+            .size_full()
+            .flex()
+            .flex_row()
+            .on_action(cx.listener(|this, _: &Previous, window, cx| this.step(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &Next, window, cx| this.step(1, window, cx)))
+            .on_action(cx.listener(|this, _: &SelectAll, window, cx| {
+                if !this.room.negatives.is_empty() && !this.room.busy {
+                    this.room.selected = this.room.negatives.iter().map(|n| n.id).collect();
+                    this.changed(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleConverted, window, cx| {
+                let on = !this.room.is_converted(this.room.current);
+                this.show_converted(on, window, cx);
+            }))
+            .on_action(
+                cx.listener(|this, _: &CropView, window, cx| this.toggle_crop_view(window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &HoldShot, window, cx| {
+                if !this.before {
+                    this.hold_shot(true, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &SaveShown, window, cx| this.save_shown(window, cx)))
+            .on_action(cx.listener(|this, _: &PickGrey, window, cx| this.pick_grey(window, cx)))
+            .on_action(cx.listener(|this, _: &TurnLeft, window, cx| this.turn(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &TurnRight, window, cx| this.turn(1, window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
+                if this.picture_shown() {
+                    this.zoom.zoom_in(this.place);
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| {
+                if this.picture_shown() {
+                    this.zoom.zoom_out(this.place);
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| {
+                if this.picture_shown() {
+                    this.zoom = Zoom::FIT;
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(Self::on_escape))
+            .on_action(
+                cx.listener(|this, _: &MoveTool, window, cx| this.use_tool(Tool::Hand, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &DrawBase, window, cx| this.use_tool(Tool::Base, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &DrawFrame, window, cx| {
+                    this.use_tool(Tool::Frame, window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, _: &DrawGreys, window, cx| {
+                    this.use_tool(Tool::Greys, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &HoldSpace, window, cx| {
+                // Space belongs to the control that has the keyboard, if it is one
+                if !this.focus_handle.is_focused(window) {
+                    cx.propagate();
+                    return;
+                }
+                this.space_held = true;
+                cx.notify();
+            }))
+            .on_key_up(cx.listener(Self::on_key_up))
+            .child(stage)
+            .child(self.render_inspector(window, cx))
+    }
+}
+
+fn v_flex_full() -> Div {
+    div().flex().flex_col().flex_1().min_w_0().h_full()
+}
+
+/// The adjustments of the negative shown, for its panel.
+fn adjusted_of(room: &Room) -> Adjusted {
+    room.current.map(|id| room.adjusted(id)).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{short_path, typed};
+
+    #[test]
+    fn a_folder_is_shown_by_its_last_two_parts() {
+        assert_eq!(short_path("/home/me/Pictures/scans"), "…/Pictures/scans");
+        assert_eq!(short_path("/scans"), "/scans");
+        assert_eq!(short_path("C:\\Users\\me\\scans"), "…\\me\\scans");
+    }
+
+    #[test]
+    fn a_typed_value_is_a_number_or_none() {
+        assert_eq!(typed(" 12 "), 12.0);
+        assert_eq!(typed("-4.6"), -4.6);
+        assert_eq!(typed("abc"), 0.0);
+        assert_eq!(typed(""), 0.0);
+    }
+}

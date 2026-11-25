@@ -11,7 +11,7 @@ use crate::detect::Polarity;
 use crate::devices::{self, Port};
 use crate::operations::{self, CAL_STEPS};
 use crate::settings::config_dir;
-use crate::{Error, Result, formats, negative, raw, server, window};
+use crate::{Error, Result, app, formats, negative, raw};
 
 #[derive(Parser)]
 #[command(
@@ -28,12 +28,13 @@ struct Args {
     /// gear backlash take-up, steps [default: from the calibration, or 30]
     #[arg(long, global = true)]
     backlash: Option<i64>,
-    /// serve the app's page without opening a window, to open in a browser
-    #[arg(long, global = true)]
-    no_window: bool,
-    /// local port for the app
-    #[arg(long, global = true, default_value_t = server::DEFAULT_PORT)]
+    /// local port the app listens on, so that opening it again shows the one open
+    #[arg(long, global = true, default_value_t = app::DEFAULT_PORT)]
     listen_port: u16,
+    /// the app against the tests' simulated scanner, to try it without the hardware
+    #[cfg(feature = "simulated")]
+    #[arg(long, global = true)]
+    simulated: bool,
     /// what to do; nothing opens the app
     #[command(subcommand)]
     command: Option<Command>,
@@ -172,11 +173,7 @@ enum Command {
         white_at: Option<negative::Area>,
     },
     /// open the scanner app (what the program does when run without a command)
-    App {
-        /// the old name of --no-window
-        #[arg(long, hide = true)]
-        no_browser: bool,
-    },
+    App,
 }
 
 fn format_name(name: &str) -> std::result::Result<String, String> {
@@ -267,7 +264,8 @@ pub struct Cli<'a> {
     pub cal_path: PathBuf,
     pub out: &'a mut dyn Write,
     pub input: &'a mut dyn BufRead,
-    /// Runs the app on a port, in its window or not; its exit code.
+    /// Opens the app, listening on a port; against the simulated scanner when asked
+    /// (`--simulated`). Its exit code.
     pub run_app: &'a dyn Fn(u16, bool) -> i32,
 }
 
@@ -296,13 +294,14 @@ fn arduino_port(given: Option<&str>, ports: Vec<Port>) -> Result<String> {
 /// The command line as typed by the user; the exit code.
 pub fn run_from_env() -> i32 {
     crate::settings::adopt_old_config();
-    let run_app = |port, window| {
-        let log = server::default_log_path();
-        if window {
-            window::run(port, Some(&log))
-        } else {
-            server::run(port, Some(&log), &server::Launch::REAL)
+    let run_app = |port, simulated: bool| {
+        let log = crate::log::default_log_path();
+        #[cfg(feature = "simulated")]
+        if simulated {
+            return app::run(port, None, app::simulated_session);
         }
+        let _ = simulated;
+        app::run(port, Some(&log), app::default_session)
     };
     let mut cli = Cli {
         make_rig: &default_make_rig,
@@ -344,12 +343,12 @@ pub fn main(argv: impl IntoIterator<Item = String>, cli: &mut Cli) -> i32 {
             return e.exit_code();
         }
     };
-    let window = !args.no_window;
+    #[cfg(feature = "simulated")]
+    let simulated = args.simulated;
+    #[cfg(not(feature = "simulated"))]
+    let simulated = false;
     let command = match &args.command {
-        None => return (cli.run_app)(args.listen_port, window),
-        Some(Command::App { no_browser }) => {
-            return (cli.run_app)(args.listen_port, window && !no_browser);
-        }
+        None | Some(Command::App) => return (cli.run_app)(args.listen_port, simulated),
         Some(convert @ Command::Convert { .. }) => {
             // no camera, no Arduino: only a file
             return match convert_file(convert, cli) {
@@ -512,7 +511,7 @@ fn run_command(
                 out.display()
             )?;
         }
-        Command::App { .. } | Command::Convert { .. } => {
+        Command::App | Command::Convert { .. } => {
             unreachable!("handled before the hardware was touched")
         }
     }
@@ -1136,10 +1135,10 @@ mod tests {
     }
 
     #[test]
-    fn app_opens_in_its_window_unless_told_not_to() {
+    fn the_app_opens_with_no_command_or_app_and_the_old_browser_flags_are_refused() {
         let calls = RefCell::new(Vec::new());
-        let run_app = |port, window| {
-            calls.borrow_mut().push((port, window));
+        let run_app = |port, simulated| {
+            calls.borrow_mut().push((port, simulated));
             0
         };
         let mut cli = Cli {
@@ -1149,25 +1148,14 @@ mod tests {
             input: &mut "".as_bytes(),
             run_app: &run_app,
         };
-        for args in [
-            &[][..],
-            &["app"],
-            &["--no-window"],
-            &["app", "--no-window", "--listen-port", "9999"],
-            &["--listen-port", "9999", "--no-window"],
-            &["app", "--no-browser"],
-        ] {
+        let run = |cli: &mut Cli, args: &[&str]| {
             let argv = ["rollscan"].iter().chain(args).map(|a| a.to_string());
-            assert_eq!(main(argv, &mut cli), 0);
-        }
-        let expected = [
-            (8765, true),
-            (8765, true),
-            (8765, false),
-            (9999, false),
-            (9999, false),
-            (8765, false),
-        ];
-        assert_eq!(*calls.borrow(), expected);
+            main(argv, cli)
+        };
+        assert_eq!(run(&mut cli, &[]), 0);
+        assert_eq!(run(&mut cli, &["app", "--listen-port", "9999"]), 0);
+        assert_eq!(run(&mut cli, &["--no-window"]), 2);
+        assert_eq!(run(&mut cli, &["app", "--no-browser"]), 2);
+        assert_eq!(*calls.borrow(), [(8765, false), (9999, false)]);
     }
 }

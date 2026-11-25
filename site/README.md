@@ -18,7 +18,7 @@ the two never disagree.
 | The frame sizes               | `FORMATS` in `src/formats.rs`                                                                                  |
 | What has been proven          | The "Status" table in `README.md`                                                                              |
 | Platforms and their status    | The table in `docs/installation.md`                                                                            |
-| Colours and fonts             | The app's own `ui/tokens.css` and `ui/fonts/`                                                                  |
+| Colours and fonts             | The brand's `brand/tokens.css` and `brand/fonts/`                                                              |
 | Downloads, changelog, roadmap | Forgejo's API: releases and open issues, read at build time                                                    |
 
 [`scripts/sync.mjs`](scripts/sync.mjs) copies the documentation into `src/content/docs/docs/`

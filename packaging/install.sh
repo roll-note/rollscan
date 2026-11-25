@@ -93,7 +93,8 @@ install_udev_rule() {
 }
 
 install_appimage() {
-    url=$(latest_url '_amd64\.AppImage$')
+    # x86_64 as cargo-packager names it, amd64 in the releases Tauri built
+    url=$(latest_url '_(x86_64|amd64)\.AppImage$')
     [ -n "$url" ] || fail "no release has an AppImage to download. See $DOCS"
     tag=${url%/*}
     tag=${tag##*/}
@@ -121,6 +122,7 @@ Exec="$bin/rollscan"
 Icon=rollscan
 Categories=Graphics;Photography;
 Terminal=false
+StartupWMClass=rollscan
 EOF
     if command -v update-desktop-database >/dev/null 2>&1; then
         update-desktop-database "$apps" 2>/dev/null || true
@@ -176,9 +178,9 @@ install_rust() {
             || fail "Rust didn't install. See https://rustup.rs"
         . "$HOME/.cargo/env"
     fi
-    if ! cargo tauri --version >/dev/null 2>&1; then
-        say "Installing Tauri's build tool (cargo install tauri-cli), the first time only:"
-        cargo install tauri-cli --version "^2" --locked
+    if ! cargo packager --version >/dev/null 2>&1; then
+        say "Installing the packaging tool (cargo install cargo-packager), the first time only:"
+        cargo install cargo-packager --locked
     fi
 }
 
@@ -209,8 +211,8 @@ install_macos() {
     CARGO_TARGET_DIR="$HOME/Library/Caches/rollscan-build"
     export CARGO_TARGET_DIR
     say "Building Rollscan $tag: several minutes the first time."
-    (cd "$work/source" && cargo tauri build --bundles app)
-    app="$CARGO_TARGET_DIR/release/bundle/macos/Rollscan.app"
+    (cd "$work/source" && cargo packager --release --formats app)
+    app="$CARGO_TARGET_DIR/release/Rollscan.app"
     [ -d "$app" ] || fail "the build made no Rollscan.app. See $DOCS"
 
     dest=/Applications

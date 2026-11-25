@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # The website, built from the repository root: it reads the docs, the hardware files
-# and the app's tokens from outside site/. Build it with compose (site/compose.yaml), or:
+# and the brand's tokens from outside site/. Build it with compose (site/compose.yaml), or:
 #   docker build -f site/Dockerfile -t rollscan-site .
 # from the repository root. What enters the build is listed in Dockerfile.dockerignore.
 

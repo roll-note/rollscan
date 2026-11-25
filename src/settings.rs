@@ -275,11 +275,13 @@ impl SettingsStore {
     pub fn update(&self, changes: &Map<String, Value>) -> Result<Settings> {
         let current = self.load();
         let mut new = current.to_map();
-        let unknown: Vec<&str> = changes
+        // sorted: the order the keys were given in says nothing
+        let mut unknown: Vec<&str> = changes
             .keys()
             .filter(|k| !new.contains_key(*k))
             .map(String::as_str)
             .collect();
+        unknown.sort_unstable();
         if !unknown.is_empty() {
             return Err(Error::Invalid(format!(
                 "unknown setting(s): {}",

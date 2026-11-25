@@ -64,7 +64,8 @@ fn shown_base(base: &FilmBase) -> Value {
     json!({ "level": base.level, "grain": base.grain, "whole_frame": base.profile.is_some() })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum State {
     Idle,
     Error,
@@ -517,6 +518,28 @@ impl Session {
         lock(&self.hardware).arduino = None;
         lock(&self.status).arduino = None;
         self.refresh_devices()
+    }
+
+    /// Changes settings as the window asks: a folder typed with `~` or spaces around it is
+    /// tidied, and a new port connects to the scanner on it.
+    pub fn update_settings(
+        &self,
+        mut changes: serde_json::Map<String, Value>,
+    ) -> std::result::Result<(), Refused> {
+        if let Some(out_dir) = changes.get("out_dir") {
+            let typed = out_dir
+                .as_str()
+                .map_or_else(|| out_dir.to_string(), String::from);
+            changes.insert("out_dir".into(), json!(expand_user(typed.trim())));
+        }
+        let port = changes.remove("port").filter(|port| !port.is_null());
+        if !changes.is_empty() {
+            self.store.update(&changes)?;
+        }
+        match port {
+            Some(port) => self.set_port(port.as_str().unwrap_or(&port.to_string())),
+            None => Ok(()),
+        }
     }
 
     /// Lets go of the camera and the Arduino. `hardware` is the caller's hold on them.
@@ -2061,5 +2084,58 @@ pub(crate) mod tests {
             (&Value::Null, &Value::Null)
         );
         assert_eq!(captured(&rig), 1);
+    }
+
+    #[test]
+    fn settings_are_checked_and_a_folder_typed_is_tidied() {
+        let s = session(&Rig::new(RigSpec::default()));
+        let update = |changes: Value| s.update_settings(changes.as_object().unwrap().clone());
+        update(json!({ "film": "120" })).unwrap();
+        assert_eq!(s.store.load().frame, "6x45");
+        let refused = update(json!({ "frame": "panoramic" })).unwrap_err();
+        assert_eq!(
+            refused.to_string(),
+            "'panoramic' is not a frame size for '120' film"
+        );
+        update(json!({ "out_dir": " ~/somewhere ", "name": "trip" })).unwrap();
+        let settings = s.store.load();
+        assert_eq!(
+            (
+                std::path::Path::new(&settings.out_dir),
+                settings.name.as_str()
+            ),
+            (crate::settings::home().join("somewhere").as_path(), "trip")
+        );
+        assert!(update(json!({ "zoom": 2 })).is_err());
+    }
+
+    #[test]
+    fn a_port_set_with_other_settings_is_connected() {
+        let s = session(&Rig::new(RigSpec::default()));
+        let changes = json!({ "port": "/dev/ttyACM0", "frames": 12 });
+        s.update_settings(changes.as_object().unwrap().clone())
+            .unwrap();
+        let snap = s.snapshot();
+        assert_eq!(snap["settings"]["port"], "/dev/ttyACM0");
+        assert_eq!(snap["settings"]["frames"], 12);
+        assert_eq!(snap["arduino"], "/dev/ttyACM0");
+    }
+
+    #[test]
+    fn the_raw_files_a_scan_saved_are_handed_over_once() {
+        let rig = strip_of(3, &[]);
+        let s = scan_session(&rig, 3);
+        assert!(s.take_scanned().is_empty());
+        s.start("scan").unwrap();
+        wait_for(&s, State::Idle);
+        assert_eq!(s.snapshot()["scanned_negatives"], 3);
+        let names: Vec<_> = s
+            .take_scanned()
+            .iter()
+            .map(|path| path.file_name().unwrap().to_owned())
+            .collect();
+        assert_eq!(names, ["roll_01.RAF", "roll_02.RAF", "roll_03.RAF"]);
+        assert_eq!(s.snapshot()["scanned_negatives"], 0);
+        assert!(s.take_scanned().is_empty());
     }
 }

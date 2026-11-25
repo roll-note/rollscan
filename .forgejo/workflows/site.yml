@@ -1,7 +1,7 @@
 name: website
 
 # Builds the website (site/) on every pull request that changes something it shows:
-# its own code, the docs, the hardware files, the app's tokens, or the files it reads
+# its own code, the docs, the hardware files, the brand's tokens, or the files it reads
 # facts from. The build fails on a doc page left out of site/scripts/docs-map.mjs, a link
 # or a picture that points to nothing, or a README table it can no longer read.
 on:
@@ -11,8 +11,8 @@ on:
       - 'docs/**'
       - 'hardware/**'
       - 'icons/icon.svg'
-      - 'ui/tokens.css'
-      - 'ui/fonts/**'
+      - 'brand/tokens.css'
+      - 'brand/fonts/**'
       - 'src/formats.rs'
       - 'Cargo.toml'
       - 'README.md'

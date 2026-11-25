@@ -1,8 +1,8 @@
-/* Hallmark · tokens · the app's own (ui/tokens.css), plus what a website needs on top.
- * The site and the app are one identity: neutral darkroom greys, one blue accent, Geist.
- * Change a colour or a font in ui/tokens.css and both follow.
+/* Hallmark · tokens · Rollscan's own (brand/tokens.css), plus what a website needs on top.
+ * Rollscan's identity: neutral darkroom greys, one blue accent, Geist.
+ * Change a colour or a font in brand/tokens.css and the site follows.
  */
-@import '../../../ui/tokens.css';
+@import '../../../brand/tokens.css';
 
 :root {
 	--text-3xl: 2.5rem;

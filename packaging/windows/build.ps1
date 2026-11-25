@@ -1,16 +1,17 @@
-# Builds the Windows installer, target\release\bundle\nsis\Rollscan_X.Y.Z_x64-setup.exe.
+# Builds the Windows installer, target\release\rollscan_X.Y.Z_x64-setup.exe.
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 #
 # Runs on Windows 10 or 11 (x64) with Rust (rustup, MSVC toolchain), Visual Studio 2022
 # Build Tools with "Desktop development with C++", Git, and MSYS2 in C:\msys64 (or in
-# $env:MSYS2_ROOT). It installs the rest itself: packages inside MSYS2, and tauri-cli.
+# $env:MSYS2_ROOT). It installs the rest itself: packages inside MSYS2, and cargo-packager.
 #
 # 1. gphoto2 with its DLLs and its camera and port drivers, from MSYS2's UCRT64 packages.
 # 2. wdi-simple.exe, built from libwdi's source: libwdi only releases Zadig. The app runs
 #    it to switch a camera to the WinUSB driver gphoto2 needs (src/winusb.rs).
-# 3. cargo tauri build with packaging\windows\tauri.conf.json, which puts both in the
-#    installer's tools\ folder, next to the app (process::bundled_tools).
+# 3. cargo packager, with Cargo.toml's [package.metadata.packager], which puts both in the
+#    installer's tools\ folder, next to the app (process::bundled_tools). The app's icon
+#    goes inside the .exe (build.rs, with the Windows SDK's rc.exe).
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -175,13 +176,13 @@ try {
 Say 'The installer'
 Push-Location $Root
 try {
-    if (-not (Get-Command cargo-tauri -ErrorAction SilentlyContinue)) {
-        Run 'cargo install tauri-cli' { cargo install tauri-cli --version '^2' --locked }
+    if (-not (Get-Command cargo-packager -ErrorAction SilentlyContinue)) {
+        Run 'cargo install cargo-packager' { cargo install cargo-packager --locked }
     }
-    Run 'cargo tauri build' { cargo tauri build --config packaging\windows\tauri.conf.json }
+    Run 'cargo packager' { cargo packager --release --formats nsis }
 } finally {
     Pop-Location
 }
-$installer = Get-ChildItem (Join-Path $Root 'target\release\bundle\nsis\*-setup.exe') |
+$installer = Get-ChildItem (Join-Path $Root 'target\release\*_x64-setup.exe') |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1
 Say "Built $($installer.FullName)"

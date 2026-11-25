@@ -1,5 +1,5 @@
 # The build context is the repository root (see Dockerfile): the website reads the
-# docs, the hardware files and the app's tokens, and checks that every file the docs
+# docs, the hardware files and the brand's tokens, and checks that every file the docs
 # link to exists. Keep out what is large or local only.
 .git/
 target/

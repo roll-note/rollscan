@@ -1,14 +1,14 @@
 //! Finding the scanner's Arduino and the camera.
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serialport::SerialPortType;
 
 use crate::process::Runner;
 
 pub const ARDUINO_VIDS: [u16; 3] = [0x2341, 0x2A03, 0x1A86]; // Arduino, Arduino.org, CH340 clones
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Port {
     pub device: String,
     pub description: String,

@@ -204,6 +204,23 @@ Read the app's log:
 Most often another program already uses port 8765; `rollscan --listen-port 8766` picks
 another. Opening Rollscan twice just shows the running copy.
 
+### The window doesn't open
+
+The window is drawn by the graphics card: it needs a graphics driver with **Vulkan** on
+Linux (or at least OpenGL), **DirectX 11** on Windows, **Metal** on macOS. Without one,
+Rollscan starts and stops at once, and the error (such as *"No GPU adapters found"*) is
+in the log above or in the terminal it was started from.
+
+- **Linux:** install your distribution's Vulkan driver (`mesa-vulkan-drivers` on Debian
+  and Ubuntu, `vulkan-radeon` or `vulkan-intel` on Arch, the NVIDIA driver), and check
+  with `vulkaninfo --summary`. In a virtual machine, or over remote desktop, there is
+  often none.
+- **Windows:** install the graphics driver from the maker of the graphics card (Intel,
+  AMD, NVIDIA) rather than Windows' basic display adapter.
+
+The command line (`rollscan scan`, `rollscan calibrate`...) opens no window and works
+without one.
+
 ### "Port busy" when using the command line or uploading to the Arduino
 
 The running app holds the camera and the scanner. Press **Quit** in the app first.
