@@ -15,6 +15,7 @@ pub mod negative;
 pub mod operations;
 pub mod process;
 pub mod raw;
+pub mod rollnote;
 pub mod session;
 pub mod settings;
 pub mod updates;
