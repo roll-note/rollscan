@@ -139,6 +139,17 @@ electronic shutter cost only a few seconds.
   corrections, the scan pauses and asks you to line it up with the buttons.
 - **No overwriting:** a scan refuses to start if its output files already exist.
 
+## Sending to RollNote
+
+With a RollNote shoot picked, each frame's camera JPEG (or, for negatives set to
+**Positives**, each positive saved in Convert) is shrunk to 1600 px on its long edge and
+sent to the frame of the file's number, adding the frames the shoot lacks. A thread of
+its own sends them, one at a time, while the scan goes on: the scan never waits for
+RollNote, and a picture that can't be sent is a line in the log, not a pause. A busy
+RollNote is asked again three times; a refused key stops the sending. The key is kept in
+`rollnote.json` in the settings folder (readable by you only on Linux and macOS), and
+never written to the settings or the log.
+
 ## Tests
 
 The tests run against a simulated scanner ([`src/testing/rig.rs`](../src/testing/rig.rs)):

@@ -216,7 +216,8 @@ impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             ApiError::Refused => f.write_str(
-                "RollNote refused the key: make a new one in RollNote, Profile, Rollscan",
+                "RollNote refused the key: make a new one in RollNote, under Profile, Connected \
+                 apps, Rollscan",
             ),
             ApiError::Unreachable(why) => write!(f, "Can't reach RollNote: {why}"),
             ApiError::Said(text) => f.write_str(text),
