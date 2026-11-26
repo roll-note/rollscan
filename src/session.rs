@@ -36,8 +36,8 @@ const PAUSE_REASON: &str = "Frame not found: line it up with the arrows, then pr
 const BASE_REASON: &str = "This film is clearer than the base measured at the calibration: that \
     measure is not this film's. Go on with a guess of the base from each picture, or stop and \
     calibrate again";
-/// What the log says when a scan starts and RollNote can't be reached.
-const CANT_REACH: &str = "RollNote: can't reach it, pictures will be sent if it comes back";
+/// What the log and the checklist say when RollNote can't be reached.
+pub const CANT_REACH: &str = "RollNote: can't reach it, pictures will be sent if it comes back";
 
 /// What a scan is waiting for the user to say.
 #[derive(Clone, Copy, PartialEq)]
@@ -358,6 +358,17 @@ impl Session {
     /// RollNote's API, which the scan sends its pictures to.
     pub fn rollnote(&self) -> &Arc<RollNote> {
         &self.rollnote
+    }
+
+    /// Reads RollNote's shoots again, and the picked shoot's frames. What went wrong is
+    /// kept, for the window to show.
+    pub fn read_rollnote(&self) {
+        if self.rollnote.key_shown().is_some()
+            && self.rollnote.shoots().is_ok()
+            && let Some(shoot) = self.store.load().rollnote_shoot
+        {
+            let _ = self.rollnote.read_frames(&shoot);
+        }
     }
 
     // ------------------------------------------------------------------ events

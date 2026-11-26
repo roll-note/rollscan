@@ -3,8 +3,10 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Selectable as _, SelectableText};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::collapsible::Collapsible;
 use gpui_kit::component::input::{Input, NumberInput};
+use gpui_kit::component::select::Select;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -12,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::super::status::Snapshot;
 use super::{Controls, ScanView, texts};
+use crate::detect::Polarity;
 
 /// A group of the panel, under its title.
 pub(super) fn group(title: &'static str) -> Div {
@@ -69,6 +72,7 @@ fn segmented(
 
 const FILMS: &[(&str, &str)] = &[("35mm", "35mm"), ("120", "120")];
 const POLARITIES: &[(&str, &str)] = &[("negative", "Negative"), ("positive", "Slide")];
+const SENDS: &[(&str, &str)] = &[("scans", "Scans"), ("positives", "Positives")];
 
 impl ScanView {
     pub(super) fn render_left(
@@ -188,7 +192,102 @@ impl ScanView {
             .gap_8()
             .child(group("Film").child(film))
             .child(group("Roll").child(roll))
+            .child(group("RollNote").child(self.render_rollnote(snap, locked, cx)))
             .child(self.render_setup(snap, controls, cx))
+    }
+
+    /// Where the pictures go in RollNote: the key, the shoot, and what is sent.
+    fn render_rollnote(&self, snap: &Snapshot, locked: bool, cx: &mut Context<Self>) -> Div {
+        let s = &snap.settings;
+        let shown = &snap.rollnote;
+        let warning = cx.theme().warning;
+        let key = match &shown.key {
+            None => v_flex()
+                .gap_1p5()
+                .child(
+                    Input::new(&self.rollnote_key)
+                        .small()
+                        .mask_toggle()
+                        .disabled(locked),
+                )
+                .child(hint(
+                    "key-hint",
+                    "Make a key in RollNote: Profile, Connected apps, Rollscan.",
+                    cx,
+                )),
+            Some(key) => h_flex()
+                .gap_1p5()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_sm()
+                        .child(SelectableText::new("key-shown", key.clone())),
+                )
+                .child(
+                    Button::new("remove-key")
+                        .small()
+                        .outline()
+                        .label("Remove")
+                        .tooltip("Forget the key on this computer")
+                        .disabled(locked)
+                        .on_click(cx.listener(|this, _, window, cx| this.remove_key(window, cx))),
+                ),
+        };
+        let placeholder = if s.rollnote_shoot_name.is_empty() {
+            "Pick a shoot".to_string()
+        } else {
+            s.rollnote_shoot_name.clone() // kept while the list can't be read
+        };
+        v_flex()
+            .gap_1p5()
+            .child(field_label(SelectableText::new("api-key", "API key")))
+            .child(key)
+            .child(field_label(SelectableText::new("shoot", "Shoot")))
+            .child(
+                Select::new(&self.rollnote_shoot)
+                    .small()
+                    .placeholder(placeholder)
+                    .disabled(locked || shown.key.is_none()),
+            )
+            .child(
+                h_flex().pt_1p5().child(
+                    Checkbox::new("rollnote-send")
+                        .label("Send pictures to this shoot")
+                        .checked(s.rollnote_send)
+                        .disabled(locked)
+                        .on_click(cx.listener(|this, on: &bool, window, cx| {
+                            this.save(json!({ "rollnote_send": *on }), window, cx)
+                        })),
+                ),
+            )
+            .when(s.polarity == Polarity::Negative, |group| {
+                let sends = json!(s.rollnote_sends);
+                group
+                    .child(field_label(SelectableText::new("rollnote-sends", "Send")))
+                    .child(segmented(
+                        "rollnote-sends",
+                        "rollnote_sends",
+                        SENDS,
+                        sends.as_str().unwrap_or_default(),
+                        locked,
+                        cx,
+                    ))
+                    .child(hint(
+                        "sends-hint",
+                        "Scans: the camera's pictures, as they are shot. Positives: from \
+                         Convert, with Send to RollNote.",
+                        cx,
+                    ))
+            })
+            .when_some(shown.error.clone(), |group, error| {
+                group.child(
+                    div()
+                        .text_xs()
+                        .text_color(warning)
+                        .child(SelectableText::new("rollnote-error", error)),
+                )
+            })
     }
 
     fn render_setup(

@@ -1,6 +1,7 @@
 //! What the Scan side says: each text worked out from the session's snapshot, the same
 //! words as the page had.
-use crate::session::State;
+use crate::rollnote::{Shoot, numbers_text, outlook};
+use crate::session::{CANT_REACH, State};
 use crate::settings::Settings;
 
 use super::super::status::{BaseShown, Progress, Snapshot, Waiting, WaitingFor};
@@ -143,10 +144,10 @@ pub fn calibration_info(snap: &Snapshot) -> CalibrationInfo {
 }
 
 /// The list over Start scan: what is ready, what is still to do.
-pub fn ready_items(snap: &Snapshot, cal: &CalibrationInfo) -> [(bool, String); 3] {
+pub fn ready_items(snap: &Snapshot, cal: &CalibrationInfo) -> Vec<(bool, String)> {
     let camera = snap.camera.is_some();
     let scanner = snap.arduino.is_some();
-    [
+    let mut items = vec![
         (
             camera,
             if camera {
@@ -173,7 +174,92 @@ pub fn ready_items(snap: &Snapshot, cal: &CalibrationInfo) -> [(bool, String); 3
                 format!("{}. Open Setup.", cal.text)
             },
         ),
-    ]
+    ];
+    items.extend(rollnote_line(snap));
+    items
+}
+
+/// The checklist's RollNote line: what the scan's pictures will do to the shoot picked,
+/// as last read. None when they go nowhere. A warning never stops the scan.
+pub fn rollnote_line(snap: &Snapshot) -> Option<(bool, String)> {
+    let s = &snap.settings;
+    let id = s.sends_now()?;
+    let name = &s.rollnote_shoot_name;
+    if !s.sends_scans() {
+        return Some((
+            true,
+            format!("RollNote: positives are sent from Convert, to {name}"),
+        ));
+    }
+    let shown = &snap.rollnote;
+    if shown.key.is_none() {
+        return Some((false, "RollNote: no API key, pictures won't be sent".into()));
+    }
+    let Some(frames) = shown.frames.as_ref().filter(|frames| frames.shoot == id) else {
+        return Some((false, CANT_REACH.into()));
+    };
+    let shoot = shown
+        .shoots
+        .iter()
+        .find(|shoot| shoot.id == id)
+        .cloned()
+        .unwrap_or_else(|| Shoot {
+            id: id.into(),
+            name: name.clone(),
+            frame_count: 0,
+            done: false,
+            film: None,
+        });
+    let last = s.start.saturating_add(s.frames.saturating_sub(1));
+    let numbers: Vec<u32> = (s.start..=last).collect();
+    let out = outlook(&shoot, &frames.list, &numbers);
+    let mut said = Vec::new();
+    if let Some((first, end)) = out.added {
+        let added = numbers_text(&(first..=end).collect::<Vec<_>>());
+        said.push(if out.done {
+            format!(
+                "{name} is marked done: frames {added} can't be added, their pictures won't \
+                 be sent."
+            )
+        } else {
+            let count = first - 1;
+            let frames = if count == 1 { "frame" } else { "frames" };
+            format!(
+                "{name} has {count} {frames}. This scan goes up to {last}: frames {added} \
+                 will be added."
+            )
+        });
+    }
+    if !out.replaced.is_empty() {
+        let which = if said.is_empty() { "frames" } else { "Frames" };
+        said.push(format!(
+            "{which} {} already have a picture: the scan replaces it.",
+            numbers_text(&out.replaced)
+        ));
+    }
+    Some(if said.is_empty() {
+        (
+            true,
+            format!(
+                "RollNote: sent to {name}, frames {}",
+                numbers_text(&numbers)
+            ),
+        )
+    } else {
+        (false, format!("RollNote: {}", said.join(" ")))
+    })
+}
+
+/// A shoot as the Shoot list says it: `Paris · Portra 400 (done)`.
+pub fn shoot_title(shoot: &Shoot) -> String {
+    let mut title = shoot.name.clone();
+    if let Some(film) = &shoot.film {
+        title += &format!(" · {film}");
+    }
+    if shoot.done {
+        title += " (done)";
+    }
+    title
 }
 
 /// What the files of the scan will be called, under the file name.
@@ -524,6 +610,140 @@ mod tests {
         assert_eq!(
             ready_items(&none, &calibration_info(&none))[2],
             (false, "Not calibrated yet. Open Setup.".to_string())
+        );
+    }
+
+    /// What a snapshot holds while sending to Paris, a shoot of `count` frames, those in
+    /// `pictured` with a picture already.
+    fn paris(count: u32, pictured: &[u32]) -> Value {
+        let list: Vec<Value> = (1..=count)
+            .map(|n| json!({ "id": format!("f{n}"), "number": n, "hasPicture": pictured.contains(&n) }))
+            .collect();
+        json!({
+            "settings": { "rollnote_shoot": "s1", "rollnote_shoot_name": "Paris" },
+            "rollnote": {
+                "key": "rn_abc…",
+                "shoots": [{ "id": "s1", "name": "Paris", "frameCount": count, "done": false, "film": "Portra 400" }],
+                "frames": { "shoot": "s1", "list": list },
+                "error": null,
+            },
+        })
+    }
+
+    fn line(changes: Value) -> Option<(bool, String)> {
+        rollnote_line(&snap(changes))
+    }
+
+    fn warns(text: &str) -> Option<(bool, String)> {
+        Some((false, text.to_string()))
+    }
+
+    #[test]
+    fn rollnote_line_is_absent_when_pictures_go_nowhere() {
+        assert_eq!(line(json!({})), None);
+        let mut off = paris(36, &[]);
+        off["settings"]["rollnote_send"] = json!(false);
+        assert_eq!(line(off), None);
+    }
+
+    #[test]
+    fn rollnote_line_when_everything_matches() {
+        assert_eq!(
+            line(paris(36, &[])),
+            Some((true, "RollNote: sent to Paris, frames 1 to 36".to_string()))
+        );
+        let snap = snap(paris(36, &[]));
+        assert_eq!(
+            ready_items(&snap, &calibration_info(&snap))[3],
+            (true, "RollNote: sent to Paris, frames 1 to 36".to_string())
+        );
+    }
+
+    #[test]
+    fn rollnote_line_when_frames_are_added() {
+        assert_eq!(
+            line(paris(30, &[])),
+            warns(
+                "RollNote: Paris has 30 frames. This scan goes up to 36: frames 31 to 36 will \
+                 be added."
+            )
+        );
+    }
+
+    #[test]
+    fn rollnote_line_when_the_shoot_is_done() {
+        let mut done = paris(30, &[]);
+        done["rollnote"]["shoots"][0]["done"] = json!(true);
+        assert_eq!(
+            line(done),
+            warns(
+                "RollNote: Paris is marked done: frames 31 to 36 can't be added, their \
+                 pictures won't be sent."
+            )
+        );
+    }
+
+    #[test]
+    fn rollnote_line_when_pictures_are_replaced() {
+        assert_eq!(
+            line(paris(36, &[7, 8, 9, 10, 11, 12])),
+            warns("RollNote: frames 7 to 12 already have a picture: the scan replaces it.")
+        );
+        assert_eq!(
+            line(paris(30, &[7, 8, 9])),
+            warns(
+                "RollNote: Paris has 30 frames. This scan goes up to 36: frames 31 to 36 will \
+                 be added. Frames 7 to 9 already have a picture: the scan replaces it."
+            )
+        );
+    }
+
+    #[test]
+    fn rollnote_line_in_positives_mode() {
+        let mut positives = paris(36, &[1]);
+        positives["settings"]["rollnote_sends"] = json!("positives");
+        assert_eq!(
+            line(positives.clone()),
+            Some((
+                true,
+                "RollNote: positives are sent from Convert, to Paris".to_string()
+            ))
+        );
+        // a slide is its own positive: it is sent as it is shot
+        positives["settings"]["polarity"] = json!("positive");
+        assert_eq!(
+            line(positives),
+            warns("RollNote: frames 1 already have a picture: the scan replaces it.")
+        );
+    }
+
+    #[test]
+    fn rollnote_line_when_unreachable() {
+        let mut offline = paris(36, &[]);
+        offline["rollnote"]["frames"] = Value::Null;
+        offline["rollnote"]["error"] = json!("Can't reach RollNote: timed out");
+        assert_eq!(
+            line(offline.clone()),
+            warns("RollNote: can't reach it, pictures will be sent if it comes back")
+        );
+        offline["rollnote"]["key"] = Value::Null;
+        assert_eq!(
+            line(offline),
+            warns("RollNote: no API key, pictures won't be sent")
+        );
+    }
+
+    #[test]
+    fn rollnote_line_second_strip() {
+        let mut strip = paris(3, &[]);
+        strip["settings"]["start"] = json!(7);
+        strip["settings"]["frames"] = json!(6);
+        assert_eq!(
+            line(strip),
+            warns(
+                "RollNote: Paris has 3 frames. This scan goes up to 12: frames 4 to 12 will be \
+                 added."
+            )
         );
     }
 

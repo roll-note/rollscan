@@ -170,6 +170,12 @@ impl Rollscan {
         };
         root.follow_status(window, cx);
         root.show(mode, window, cx);
+        // RollNote's shoots, and the picked one's frames, read once the window is open
+        let read = root.backend.run(cx, |backend| {
+            backend.session.read_rollnote();
+            Ok(())
+        });
+        root.after(read, window, cx);
         root
     }
 
@@ -243,7 +249,11 @@ impl Rollscan {
     }
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let refreshed = self.backend.run(cx, |backend| backend.session.refresh());
+        let refreshed = self.backend.run(cx, |backend| {
+            backend.session.refresh()?;
+            backend.session.read_rollnote();
+            Ok(())
+        });
         self.after(refreshed, window, cx);
     }
 

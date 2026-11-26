@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use gpui_kit::component::input::{InputEvent, InputState, NumberInputEvent, StepAction};
 use gpui_kit::component::notification::Notification;
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex};
+use gpui_kit::component::select::{SelectEvent, SelectItem, SelectState};
+use gpui_kit::component::{ActiveTheme as _, IndexPath, WindowExt as _, h_flex};
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
@@ -23,6 +24,7 @@ use super::picture::Zoom;
 use super::pixels::{self, Picture};
 use super::status::{Happened, Snapshot, Status};
 use super::{Backend, prefs, pump};
+use crate::rollnote::Shoot;
 use crate::session::{Area, Refused};
 use crate::settings::expand_user;
 use overlay::Found;
@@ -212,7 +214,42 @@ pub struct ScanView {
     picked: Option<Area>,
     log: Vec<SharedString>,
     log_scroll: ScrollHandle,
+    /// RollNote's API key, while one is typed: a key kept is never shown again.
+    rollnote_key: Entity<InputState>,
+    /// The key last sent to RollNote from the field.
+    key_tried: String,
+    rollnote_shoot: Entity<SelectState<Vec<ShootItem>>>,
+    /// The shoots in `rollnote_shoot`'s list.
+    shoots_shown: Vec<Shoot>,
     _subscriptions: Vec<Subscription>,
+}
+
+/// A shoot in the Shoot list: what it is called there, and its id when picked.
+#[derive(Clone)]
+struct ShootItem {
+    id: String,
+    title: SharedString,
+}
+
+impl ShootItem {
+    fn of(shoot: &Shoot) -> ShootItem {
+        ShootItem {
+            id: shoot.id.clone(),
+            title: texts::shoot_title(shoot).into(),
+        }
+    }
+}
+
+impl SelectItem for ShootItem {
+    type Value = String;
+
+    fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+
+    fn value(&self) -> &String {
+        &self.id
+    }
 }
 
 impl EventEmitter<ScanEvent> for ScanView {}
@@ -271,6 +308,27 @@ impl ScanView {
                 },
             ));
         }
+        let rollnote_key =
+            cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("rn_…"));
+        let rollnote_shoot = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
+        subscriptions.push(cx.subscribe_in(
+            &rollnote_key,
+            window,
+            |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
+                    this.save_key(window, cx);
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &rollnote_shoot,
+            window,
+            |this, _, event: &SelectEvent<Vec<ShootItem>>, window, cx| {
+                if let SelectEvent::Confirm(Some(id)) = event {
+                    this.pick_shoot(id.clone(), window, cx);
+                }
+            },
+        ));
 
         // The live view, for as long as the camera has one: the frame after the last one
         // shown, waited for, read, handed over; again.
@@ -346,6 +404,10 @@ impl ScanView {
             picked: None,
             log: Vec::new(),
             log_scroll: ScrollHandle::new(),
+            rollnote_key,
+            key_tried: String::new(),
+            rollnote_shoot,
+            shoots_shown: Vec::new(),
             _subscriptions: subscriptions,
         };
         view.follow(window, cx);
@@ -405,6 +467,18 @@ impl ScanView {
         let roll = s.name.clone();
         self.file_name
             .update(cx, |state, cx| state.set_placeholder(roll, window, cx));
+        let shoots = &snap.rollnote.shoots;
+        if *shoots != self.shoots_shown {
+            self.shoots_shown = shoots.clone();
+            let items = shoots.iter().map(ShootItem::of).collect();
+            self.rollnote_shoot
+                .update(cx, |select, cx| select.set_items(items, window, cx));
+        }
+        self.rollnote_shoot
+            .update(cx, |select, cx| match &s.rollnote_shoot {
+                Some(id) => select.set_selected_value(id, window, cx),
+                None => select.set_selected_index(None::<IndexPath>, window, cx),
+            });
     }
 
     /// Runs `work` on the session off the window's thread; then says what went wrong, if
@@ -487,6 +561,74 @@ impl ScanView {
             changes.insert(key.into(), value);
             self.save(Value::Object(changes), window, cx);
         }
+    }
+
+    /// A key typed: checked with RollNote, and kept when RollNote takes it.
+    fn save_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let typed = self.rollnote_key.read(cx).value().trim().to_string();
+        // leaving the field again doesn't ask again about a key already refused
+        if typed.is_empty() || typed == self.key_tried {
+            return;
+        }
+        self.key_tried = typed.clone();
+        self.act(
+            move |backend| {
+                let rollnote = backend.session.rollnote();
+                rollnote
+                    .set_key(&typed)
+                    .map_err(|e| Refused::NotAvailable(e.to_string()))?;
+                if let Some(shoot) = backend.session.store.load().rollnote_shoot {
+                    let _ = rollnote.read_frames(&shoot); // what went wrong shows in the group
+                }
+                Ok(())
+            },
+            window,
+            cx,
+            |this, kept, window, cx| {
+                if kept.is_some() {
+                    this.key_tried.clear();
+                    this.rollnote_key
+                        .update(cx, |state, cx| state.set_value("", window, cx));
+                }
+            },
+        );
+    }
+
+    fn remove_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask(
+            |backend| Ok(backend.session.rollnote().remove_key()?),
+            window,
+            cx,
+        );
+    }
+
+    /// A shoot picked: the pictures go to it, and its frames are read for the checklist.
+    fn pick_shoot(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let snap = self.snap(cx);
+        if snap.settings.rollnote_shoot.as_ref() == Some(&id) {
+            return;
+        }
+        let Some(name) = snap
+            .rollnote
+            .shoots
+            .iter()
+            .find(|shoot| shoot.id == id)
+            .map(|shoot| shoot.name.clone())
+        else {
+            return;
+        };
+        let mut changes = Map::new();
+        changes.insert("rollnote_shoot".into(), json!(id));
+        changes.insert("rollnote_shoot_name".into(), json!(name));
+        self.ask(
+            move |backend| {
+                backend.session.update_settings(changes)?;
+                let _ = backend.session.rollnote().read_frames(&id); // shown in the group
+                Ok(())
+            },
+            window,
+            cx,
+        );
     }
 
     /// The arrows of Frames or First number: one more or one less, saved at once.
@@ -671,7 +813,15 @@ impl ScanView {
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if Controls::of(self.snap(cx)).refresh {
-            self.ask(|backend| backend.session.refresh(), window, cx);
+            self.ask(
+                |backend| {
+                    backend.session.refresh()?;
+                    backend.session.read_rollnote();
+                    Ok(())
+                },
+                window,
+                cx,
+            );
         }
     }
 

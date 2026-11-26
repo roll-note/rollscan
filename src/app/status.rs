@@ -8,6 +8,7 @@ use serde_json::Value;
 
 use super::{Backend, pump};
 use crate::devices::Port;
+use crate::rollnote::{Frame, Shoot};
 use crate::session::State;
 use crate::settings::Settings;
 
@@ -39,6 +40,8 @@ pub struct Snapshot {
     pub waiting: Option<Waiting>,
     /// The film's base as just measured, for the next calibration.
     pub measured_base: Option<BaseShown>,
+    #[serde(default)]
+    pub rollnote: RollNoteShown,
 }
 
 impl Snapshot {
@@ -46,6 +49,24 @@ impl Snapshot {
     pub fn idle(&self) -> bool {
         matches!(self.state, State::Idle | State::Error)
     }
+}
+
+/// RollNote as the session last read it (`RollNote::shown`).
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct RollNoteShown {
+    /// The key's start, when one is kept.
+    pub key: Option<String>,
+    pub shoots: Vec<Shoot>,
+    pub frames: Option<FramesShown>,
+    /// Why the shoots or the frames couldn't be read, last time.
+    pub error: Option<String>,
+}
+
+/// The frames of one shoot: the one picked.
+#[derive(Clone, Debug, Deserialize)]
+pub struct FramesShown {
+    pub shoot: String,
+    pub list: Vec<Frame>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
