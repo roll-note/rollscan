@@ -630,6 +630,7 @@ impl Session {
             "live": lock(&self.live).is_some(),
             "waiting": status.pause.as_ref().map(|p| json!({ "n": p.n, "reason": p.kind.reason(), "kind": p.kind.as_str() })),
             "measured_base": lock(&self.measured_base).as_ref().map(shown_base),
+            "rollnote": self.rollnote.shown(),
             "last_event_id": last_event_id,
         })
     }
@@ -950,15 +951,16 @@ impl Session {
                     };
                     let files = scan_strip(camera, arduino, &job, &mut tracker, &mut report);
                     drop(report);
+                    // said before the pictures still being sent are done
+                    if let Ok(files) = &files {
+                        self.log(&format!(
+                            "Done: {} file(s) saved in {}",
+                            files.len(),
+                            out.display()
+                        ));
+                    }
                     (files, sender.and_then(|sender| sender.join().ok()))
                 });
-                if let Ok(files) = &files {
-                    self.log(&format!(
-                        "Done: {} file(s) saved in {}",
-                        files.len(),
-                        out.display()
-                    ));
-                }
                 if let Some(sent) = sent {
                     self.log(&sent);
                 }
@@ -980,12 +982,23 @@ impl Session {
             .filter(|s| s.done)
             .map(|_| self.rollnote.frames(shoot).map_or(0, |f| f.len() as u32));
         let (mut sent, mut tried, mut refused) = (0, 0, false);
+        // a network that hangs costs a timeout per picture, and the scan's end waits on the
+        // sender: past two failures in a row, only one picture in SKIPPED + 1 is tried
+        const OUT_OF_REACH_AFTER: u32 = 2;
+        const SKIPPED: u32 = 5;
+        let (mut out_of_reach, mut skipped) = (0, 0);
         let mut not_added = Vec::new();
         for (n, jpeg) in frames {
             tried += 1;
             if refused {
                 continue;
             }
+            if out_of_reach >= OUT_OF_REACH_AFTER && skipped < SKIPPED {
+                skipped += 1;
+                self.log(&format!("frame {n}: not sent to RollNote: can't reach it"));
+                continue;
+            }
+            skipped = 0;
             if done_count.is_some_and(|count| n > count) {
                 not_added.push(n);
                 continue;
@@ -1002,6 +1015,9 @@ impl Session {
             let result = match small {
                 Ok(small) => self.rollnote.send(shoot, n, small).map_err(|e| {
                     refused = matches!(e, ApiError::Refused);
+                    if matches!(e, ApiError::Unreachable(_)) {
+                        out_of_reach += 1;
+                    }
                     e.to_string()
                 }),
                 Err(e) => Err(e.to_string()),
@@ -1009,9 +1025,16 @@ impl Session {
             match result {
                 Ok(()) => {
                     sent += 1;
+                    out_of_reach = 0;
                     self.log(&format!("frame {n}: sent to RollNote"));
                 }
                 Err(e) => self.log(&format!("frame {n}: not sent to RollNote: {e}")),
+            }
+            if out_of_reach == OUT_OF_REACH_AFTER {
+                self.log(&format!(
+                    "RollNote: can't reach it, one picture in {} is tried until it answers",
+                    SKIPPED + 1
+                ));
             }
         }
         if !not_added.is_empty() {
@@ -2344,6 +2367,13 @@ pub(crate) mod tests {
         assert_eq!(captured(&rig), 3);
         let logged = logged(&s);
         assert!(logged.contains(&CANT_REACH.to_string()), "{logged:?}");
+        // after two pictures that can't reach it, the third isn't tried
+        for line in [
+            "RollNote: can't reach it, one picture in 6 is tried until it answers",
+            "frame 3: not sent to RollNote: can't reach it",
+        ] {
+            assert!(logged.contains(&line.to_string()), "{logged:?}");
+        }
         assert_eq!(
             logged.last().map(String::as_str),
             Some("RollNote: 0 of 3 pictures sent to Paris, see above")

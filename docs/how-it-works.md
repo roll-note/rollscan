@@ -144,9 +144,11 @@ electronic shutter cost only a few seconds.
 With a RollNote shoot picked, each frame's camera JPEG (or, for negatives set to
 **Positives**, each positive saved in Convert) is shrunk to 1600 px on its long edge and
 sent to the frame of the file's number, adding the frames the shoot lacks. A thread of
-its own sends them, one at a time, while the scan goes on: the scan never waits for
+its own sends them, one at a time, while the scan goes on: the shooting never waits for
 RollNote, and a picture that can't be sent is a line in the log, not a pause. A busy
-RollNote is asked again three times; a refused key stops the sending. The key is kept in
+RollNote is asked again three times; a refused key stops the sending. After two pictures
+that can't reach RollNote, only one in six is tried until one gets through, so a network
+that hangs doesn't hold the end of the scan for long. The key is kept in
 `rollnote.json` in the settings folder (readable by you only on Linux and macOS), and
 never written to the settings or the log.
 

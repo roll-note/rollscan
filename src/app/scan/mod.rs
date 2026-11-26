@@ -314,10 +314,10 @@ impl ScanView {
         subscriptions.push(cx.subscribe_in(
             &rollnote_key,
             window,
-            |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
-                    this.save_key(window, cx);
-                }
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.save_key(true, window, cx),
+                InputEvent::Blur => this.save_key(false, window, cx),
+                _ => {}
             },
         ));
         subscriptions.push(cx.subscribe_in(
@@ -563,11 +563,11 @@ impl ScanView {
         }
     }
 
-    /// A key typed: checked with RollNote, and kept when RollNote takes it.
-    fn save_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// A key typed: checked with RollNote, and kept when RollNote takes it. Enter asks
+    /// again; leaving the field again doesn't ask about the key last tried.
+    fn save_key(&mut self, again: bool, window: &mut Window, cx: &mut Context<Self>) {
         let typed = self.rollnote_key.read(cx).value().trim().to_string();
-        // leaving the field again doesn't ask again about a key already refused
-        if typed.is_empty() || typed == self.key_tried {
+        if typed.is_empty() || (!again && typed == self.key_tried) {
             return;
         }
         self.key_tried = typed.clone();

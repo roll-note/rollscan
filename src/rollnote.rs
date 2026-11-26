@@ -445,7 +445,8 @@ impl RollNote {
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| v.trim().parse().ok())
                     .unwrap_or(RETRY_WAIT);
-                std::thread::sleep(Duration::from_secs(wait));
+                // a long wait would hold the scan's end, or its first frame
+                std::thread::sleep(Duration::from_secs(wait.min(30)));
                 attempt += 1;
                 continue;
             }
@@ -492,8 +493,13 @@ pub fn small_jpeg_of_jpeg(bytes: &[u8]) -> Result<Vec<u8>> {
 
 /// A positive saved by Convert (a 16-bit TIFF), shrunk for RollNote.
 pub fn small_jpeg_of_tiff(path: &Path) -> Result<Vec<u8>> {
-    let picture = image::open(path)
-        .map_err(|e| Error::Invalid(format!("couldn't read {}: {e}", path.display())))?;
+    let unreadable = |e: &dyn std::fmt::Display| {
+        Error::Invalid(format!("couldn't read {}: {e}", path.display()))
+    };
+    let mut reader = image::ImageReader::open(path).map_err(|e| unreadable(&e))?;
+    // the app's own positive, one strip: a 40 MP one is past the default 512 MiB limit
+    reader.no_limits();
+    let picture = reader.decode().map_err(|e| unreadable(&e))?;
     small_jpeg(picture.to_rgb8())
 }
 

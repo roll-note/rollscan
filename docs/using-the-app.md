@@ -174,8 +174,9 @@ goes to frame 7.
 Each picture is sent at 1600 px on its long edge. Frames the shoot lacks are added, up to
 the scan's last number; a shoot marked done in RollNote gets no new frames. The checklist
 over **Start scan** says what the scan will do there: frames added, pictures replaced, or
-RollNote out of reach. None of it stops the scan, and the scan never waits for RollNote:
-each picture sent, or why not, shows in the **Activity** log.
+RollNote out of reach. None of it stops the scan, and the shooting never waits for
+RollNote: each picture sent, or why not, shows in the **Activity** log. Pictures that
+can't be sent are not sent again later: send them by hand in RollNote.
 
 ---
 

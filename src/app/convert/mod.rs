@@ -1262,10 +1262,17 @@ impl ConvertView {
                     return this.send_positives(sorted, window, cx);
                 }
                 this.say("", Say::Info, cx);
-                let text = format!(
-                    "Frames {} already have a picture in RollNote. Replace them?",
-                    rollnote::numbers_text(&replaced)
-                );
+                let text = if replaced.len() == 1 {
+                    format!(
+                        "Frame {} already has a picture in RollNote. Replace it?",
+                        replaced[0]
+                    )
+                } else {
+                    format!(
+                        "Frames {} already have a picture in RollNote. Replace them?",
+                        rollnote::numbers_text(&replaced)
+                    )
+                };
                 let view = cx.entity().downgrade();
                 window.open_alert_dialog(cx, move |alert, _, _| {
                     let view = view.clone();
@@ -1288,7 +1295,7 @@ impl ConvertView {
     }
 
     /// Sends each positive in `sorted`, in number order, said in the save log. A key
-    /// RollNote refuses stops the rest.
+    /// RollNote refuses, or RollNote out of reach, stops the rest.
     fn send_positives(&mut self, sorted: Sorted, window: &mut Window, cx: &mut Context<Self>) {
         let s = self.status.read(cx).snap().settings.clone();
         let Some(shoot) = s.sends_now().map(String::from) else {
@@ -1319,7 +1326,8 @@ impl ConvertView {
                     return;
                 };
                 let done = job.await;
-                let refused = matches!(done, Ok(Err(ApiError::Refused)));
+                // a refused key or no RollNote: the rest would fail the same way, slowly
+                let refused = matches!(done, Ok(Err(ApiError::Refused | ApiError::Unreachable(_))));
                 let line = match done {
                     Ok(Ok(())) => {
                         sent += 1;

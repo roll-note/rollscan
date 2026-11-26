@@ -214,26 +214,40 @@ pub fn rollnote_line(snap: &Snapshot) -> Option<(bool, String)> {
     let numbers: Vec<u32> = (s.start..=last).collect();
     let out = outlook(&shoot, &frames.list, &numbers);
     let mut said = Vec::new();
+    let frames_of = |n: usize| if n == 1 { "frame" } else { "frames" };
     if let Some((first, end)) = out.added {
         let added = numbers_text(&(first..=end).collect::<Vec<_>>());
+        let these = frames_of((end - first + 1) as usize);
         said.push(if out.done {
+            let pictures = if first == end {
+                "its picture"
+            } else {
+                "their pictures"
+            };
             format!(
-                "{name} is marked done: frames {added} can't be added, their pictures won't \
-                 be sent."
+                "{name} is marked done: {these} {added} can't be added, {pictures} won't be \
+                 sent."
             )
         } else {
             let count = first - 1;
-            let frames = if count == 1 { "frame" } else { "frames" };
             format!(
-                "{name} has {count} {frames}. This scan goes up to {last}: frames {added} \
-                 will be added."
+                "{name} has {count} {}. This scan goes up to {last}: {these} {added} will be \
+                 added.",
+                frames_of(count as usize)
             )
         });
     }
     if !out.replaced.is_empty() {
-        let which = if said.is_empty() { "frames" } else { "Frames" };
+        let one = out.replaced.len() == 1;
+        let which = frames_of(out.replaced.len());
+        let which = if said.is_empty() {
+            which.to_string()
+        } else {
+            which.replacen('f', "F", 1)
+        };
+        let have = if one { "has" } else { "have" };
         said.push(format!(
-            "{which} {} already have a picture: the scan replaces it.",
+            "{which} {} already {have} a picture: the scan replaces it.",
             numbers_text(&out.replaced)
         ));
     }
@@ -241,7 +255,8 @@ pub fn rollnote_line(snap: &Snapshot) -> Option<(bool, String)> {
         (
             true,
             format!(
-                "RollNote: sent to {name}, frames {}",
+                "RollNote: sent to {name}, {} {}",
+                frames_of(numbers.len()),
                 numbers_text(&numbers)
             ),
         )
@@ -713,7 +728,7 @@ mod tests {
         positives["settings"]["polarity"] = json!("positive");
         assert_eq!(
             line(positives),
-            warns("RollNote: frames 1 already have a picture: the scan replaces it.")
+            warns("RollNote: frame 1 already has a picture: the scan replaces it.")
         );
     }
 

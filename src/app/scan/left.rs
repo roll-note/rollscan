@@ -264,7 +264,7 @@ impl ScanView {
             .when(s.polarity == Polarity::Negative, |group| {
                 let sends = json!(s.rollnote_sends);
                 group
-                    .child(field_label(SelectableText::new("rollnote-sends", "Send")))
+                    .child(field_label(SelectableText::new("send-label", "Send")))
                     .child(segmented(
                         "rollnote-sends",
                         "rollnote_sends",
