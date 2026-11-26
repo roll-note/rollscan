@@ -489,7 +489,9 @@ impl RollNote {
             let json: Value = answer.body_mut().read_json().unwrap_or(Value::Null);
             return match status {
                 200..=299 => Ok(json),
-                401 => Err(ApiError::Refused),
+                // a deleted key gets 401, one RollNote never made (a paste cut short) 403;
+                // every route Rollscan calls is open to a key, so 403 is about the key
+                401 | 403 => Err(ApiError::Refused),
                 _ => Err(ApiError::Said(message(&json, status))),
             };
         }
@@ -777,12 +779,15 @@ mod tests {
 
     #[test]
     fn refused_key_is_not_kept() {
-        let (base, _) = fake_api(vec![(401, "", json!({ "message": "Unauthorized" }))]);
-        let dir = tmp_dir();
-        let rollnote = RollNote::new(dir.clone(), base);
-        assert!(matches!(rollnote.set_key("rn_bad"), Err(ApiError::Refused)));
-        assert_eq!(load_key(&dir), None);
-        assert_eq!(rollnote.key_shown(), None);
+        // 401: a deleted key; 403: one RollNote never made
+        for status in [401, 403] {
+            let (base, _) = fake_api(vec![(status, "", json!({ "message": "Invalid API key." }))]);
+            let dir = tmp_dir();
+            let rollnote = RollNote::new(dir.clone(), base);
+            assert!(matches!(rollnote.set_key("rn_bad"), Err(ApiError::Refused)));
+            assert_eq!(load_key(&dir), None);
+            assert_eq!(rollnote.key_shown(), None);
+        }
     }
 
     #[test]
