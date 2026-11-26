@@ -269,6 +269,18 @@ impl RollNote {
         self.kept().key.as_deref().map(key_shown)
     }
 
+    /// The shoot as last read, if it was.
+    pub fn shoot(&self, id: &str) -> Option<Shoot> {
+        self.kept().shoots.iter().find(|s| s.id == id).cloned()
+    }
+
+    /// The shoot's frames as last read, if they were.
+    pub fn frames(&self, shoot: &str) -> Option<Vec<Frame>> {
+        let kept = self.kept();
+        let (of, frames) = kept.frames.as_ref()?;
+        (of == shoot).then(|| frames.clone())
+    }
+
     /// Checks a key with RollNote and keeps it only when RollNote takes it.
     pub fn set_key(&self, key: &str) -> std::result::Result<Vec<Shoot>, ApiError> {
         let key = key.trim();
@@ -345,9 +357,8 @@ impl RollNote {
 
     /// The id of frame `n`, added (with the ones before it) when the shoot has fewer.
     fn frame_id(&self, key: &str, shoot: &str, n: u32) -> std::result::Result<String, ApiError> {
-        let kept = self.kept().frames.clone().filter(|(of, _)| of == shoot);
-        let mut frames = match kept {
-            Some((_, frames)) => frames,
+        let mut frames = match self.frames(shoot) {
+            Some(frames) => frames,
             None => self.read_frames(shoot)?,
         };
         let mut reread = false;

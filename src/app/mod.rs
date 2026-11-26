@@ -22,6 +22,7 @@ use gpui_kit::*;
 
 use crate::darkroom::Darkroom;
 use crate::log::Log;
+use crate::rollnote::{self, RollNote};
 use crate::session::{Devices, Refused, Session};
 use crate::settings::{SettingsStore, config_dir};
 use crate::{Error, raw};
@@ -99,6 +100,7 @@ pub fn default_session() -> Arc<Session> {
         SettingsStore::new(config.join("settings.json")),
         config.join("calibration.json"),
         Devices::real(),
+        Arc::new(RollNote::new(config.clone(), rollnote::base_url())),
     )
 }
 
@@ -131,6 +133,7 @@ pub fn simulated_session() -> Arc<Session> {
         store,
         dir.join("calibration.json"),
         rig.devices(true, vec![port]),
+        Arc::new(RollNote::new(dir.clone(), rollnote::base_url())),
     );
     std::mem::forget(rig); // the simulated scanner lasts as long as the app
     session
