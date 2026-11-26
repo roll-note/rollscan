@@ -1,6 +1,6 @@
 //! What the Scan side says: each text worked out from the session's snapshot, the same
 //! words as the page had.
-use crate::rollnote::{Shoot, numbers_text, outlook};
+use crate::rollnote::{Cause, Shoot, numbers_text, outlook};
 use crate::session::{CANT_REACH, State};
 use crate::settings::Settings;
 
@@ -196,7 +196,17 @@ pub fn rollnote_line(snap: &Snapshot) -> Option<(bool, String)> {
         return Some((false, "RollNote: no API key, pictures won't be sent".into()));
     }
     let Some(frames) = shown.frames.as_ref().filter(|frames| frames.shoot == id) else {
-        return Some((false, CANT_REACH.into()));
+        // the group says why, and what to do; the line says what it means for the scan
+        let line = match (shown.cause, &shown.error) {
+            (Some(Cause::Refused), _) => {
+                "RollNote: the key was refused, pictures won't be sent".into()
+            }
+            (Some(Cause::Said), Some(error)) => {
+                format!("RollNote: the shoot's frames can't be read: {error}")
+            }
+            _ => CANT_REACH.into(),
+        };
+        return Some((false, line));
     };
     let shoot = shown
         .shoots
@@ -275,6 +285,26 @@ pub fn shoot_title(shoot: &Shoot) -> String {
         title += " (done)";
     }
     title
+}
+
+/// What the group says under the shoot picked: `36 frames · Portra 400`. Its frames as
+/// last read, when they were, else its count as listed.
+pub fn shoot_details(snap: &Snapshot) -> Option<String> {
+    let id = snap.settings.rollnote_shoot.as_deref()?;
+    let shown = &snap.rollnote;
+    let shoot = shown.shoots.iter().find(|shoot| shoot.id == id)?;
+    let count = shown
+        .frames
+        .as_ref()
+        .filter(|frames| frames.shoot == id)
+        .map_or(shoot.frame_count, |frames| {
+            frames.list.iter().map(|f| f.number).max().unwrap_or(0)
+        });
+    let mut details = format!("{count} {}", if count == 1 { "frame" } else { "frames" });
+    if let Some(film) = &shoot.film {
+        details += &format!(" · {film}");
+    }
+    Some(details)
 }
 
 /// What the files of the scan will be called, under the file name.
@@ -737,6 +767,7 @@ mod tests {
         let mut offline = paris(36, &[]);
         offline["rollnote"]["frames"] = Value::Null;
         offline["rollnote"]["error"] = json!("Can't reach RollNote: timed out");
+        offline["rollnote"]["cause"] = json!("unreachable");
         assert_eq!(
             line(offline.clone()),
             warns("RollNote: can't reach it, pictures will be sent if it comes back")
@@ -746,6 +777,39 @@ mod tests {
             line(offline),
             warns("RollNote: no API key, pictures won't be sent")
         );
+    }
+
+    #[test]
+    fn rollnote_line_when_the_frames_were_refused() {
+        let mut refused = paris(36, &[]);
+        refused["rollnote"]["frames"] = Value::Null;
+        refused["rollnote"]["error"] = json!("RollNote refused the key: make a new one");
+        refused["rollnote"]["cause"] = json!("refused");
+        assert_eq!(
+            line(refused.clone()),
+            warns("RollNote: the key was refused, pictures won't be sent")
+        );
+        refused["rollnote"]["error"] = json!("Shoot not found");
+        refused["rollnote"]["cause"] = json!("said");
+        assert_eq!(
+            line(refused),
+            warns("RollNote: the shoot's frames can't be read: Shoot not found")
+        );
+    }
+
+    #[test]
+    fn shoot_details_follow_the_frames_read() {
+        assert_eq!(shoot_details(&snap(json!({}))), None);
+        let mut paris = paris(36, &[]);
+        assert_eq!(
+            shoot_details(&snap(paris.clone())).as_deref(),
+            Some("36 frames · Portra 400")
+        );
+        // frames not read yet: the count the shoots list gives
+        paris["rollnote"]["frames"] = Value::Null;
+        paris["rollnote"]["shoots"][0]["frameCount"] = json!(1);
+        paris["rollnote"]["shoots"][0]["film"] = Value::Null;
+        assert_eq!(shoot_details(&snap(paris)).as_deref(), Some("1 frame"));
     }
 
     #[test]

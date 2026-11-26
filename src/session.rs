@@ -936,7 +936,8 @@ impl Session {
                     match self.rollnote.read_frames(shoot) {
                         Ok(_) => {}
                         Err(ApiError::Unreachable(_)) => self.log(CANT_REACH),
-                        Err(e) => self.log(&format!("RollNote: {e}")),
+                        Err(e @ ApiError::Said(_)) => self.log(&format!("RollNote: {e}")),
+                        Err(e) => self.log(&e.to_string()), // says RollNote itself
                     }
                 }
                 // the pictures are sent while the scan goes on; it ends once they all are
@@ -959,7 +960,8 @@ impl Session {
                             out.display()
                         ));
                     }
-                    (files, sender.and_then(|sender| sender.join().ok()))
+                    let sent = sender.and_then(|sender| sender.join().ok().flatten());
+                    (files, sent)
                 });
                 if let Some(sent) = sent {
                     self.log(&sent);
@@ -972,15 +974,20 @@ impl Session {
     }
 
     /// Sends to RollNote each frame the scan hands over, one at a time, as they come.
-    /// The line the log ends the scan with.
-    fn send_scans(&self, shoot: &str, frames: mpsc::Receiver<(u32, Option<PathBuf>)>) -> String {
+    /// The line the log ends the scan with, when the scan handed over any frame.
+    fn send_scans(
+        &self,
+        shoot: &str,
+        frames: mpsc::Receiver<(u32, Option<PathBuf>)>,
+    ) -> Option<String> {
         let name = self.store.load().rollnote_shoot_name;
-        // a done shoot takes pictures on the frames it has, but no new frames
-        let done_count = self
-            .rollnote
-            .shoot(shoot)
-            .filter(|s| s.done)
-            .map(|_| self.rollnote.frames(shoot).map_or(0, |f| f.len() as u32));
+        // a done shoot takes pictures on the frames it has, but no new frames; its count
+        // as listed stands in for frames that couldn't be read
+        let done_count = self.rollnote.shoot(shoot).filter(|s| s.done).map(|s| {
+            self.rollnote
+                .frames(shoot)
+                .map_or(s.frame_count, |f| f.len() as u32)
+        });
         let (mut sent, mut tried, mut refused) = (0, 0, false);
         // a network that hangs costs a timeout per picture, and the scan's end waits on the
         // sender: past two failures in a row, only one picture in SKIPPED + 1 is tried
@@ -1038,17 +1045,25 @@ impl Session {
             }
         }
         if !not_added.is_empty() {
+            let (frames, were) = if not_added.len() == 1 {
+                ("frame", "was")
+            } else {
+                ("frames", "were")
+            };
             self.log(&format!(
-                "RollNote: {name} is marked done: frames {} were not added",
+                "RollNote: {name} is marked done: {frames} {} {were} not added",
                 rollnote::numbers_text(&not_added)
             ));
         }
+        if tried == 0 {
+            return None; // the scan stopped before its first frame
+        }
         let pictures = if tried == 1 { "picture" } else { "pictures" };
-        if sent == tried {
+        Some(if sent == tried {
             format!("RollNote: {sent} {pictures} sent to {name}")
         } else {
             format!("RollNote: {sent} of {tried} {pictures} sent to {name}, see above")
-        }
+        })
     }
 
     /// Puts the shot, with what was found in it drawn on, where the page can fetch it.
@@ -1536,7 +1551,7 @@ pub(crate) mod tests {
                     "matches_camera": true, "matches_film": true, "film_base": null,
                 },
                 "progress": null, "scanned_negatives": 0, "image_version": 0,
-                "rollnote": { "key": null, "shoots": [], "frames": null, "error": null },
+                "rollnote": { "key": null, "shoots": [], "frames": null, "error": null, "cause": null },
                 "live": false, "waiting": null, "measured_base": null,
                 "last_event_id": snap["last_event_id"],
             })
@@ -2389,5 +2404,52 @@ pub(crate) mod tests {
         assert_eq!(captured(&rig), 3);
         assert!(seen.lock().unwrap().is_empty());
         assert!(!logged(&s).iter().any(|l| l.contains("RollNote")));
+    }
+
+    #[test]
+    fn a_done_shoot_whose_frames_were_not_read_takes_its_listed_frames() {
+        let frame = |n: u32| json!({ "id": format!("f{n}"), "number": n, "imageId": null });
+        let (api, seen) = crate::testing::fake_api(vec![
+            (
+                200,
+                "",
+                json!([{ "id": "s", "name": "Paris", "frameCount": 2, "doneAt": "2026-11-01" }]),
+            ),
+            (500, "", json!({ "message": "Something broke" })), // the frames, at Start scan
+            (200, "", json!([frame(1), frame(2)])),             // read again for frame 1
+            (200, "", frame(1)),
+            (200, "", frame(2)),
+        ]);
+        let (_rig, s) = rollnote_scan(&api, "scans");
+        s.rollnote().shoots().unwrap();
+        s.start("scan").unwrap();
+        wait_for(&s, State::Idle);
+        let logged = logged(&s);
+        for line in [
+            "RollNote: Something broke",
+            "frame 1: sent to RollNote",
+            "frame 2: sent to RollNote",
+            "RollNote: Paris is marked done: frame 3 was not added",
+        ] {
+            assert!(logged.contains(&line.to_string()), "{logged:?}");
+        }
+        assert_eq!(
+            logged.last().map(String::as_str),
+            Some("RollNote: 2 of 3 pictures sent to Paris, see above")
+        );
+        assert!(!seen.lock().unwrap().iter().any(|r| r.line == "POST /frame"));
+    }
+
+    #[test]
+    fn a_scan_that_stops_before_its_first_frame_says_nothing_was_sent() {
+        let (rig, s) = rollnote_scan(NO_ROLLNOTE, "scans");
+        rig.state().unplugged = true;
+        s.start("scan").unwrap();
+        wait_for(&s, State::Error);
+        let logged = logged(&s);
+        assert!(
+            !logged.iter().any(|l| l.contains("pictures sent")),
+            "{logged:?}"
+        );
     }
 }

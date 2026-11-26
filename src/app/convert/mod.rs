@@ -36,7 +36,7 @@ use super::status::Status;
 use crate::darkroom::{Added, positive_path};
 use crate::negative::Report;
 use crate::operations::Rgb;
-use crate::rollnote::{self, ApiError, Sorted};
+use crate::rollnote::{self, ApiError, Outlook, Shoot, Sorted};
 use crate::session::Refused;
 
 actions!(
@@ -1208,7 +1208,8 @@ impl ConvertView {
     }
 
     /// Sends the saved positives of the negatives selected, or of all, to their frames in
-    /// RollNote: asks first when pictures there would be replaced.
+    /// RollNote: says first which frames will be added, leaves out those a done shoot
+    /// can't take, and asks first when pictures there would be replaced.
     fn send_to_rollnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let s = self.status.read(cx).snap().settings.clone();
         let Some(shoot) = s.sends_now().map(String::from) else {
@@ -1226,53 +1227,57 @@ impl ConvertView {
             .filter(|n| picked.is_empty() || picked.contains(&n.id))
             .map(|n| (n.id, raw_stem(&n.name)))
             .collect();
-        let sorted = rollnote::sort_positives(&raws, s.file_stem(), |stem| {
+        let mut sorted = rollnote::sort_positives(&raws, s.file_stem(), |stem| {
             positive_path(&folder, stem).is_file()
         });
+        let name = s.rollnote_shoot_name.clone();
         if sorted.send.is_empty() {
-            let line = sent_line(0, 0, &sorted, &s.rollnote_shoot_name, s.file_stem());
+            let line = sent_line(0, 0, &sorted, &name, s.file_stem());
             return self.say(line, Say::Error, cx);
         }
-        let numbers: Vec<u32> = sorted.send.iter().map(|&(_, n, _)| n).collect();
         self.room.busy = true;
         self.changed(window, cx);
         self.say("Reading the shoot's frames in RollNote…", Say::Busy, cx);
         let read = self.backend.run(cx, move |backend| {
-            let frames = backend
-                .session
-                .rollnote()
+            let rollnote = backend.session.rollnote();
+            let frames = rollnote
                 .read_frames(&shoot)
                 .map_err(|e| Refused::NotAvailable(e.to_string()))?;
-            Ok(frames
-                .into_iter()
-                .filter(|f| f.has_picture && numbers.contains(&f.number))
-                .map(|f| f.number)
-                .collect::<Vec<u32>>())
+            // as listed: whether it is done; unlisted, it is taken as open
+            let listed = rollnote.shoot(&shoot).unwrap_or_else(|| Shoot {
+                id: shoot,
+                name: String::new(),
+                frame_count: frames.len() as u32,
+                done: false,
+                film: None,
+            });
+            Ok((listed, frames))
         });
+        let roll = s.file_stem().to_string();
         cx.spawn_in(window, async move |this, cx| {
-            let replaced = read.await;
+            let read = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.room.busy = false;
                 this.changed(window, cx);
-                let replaced = match replaced {
-                    Ok(replaced) => replaced,
+                let (listed, frames) = match read {
+                    Ok(read) => read,
                     Err(e) => return this.say(e, Say::Error, cx),
                 };
-                if replaced.is_empty() {
+                let out = rollnote::fit_to_shoot(&mut sorted, &listed, &frames);
+                let note = outlook_note(&out, &sorted, &name);
+                if let Some(note) = &note {
+                    this.save_log.push(note.clone());
+                }
+                if sorted.send.is_empty() {
+                    let line = sent_line(0, 0, &sorted, &name, &roll);
+                    return this.say(line, Say::Error, cx);
+                }
+                if out.replaced.is_empty() {
                     return this.send_positives(sorted, window, cx);
                 }
                 this.say("", Say::Info, cx);
-                let text = if replaced.len() == 1 {
-                    format!(
-                        "Frame {} already has a picture in RollNote. Replace it?",
-                        replaced[0]
-                    )
-                } else {
-                    format!(
-                        "Frames {} already have a picture in RollNote. Replace them?",
-                        rollnote::numbers_text(&replaced)
-                    )
-                };
+                let question = replace_question(&out.replaced);
+                let text = note.map_or(question.clone(), |note| format!("{note} {question}"));
                 let view = cx.entity().downgrade();
                 window.open_alert_dialog(cx, move |alert, _, _| {
                     let view = view.clone();
@@ -1346,7 +1351,10 @@ impl ConvertView {
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.room.busy = false;
-                let all = sent == count && sorted.not_converted == 0 && sorted.not_this_roll == 0;
+                let all = sent == count
+                    && sorted.not_converted == 0
+                    && sorted.not_this_roll == 0
+                    && sorted.past_done.is_empty();
                 let line = sent_line(sent, count, &sorted, &s.rollnote_shoot_name, s.file_stem());
                 this.say(line, if all { Say::Info } else { Say::Error }, cx);
                 this.changed(window, cx);
@@ -1669,7 +1677,57 @@ fn sent_line(sent: usize, tried: usize, sorted: &Sorted, name: &str, roll: &str)
             sorted.not_this_roll
         );
     }
+    if !sorted.past_done.is_empty() {
+        line += &format!(
+            " {} past the end of {name}, marked done: not sent.",
+            sorted.past_done.len()
+        );
+    }
     line
+}
+
+fn frames_word(n: usize) -> &'static str {
+    if n == 1 { "frame" } else { "frames" }
+}
+
+/// What sending to the shoot `name` will do to it besides putting pictures on its frames:
+/// the frames it gains, or, marked done, the pictures it can't take.
+fn outlook_note(out: &Outlook, sorted: &Sorted, name: &str) -> Option<String> {
+    let (first, last) = out.added?;
+    Some(if out.done {
+        let past = &sorted.past_done;
+        let pictures = if past.len() == 1 {
+            "its picture"
+        } else {
+            "their pictures"
+        };
+        format!(
+            "{name} is marked done: {} {} can't be added, {pictures} won't be sent.",
+            frames_word(past.len()),
+            rollnote::numbers_text(past)
+        )
+    } else {
+        let count = (first - 1) as usize;
+        let added: Vec<u32> = (first..=last).collect();
+        format!(
+            "{name} has {count} {}: {} {} will be added.",
+            frames_word(count),
+            frames_word(added.len()),
+            rollnote::numbers_text(&added)
+        )
+    })
+}
+
+/// What Send to RollNote asks before replacing the pictures of frames `replaced`.
+fn replace_question(replaced: &[u32]) -> String {
+    if let [one] = replaced {
+        format!("Frame {one} already has a picture in RollNote. Replace it?")
+    } else {
+        format!(
+            "Frames {} already have a picture in RollNote. Replace them?",
+            rollnote::numbers_text(replaced)
+        )
+    }
 }
 
 /// A picture turned as the negative is shown.
@@ -1800,7 +1858,59 @@ fn adjusted_of(room: &Room) -> Adjusted {
 
 #[cfg(test)]
 mod tests {
-    use super::{short_path, typed};
+    use super::{outlook_note, sent_line, short_path, typed};
+    use crate::rollnote::{Frame, Shoot, Sorted, fit_to_shoot};
+
+    /// Positives numbered `numbers` sent to Paris, a shoot of 3 frames, done or not.
+    fn to_paris(numbers: &[u32], done: bool) -> (Option<String>, Sorted) {
+        let mut sorted = Sorted {
+            send: numbers
+                .iter()
+                .map(|&n| (n.into(), n, format!("paris_{n:02}")))
+                .collect(),
+            ..Sorted::default()
+        };
+        let shoot = Shoot {
+            id: "s".into(),
+            name: "Paris".into(),
+            frame_count: 3,
+            done,
+            film: None,
+        };
+        let frames: Vec<Frame> = (1..=3)
+            .map(|number| Frame {
+                id: format!("f{number}"),
+                number,
+                has_picture: false,
+            })
+            .collect();
+        let out = fit_to_shoot(&mut sorted, &shoot, &frames);
+        (outlook_note(&out, &sorted, "Paris"), sorted)
+    }
+
+    #[test]
+    fn send_to_rollnote_says_what_the_shoot_gains_or_refuses() {
+        assert_eq!(to_paris(&[1, 2], false).0, None);
+        assert_eq!(
+            to_paris(&[2, 4], false).0.as_deref(),
+            Some("Paris has 3 frames: frame 4 will be added.")
+        );
+        assert_eq!(
+            to_paris(&[2, 6], false).0.as_deref(),
+            Some("Paris has 3 frames: frames 4 to 6 will be added.")
+        );
+        let (note, sorted) = to_paris(&[2, 4, 6], true);
+        assert_eq!(
+            note.as_deref(),
+            Some(
+                "Paris is marked done: frames 4 and 6 can't be added, their pictures won't be sent."
+            )
+        );
+        assert_eq!(
+            sent_line(1, 1, &sorted, "Paris", "paris"),
+            "1 sent to Paris. 2 past the end of Paris, marked done: not sent."
+        );
+    }
 
     #[test]
     fn a_folder_is_shown_by_its_last_two_parts() {

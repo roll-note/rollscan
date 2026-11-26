@@ -165,7 +165,8 @@ goes to frame 7.
 
 - **API key**: make one in RollNote, under Profile, Connected apps, Rollscan, and paste
   it here. It is kept on this computer only; **Remove** forgets it.
-- **Shoot**: the shoot the pictures go to. **Refresh** reads the list again.
+- **Shoot**: the shoot the pictures go to, with its number of frames and its film under
+  it. **Refresh** reads the list again.
 - **Send pictures to this shoot**: on by default; off, nothing is sent.
 - **Send** (negatives only): **Scans** sends the camera's pictures as they are shot;
   **Positives** sends nothing during the scan, and the positives go from Convert instead
@@ -317,9 +318,10 @@ the scans' folder. Details in
 When **RollNote** sends **Positives** ([Send to RollNote](#send-to-rollnote)), **Send to
 RollNote** in the strip sends the saved positives of the negatives selected, or of all,
 each to the frame of its file's number. Save them first: a negative with no positive
-saved is left out, and so is one not named after the roll. If frames already have a
-picture in RollNote, the app asks before replacing them. What was sent shows under
-**Saved in**.
+saved is left out, and so is one not named after the roll. Frames the shoot lacks are
+added, and a shoot marked done gets none: the positives past its last frame are left
+out. If frames already have a picture in RollNote, the app asks before replacing them.
+What was sent, and what wasn't, shows under **Saved in**.
 
 ---
 

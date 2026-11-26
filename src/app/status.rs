@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{Backend, pump};
 use crate::devices::Port;
-use crate::rollnote::{Frame, Shoot};
+use crate::rollnote::{Cause, Frame, Shoot};
 use crate::session::State;
 use crate::settings::Settings;
 
@@ -58,8 +58,9 @@ pub struct RollNoteShown {
     pub key: Option<String>,
     pub shoots: Vec<Shoot>,
     pub frames: Option<FramesShown>,
-    /// Why the shoots or the frames couldn't be read, last time.
+    /// Why the shoots or the frames couldn't be read, last time, and which kind of reason.
     pub error: Option<String>,
+    pub cause: Option<Cause>,
 }
 
 /// The frames of one shoot: the one picked.

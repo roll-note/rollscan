@@ -813,9 +813,10 @@ impl ScanView {
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if Controls::of(self.snap(cx)).refresh {
+            self.ask(|backend| backend.session.refresh(), window, cx);
+            // apart: the camera and the scanner never wait on RollNote
             self.ask(
                 |backend| {
-                    backend.session.refresh()?;
                     backend.session.read_rollnote();
                     Ok(())
                 },

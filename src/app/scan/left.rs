@@ -250,6 +250,9 @@ impl ScanView {
                     .placeholder(placeholder)
                     .disabled(locked || shown.key.is_none()),
             )
+            .when_some(texts::shoot_details(snap), |group, details| {
+                group.child(hint("shoot-details", details, cx))
+            })
             .child(
                 h_flex().pt_1p5().child(
                     Checkbox::new("rollnote-send")

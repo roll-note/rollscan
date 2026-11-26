@@ -82,6 +82,8 @@ pub struct Sorted {
     pub not_converted: usize,
     /// Not named after this roll: no frame number.
     pub not_this_roll: usize,
+    /// The numbers past the end of a shoot marked done, which can't take new frames.
+    pub past_done: Vec<u32>,
 }
 
 /// Sorts negatives (id, file stem) into what Convert sends: those of the roll named
@@ -101,6 +103,21 @@ pub fn sort_positives(
     }
     sorted.send.sort_by_key(|&(_, n, _)| n);
     sorted
+}
+
+/// What sending `sorted` to a shoot will do there. On a shoot marked done, the pictures
+/// past its last frame are taken out of `sorted.send` into `sorted.past_done`.
+pub fn fit_to_shoot(sorted: &mut Sorted, shoot: &Shoot, frames: &[Frame]) -> Outlook {
+    let numbers: Vec<u32> = sorted.send.iter().map(|&(_, n, _)| n).collect();
+    let out = outlook(shoot, frames, &numbers);
+    if let (true, Some((first, _))) = (out.done, out.added) {
+        let (send, past): (Vec<_>, Vec<_>) = std::mem::take(&mut sorted.send)
+            .into_iter()
+            .partition(|&(_, n, _)| n < first);
+        sorted.send = send;
+        sorted.past_done = past.into_iter().map(|(_, n, _)| n).collect();
+    }
+    out
 }
 
 /// What sending pictures numbered `numbers` to a shoot will do there.
@@ -202,7 +219,7 @@ pub fn remove_key(dir: &Path) -> Result<()> {
 }
 
 /// Why RollNote didn't do what it was asked.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum ApiError {
     /// No key, or a key RollNote no longer takes (deleted, expired).
     Refused,
@@ -210,6 +227,25 @@ pub enum ApiError {
     Unreachable(String),
     /// RollNote answered no, and said why.
     Said(String),
+}
+
+/// Which kind of `ApiError` it was, as the window reads it from the snapshot.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Cause {
+    Refused,
+    Unreachable,
+    Said,
+}
+
+impl ApiError {
+    pub fn cause(&self) -> Cause {
+        match self {
+            ApiError::Refused => Cause::Refused,
+            ApiError::Unreachable(_) => Cause::Unreachable,
+            ApiError::Said(_) => Cause::Said,
+        }
+    }
 }
 
 impl std::fmt::Display for ApiError {
@@ -259,7 +295,7 @@ struct Kept {
     /// The frames last read, of one shoot: the one picked.
     frames: Option<(String, Vec<Frame>)>,
     /// Why the shoots or the frames couldn't be read, last time.
-    error: Option<String>,
+    error: Option<ApiError>,
 }
 
 /// RollNote's API, with the key and what was last read from it. Shared by the window
@@ -337,7 +373,7 @@ impl RollNote {
         let mut kept = self.kept();
         match &read {
             Ok(shoots) => (kept.shoots, kept.error) = (shoots.clone(), None),
-            Err(e) => kept.error = Some(e.to_string()),
+            Err(e) => kept.error = Some(e.clone()),
         }
         read
     }
@@ -360,7 +396,7 @@ impl RollNote {
         let mut kept = self.kept();
         match &read {
             Ok(frames) => (kept.frames, kept.error) = (Some((shoot.into(), frames.clone())), None),
-            Err(e) => kept.error = Some(e.to_string()),
+            Err(e) => kept.error = Some(e.clone()),
         }
         read
     }
@@ -466,7 +502,8 @@ impl RollNote {
             "key": kept.key.as_deref().map(key_shown),
             "shoots": kept.shoots,
             "frames": kept.frames.as_ref().map(|(shoot, list)| json!({ "shoot": shoot, "list": list })),
-            "error": kept.error,
+            "error": kept.error.as_ref().map(ApiError::to_string),
+            "cause": kept.error.as_ref().map(ApiError::cause),
         })
     }
 }
@@ -584,6 +621,38 @@ mod tests {
                 send: vec![(2, 1, "paris_01".into()), (1, 3, "paris_03".into())],
                 not_converted: 1,
                 not_this_roll: 2,
+                past_done: vec![],
+            }
+        );
+    }
+
+    #[test]
+    fn a_done_shoot_keeps_the_pictures_past_its_end() {
+        let send = |numbers: &[u32]| Sorted {
+            send: numbers
+                .iter()
+                .map(|&n| (n.into(), n, format!("paris_{n:02}")))
+                .collect(),
+            ..Sorted::default()
+        };
+        let mut open = send(&[2, 4, 5]);
+        let out = fit_to_shoot(&mut open, &shoot(3), &frames(3, &[2]));
+        assert_eq!(out.added, Some((4, 5)));
+        assert_eq!(out.replaced, vec![2]);
+        assert_eq!(open, send(&[2, 4, 5]));
+
+        let mut done = send(&[2, 4, 5]);
+        let finished = Shoot {
+            done: true,
+            ..shoot(3)
+        };
+        let out = fit_to_shoot(&mut done, &finished, &frames(3, &[]));
+        assert_eq!(out.added, Some((4, 5)));
+        assert_eq!(
+            done,
+            Sorted {
+                past_done: vec![4, 5],
+                ..send(&[2])
             }
         );
     }
