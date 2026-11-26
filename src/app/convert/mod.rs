@@ -12,7 +12,7 @@ mod room;
 mod strip;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,9 +33,11 @@ use super::picture::Zoom;
 use super::pixels::{self, Picture};
 use super::prefs;
 use super::status::Status;
-use crate::darkroom::Added;
+use crate::darkroom::{Added, positive_path};
 use crate::negative::Report;
 use crate::operations::Rgb;
+use crate::rollnote::{self, ApiError, Sorted};
+use crate::session::Refused;
 
 actions!(
     convert,
@@ -1199,6 +1201,152 @@ impl ConvertView {
         self.save(ids, window, cx);
     }
 
+    /// RollNote gets the saved positives rather than the camera's pictures.
+    fn sends_positives(&self, cx: &App) -> bool {
+        let s = &self.status.read(cx).snap().settings;
+        s.sends_now().is_some() && !s.sends_scans()
+    }
+
+    /// Sends the saved positives of the negatives selected, or of all, to their frames in
+    /// RollNote: asks first when pictures there would be replaced.
+    fn send_to_rollnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let s = self.status.read(cx).snap().settings.clone();
+        let Some(shoot) = s.sends_now().map(String::from) else {
+            return;
+        };
+        if self.room.busy {
+            return;
+        }
+        let folder = crate::settings::expand_user(&s.out_dir);
+        let picked = self.room.picked_ids();
+        let raws: Vec<(u64, String)> = self
+            .room
+            .negatives
+            .iter()
+            .filter(|n| picked.is_empty() || picked.contains(&n.id))
+            .map(|n| (n.id, raw_stem(&n.name)))
+            .collect();
+        let sorted = rollnote::sort_positives(&raws, s.file_stem(), |stem| {
+            positive_path(&folder, stem).is_file()
+        });
+        if sorted.send.is_empty() {
+            let line = sent_line(0, 0, &sorted, &s.rollnote_shoot_name, s.file_stem());
+            return self.say(line, Say::Error, cx);
+        }
+        let numbers: Vec<u32> = sorted.send.iter().map(|&(_, n, _)| n).collect();
+        self.room.busy = true;
+        self.changed(window, cx);
+        self.say("Reading the shoot's frames in RollNote…", Say::Busy, cx);
+        let read = self.backend.run(cx, move |backend| {
+            let frames = backend
+                .session
+                .rollnote()
+                .read_frames(&shoot)
+                .map_err(|e| Refused::NotAvailable(e.to_string()))?;
+            Ok(frames
+                .into_iter()
+                .filter(|f| f.has_picture && numbers.contains(&f.number))
+                .map(|f| f.number)
+                .collect::<Vec<u32>>())
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let replaced = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.room.busy = false;
+                this.changed(window, cx);
+                let replaced = match replaced {
+                    Ok(replaced) => replaced,
+                    Err(e) => return this.say(e, Say::Error, cx),
+                };
+                if replaced.is_empty() {
+                    return this.send_positives(sorted, window, cx);
+                }
+                this.say("", Say::Info, cx);
+                let text = format!(
+                    "Frames {} already have a picture in RollNote. Replace them?",
+                    rollnote::numbers_text(&replaced)
+                );
+                let view = cx.entity().downgrade();
+                window.open_alert_dialog(cx, move |alert, _, _| {
+                    let view = view.clone();
+                    let sorted = sorted.clone();
+                    alert
+                        .title("Replace pictures in RollNote?")
+                        .description(text.clone())
+                        .ok_text("Replace")
+                        .show_cancel(true)
+                        .on_ok(move |_, window, cx| {
+                            let sorted = sorted.clone();
+                            let _ =
+                                view.update(cx, |this, cx| this.send_positives(sorted, window, cx));
+                            true
+                        })
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Sends each positive in `sorted`, in number order, said in the save log. A key
+    /// RollNote refuses stops the rest.
+    fn send_positives(&mut self, sorted: Sorted, window: &mut Window, cx: &mut Context<Self>) {
+        let s = self.status.read(cx).snap().settings.clone();
+        let Some(shoot) = s.sends_now().map(String::from) else {
+            return;
+        };
+        if self.room.busy {
+            return;
+        }
+        self.room.busy = true;
+        self.changed(window, cx);
+        let folder = crate::settings::expand_user(&s.out_dir);
+        let count = sorted.send.len();
+        cx.spawn_in(window, async move |this, cx| {
+            let mut sent = 0;
+            for (i, (_, n, stem)) in sorted.send.iter().enumerate() {
+                let n = *n;
+                let path = positive_path(&folder, stem);
+                let file = format!("{stem}_positive.tif");
+                let shoot = shoot.clone();
+                let Ok(job) = this.update(cx, |this, cx| {
+                    let said = format!("Sending {file} to RollNote ({} of {count})…", i + 1);
+                    this.say(said, Say::Busy, cx);
+                    this.backend.run(cx, move |backend| {
+                        let jpeg = rollnote::small_jpeg_of_tiff(&path)?;
+                        Ok(backend.session.rollnote().send(&shoot, n, jpeg))
+                    })
+                }) else {
+                    return;
+                };
+                let done = job.await;
+                let refused = matches!(done, Ok(Err(ApiError::Refused)));
+                let line = match done {
+                    Ok(Ok(())) => {
+                        sent += 1;
+                        format!("{file}: sent to RollNote, frame {n}")
+                    }
+                    Ok(Err(e)) => format!("{file}: not sent to RollNote: {e}"),
+                    Err(e) => format!("{file}: not sent to RollNote: {e}"),
+                };
+                let _ = this.update(cx, |this, cx| {
+                    this.save_log.push(line);
+                    cx.notify();
+                });
+                if refused {
+                    break;
+                }
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.room.busy = false;
+                let all = sent == count && sorted.not_converted == 0 && sorted.not_this_roll == 0;
+                let line = sent_line(sent, count, &sorted, &s.rollnote_shoot_name, s.file_stem());
+                this.say(line, if all { Say::Info } else { Say::Error }, cx);
+                this.changed(window, cx);
+            });
+        })
+        .detach();
+    }
+
     /// The group `name` folded or not, kept for the next run.
     fn set_fold(&mut self, name: &'static str, open: bool, cx: &mut Context<Self>) {
         self.folds.insert(name, open);
@@ -1484,6 +1632,36 @@ fn short_path(path: &str) -> String {
     } else {
         path.to_string()
     }
+}
+
+/// A RAW file's name without its extension, as its positive is named after it.
+fn raw_stem(name: &str) -> String {
+    Path::new(name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("negative")
+        .to_string()
+}
+
+/// What Send to RollNote says when done: what went to the shoot `name`, and what didn't.
+fn sent_line(sent: usize, tried: usize, sorted: &Sorted, name: &str, roll: &str) -> String {
+    let mut line = format!("{sent} sent to {name}.");
+    if sent < tried {
+        line += &format!(" {} not sent: see Roll, Saved in.", tried - sent);
+    }
+    if sorted.not_converted > 0 {
+        line += &format!(
+            " {} not converted yet: save them first.",
+            sorted.not_converted
+        );
+    }
+    if sorted.not_this_roll > 0 {
+        line += &format!(
+            " {} not from this roll ({roll}): not sent.",
+            sorted.not_this_roll
+        );
+    }
+    line
 }
 
 /// A picture turned as the negative is shown.

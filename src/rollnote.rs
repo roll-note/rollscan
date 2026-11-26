@@ -73,6 +73,36 @@ pub fn frame_number(stem: &str, file_stem: &str) -> Option<u32> {
     digits.parse().ok().filter(|&n| n > 0)
 }
 
+/// What Convert sends of the negatives it holds, and what it leaves out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sorted {
+    /// The negative's id, its frame number and its file's stem, by number.
+    pub send: Vec<(u64, u32, String)>,
+    /// Of this roll, but with no positive saved.
+    pub not_converted: usize,
+    /// Not named after this roll: no frame number.
+    pub not_this_roll: usize,
+}
+
+/// Sorts negatives (id, file stem) into what Convert sends: those of the roll named
+/// `file_stem` whose positive is saved, by frame number.
+pub fn sort_positives(
+    raws: &[(u64, String)],
+    file_stem: &str,
+    positive_exists: impl Fn(&str) -> bool,
+) -> Sorted {
+    let mut sorted = Sorted::default();
+    for (id, stem) in raws {
+        match frame_number(stem, file_stem) {
+            None => sorted.not_this_roll += 1,
+            Some(_) if !positive_exists(stem) => sorted.not_converted += 1,
+            Some(n) => sorted.send.push((*id, n, stem.clone())),
+        }
+    }
+    sorted.send.sort_by_key(|&(_, n, _)| n);
+    sorted
+}
+
 /// What sending pictures numbered `numbers` to a shoot will do there.
 #[derive(Debug, PartialEq)]
 pub struct Outlook {
@@ -529,6 +559,26 @@ mod tests {
         assert_eq!(frame_number("paris_00", "paris"), None);
         assert_eq!(frame_number("paris", "paris"), None);
         assert_eq!(frame_number("my_roll_03", "my_roll"), Some(3));
+    }
+
+    #[test]
+    fn sort_positives_by_roll_and_conversion() {
+        let raws = [
+            (1, "paris_03".to_string()),
+            (2, "paris_01".into()),
+            (3, "DSCF0012".into()),
+            (4, "paris_02".into()),
+            (5, "lyon_01".into()),
+        ];
+        let sorted = sort_positives(&raws, "paris", |stem| stem != "paris_02");
+        assert_eq!(
+            sorted,
+            Sorted {
+                send: vec![(2, 1, "paris_01".into()), (1, 3, "paris_03".into())],
+                not_converted: 1,
+                not_this_roll: 2,
+            }
+        );
     }
 
     #[test]

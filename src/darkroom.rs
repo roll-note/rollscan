@@ -96,6 +96,11 @@ pub struct Darkroom {
     negatives: Mutex<(u64, BTreeMap<u64, Negative>)>,
 }
 
+/// Where the positive of the RAW file named `stem` (without its extension) is saved.
+pub fn positive_path(folder: &Path, stem: &str) -> PathBuf {
+    folder.join(format!("{stem}_positive.tif"))
+}
+
 fn missing(id: u64) -> Error {
     Error::Invalid(format!(
         "Negative {id} is not in the app any more: add its file again."
@@ -231,7 +236,7 @@ impl Darkroom {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("negative");
-        let path = folder.join(format!("{stem}_positive.tif"));
+        let path = positive_path(folder, stem);
         positive.save(&path)?;
         Ok(Saved {
             path,
