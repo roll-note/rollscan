@@ -108,7 +108,17 @@ pub fn default_out_dir() -> PathBuf {
     home().join("Pictures").join("film-scans")
 }
 
+/// What RollNote gets of a negative: the camera's picture, or the positive Convert saves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sends {
+    Scans,
+    Positives,
+}
+
+// default: a field missing from a snapshot (the window's tests) takes the default's
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
     pub film: String,
     pub frame: String,
@@ -120,6 +130,12 @@ pub struct Settings {
     pub frames: u32,
     pub start: u32,
     pub port: Option<String>,
+    /// The RollNote shoot the pictures go to (its id), and its name, to show.
+    pub rollnote_shoot: Option<String>,
+    pub rollnote_shoot_name: String,
+    /// Sending to RollNote is on: it is, once a shoot is picked, until turned off.
+    pub rollnote_send: bool,
+    pub rollnote_sends: Sends,
 }
 
 impl Default for Settings {
@@ -134,6 +150,10 @@ impl Default for Settings {
             frames: 36,
             start: 1,
             port: None,
+            rollnote_shoot: None,
+            rollnote_shoot_name: String::new(),
+            rollnote_send: true,
+            rollnote_sends: Sends::Scans,
         }
     }
 }
@@ -149,6 +169,19 @@ impl Settings {
             "" => &self.name,
             custom => custom,
         }
+    }
+
+    /// The shoot pictures go to, when one is picked and sending is on.
+    pub fn sends_now(&self) -> Option<&str> {
+        self.rollnote_shoot
+            .as_deref()
+            .filter(|_| self.rollnote_send)
+    }
+
+    /// Whether RollNote gets the camera's pictures as they are shot. Slides always do:
+    /// the scan is the picture. Negatives do unless the positives are sent instead.
+    pub fn sends_scans(&self) -> bool {
+        self.polarity == Polarity::Positive || self.rollnote_sends == Sends::Scans
     }
 
     fn to_map(&self) -> Map<String, Value> {
@@ -213,6 +246,20 @@ impl Settings {
         if !(map["port"].is_null() || map["port"].is_string()) {
             return Err(invalid("invalid port"));
         }
+        if !(map["rollnote_shoot"].is_null() || map["rollnote_shoot"].is_string())
+            || !map["rollnote_shoot_name"].is_string()
+        {
+            return Err(invalid("invalid RollNote shoot"));
+        }
+        if !map["rollnote_send"].is_boolean() {
+            return Err(invalid("sending to RollNote is on or off"));
+        }
+        if !matches!(map["rollnote_sends"].as_str(), Some("scans" | "positives")) {
+            return Err(Error::Invalid(format!(
+                "RollNote gets scans or positives, not {}",
+                shown(&map["rollnote_sends"])
+            )));
+        }
         serde_json::from_value(Value::Object(map.clone()))
             .map_err(|e| Error::Invalid(e.to_string()))
     }
@@ -237,7 +284,7 @@ impl SettingsStore {
             return settings;
         };
         // film and frame only make sense together, so they are taken (or dropped) as a pair
-        let groups: [&[&str]; 8] = [
+        let groups: [&[&str]; 11] = [
             &["film", "frame"],
             &["polarity"],
             &["name"],
@@ -246,6 +293,10 @@ impl SettingsStore {
             &["frames"],
             &["start"],
             &["port"],
+            // the name is only what the window shows of the shoot: it goes with its id
+            &["rollnote_shoot", "rollnote_shoot_name"],
+            &["rollnote_send"],
+            &["rollnote_sends"],
         ];
         for group in groups {
             let mut trial = settings.to_map();
@@ -401,14 +452,15 @@ mod tests {
     }
 
     #[test]
-    fn saved_file_is_the_one_the_python_app_wrote_plus_the_file_name() {
+    fn saved_file_is_the_one_the_python_app_wrote_plus_newer_settings() {
         let store = store();
         let saved = update(&store, json!({"out_dir": "/scans"})).unwrap();
         let text = std::fs::read_to_string(&store.path).unwrap();
         assert_eq!(
             text,
             "{\n  \"film\": \"35mm\",\n  \"frame\": \"standard\",\n  \"polarity\": \"negative\",\n  \
-             \"name\": \"roll\",\n  \"file_name\": \"\",\n  \"out_dir\": \"/scans\",\n  \"frames\": 36,\n  \"start\": 1,\n  \"port\": null\n}"
+             \"name\": \"roll\",\n  \"file_name\": \"\",\n  \"out_dir\": \"/scans\",\n  \"frames\": 36,\n  \"start\": 1,\n  \"port\": null,\n  \
+             \"rollnote_shoot\": null,\n  \"rollnote_shoot_name\": \"\",\n  \"rollnote_send\": true,\n  \"rollnote_sends\": \"scans\"\n}"
         );
         assert_eq!(store.load(), saved);
     }
@@ -579,5 +631,55 @@ mod tests {
         );
         #[cfg(windows)]
         assert_eq!(expand_user("~\\Pictures"), home().join("Pictures"));
+    }
+
+    #[test]
+    fn rollnote_defaults_send_scans_once_a_shoot_is_picked() {
+        let store = store();
+        let s = store.load();
+        assert_eq!(
+            (&s.rollnote_shoot, s.rollnote_send, s.rollnote_sends),
+            (&None, true, Sends::Scans)
+        );
+        assert_eq!(s.sends_now(), None);
+        let s = update(
+            &store,
+            json!({"rollnote_shoot": "s1", "rollnote_shoot_name": "Paris"}),
+        )
+        .unwrap();
+        assert_eq!(s.sends_now(), Some("s1"));
+        let s = SettingsStore::new(&store.path).load();
+        assert_eq!(
+            (s.rollnote_shoot.as_deref(), s.rollnote_shoot_name.as_str()),
+            (Some("s1"), "Paris")
+        );
+        let s = update(&store, json!({"rollnote_send": false})).unwrap();
+        assert_eq!(s.sends_now(), None);
+    }
+
+    #[test]
+    fn a_bad_rollnote_sends_falls_back_to_scans() {
+        let store = store();
+        std::fs::write(
+            &store.path,
+            r#"{"name": "paris", "rollnote_sends": "prints", "rollnote_send": "yes"}"#,
+        )
+        .unwrap();
+        let s = store.load();
+        assert_eq!(
+            (s.name.as_str(), s.rollnote_sends, s.rollnote_send),
+            ("paris", Sends::Scans, true)
+        );
+        assert!(update(&store, json!({"rollnote_sends": "prints"})).is_err());
+        assert!(update(&store, json!({"rollnote_shoot": 3})).is_err());
+    }
+
+    #[test]
+    fn slides_send_their_scans_whatever_negatives_send() {
+        let store = store();
+        let s = update(&store, json!({"rollnote_sends": "positives"})).unwrap();
+        assert!(!s.sends_scans());
+        let s = update(&store, json!({"polarity": "positive"})).unwrap();
+        assert!(s.sends_scans());
     }
 }

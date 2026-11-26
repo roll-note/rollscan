@@ -1375,6 +1375,8 @@ pub(crate) mod tests {
                 "settings": {
                     "film": "35mm", "frame": "standard", "polarity": "negative", "name": "roll", "file_name": "",
                     "out_dir": dir.join("scans"), "frames": 36, "start": 1, "port": null, "format": "35mm",
+                    "rollnote_shoot": null, "rollnote_shoot_name": "", "rollnote_send": true,
+                    "rollnote_sends": "scans",
                 },
                 "calibration": {
                     "format": "35mm", "date": date, "matches_selection": true,
