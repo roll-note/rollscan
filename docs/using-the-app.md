@@ -316,13 +316,14 @@ the scans' folder. Details in
 [Turning a negative into a positive](negative-conversion.md#in-the-app).
 
 When **RollNote** sends **Positives** ([Send to RollNote](#send-to-rollnote)), **Send to
-RollNote** in the strip sends the saved positives of the negatives selected, or of all,
-and the one next to **Save**, in the right panel, sends the negative shown. Each goes
-to the frame of its file's number. Save them first: a negative with no positive
-saved is left out, and so is one not named after the roll. Frames the shoot lacks are
-added, and a shoot marked done gets none: the positives past its last frame are left
-out. If frames already have a picture in RollNote, the app asks before replacing them.
-What was sent, and what wasn't, shows under **Saved in**.
+RollNote** in the strip sends the negatives selected, or all of them, and the one next
+to **Save**, in the right panel, sends the negative shown. Each is converted as it is
+set on the screen and goes to the frame of its file's number; nothing is saved, so
+there's no need to press **Save** first. A negative not named after the roll is left
+out. Frames the shoot lacks are added, and a shoot marked done gets none: the
+negatives past its last frame are left out. If frames already have a picture in
+RollNote, the app asks before replacing them. What was sent, and what wasn't, shows
+under **Saved in**.
 
 ---
 

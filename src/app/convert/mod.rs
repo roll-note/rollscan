@@ -33,7 +33,7 @@ use super::picture::Zoom;
 use super::pixels::{self, Picture};
 use super::prefs;
 use super::status::Status;
-use crate::darkroom::{Added, positive_path};
+use crate::darkroom::Added;
 use crate::negative::Report;
 use crate::operations::Rgb;
 use crate::rollnote::{self, ApiError, Outlook, Shoot, Sorted};
@@ -1220,9 +1220,10 @@ impl ConvertView {
         self.send_to_rollnote(self.picked_or_all(), window, cx);
     }
 
-    /// Sends the saved positives of the negatives `ids` to their frames in RollNote: says
-    /// first which frames will be added, leaves out those a done shoot can't take, and
-    /// asks first when pictures there would be replaced.
+    /// Converts the negatives `ids` as they are set on the screen and sends them to their
+    /// frames in RollNote, without saving them: says first which frames will be added,
+    /// leaves out those a done shoot can't take, and asks first when pictures there would
+    /// be replaced.
     fn send_to_rollnote(&mut self, ids: Vec<u64>, window: &mut Window, cx: &mut Context<Self>) {
         let s = self.status.read(cx).snap().settings.clone();
         let Some(shoot) = s.sends_now().map(String::from) else {
@@ -1231,7 +1232,6 @@ impl ConvertView {
         if self.room.busy {
             return;
         }
-        let folder = crate::settings::expand_user(&s.out_dir);
         let raws: Vec<(u64, String)> = self
             .room
             .negatives
@@ -1239,9 +1239,7 @@ impl ConvertView {
             .filter(|n| ids.contains(&n.id))
             .map(|n| (n.id, raw_stem(&n.name)))
             .collect();
-        let mut sorted = rollnote::sort_positives(&raws, s.file_stem(), |stem| {
-            positive_path(&folder, stem).is_file()
-        });
+        let mut sorted = rollnote::sort_negatives(&raws, s.file_stem());
         let name = s.rollnote_shoot_name.clone();
         if sorted.send.is_empty() {
             let line = sent_line(0, 0, &sorted, &name, s.file_stem());
@@ -1311,8 +1309,8 @@ impl ConvertView {
         .detach();
     }
 
-    /// Sends each positive in `sorted`, in number order, said in the save log. A key
-    /// RollNote refuses, or RollNote out of reach, stops the rest.
+    /// Converts and sends each negative in `sorted`, in number order, said in the save
+    /// log. A key RollNote refuses, or RollNote out of reach, stops the rest.
     fn send_positives(&mut self, sorted: Sorted, window: &mut Window, cx: &mut Context<Self>) {
         let s = self.status.read(cx).snap().settings.clone();
         let Some(shoot) = s.sends_now().map(String::from) else {
@@ -1323,20 +1321,19 @@ impl ConvertView {
         }
         self.room.busy = true;
         self.changed(window, cx);
-        let folder = crate::settings::expand_user(&s.out_dir);
         let count = sorted.send.len();
         cx.spawn_in(window, async move |this, cx| {
             let mut sent = 0;
-            for (i, (_, n, stem)) in sorted.send.iter().enumerate() {
-                let n = *n;
-                let path = positive_path(&folder, stem);
-                let file = format!("{stem}_positive.tif");
+            for (i, (id, n, stem)) in sorted.send.iter().enumerate() {
+                let (id, n) = (*id, *n);
                 let shoot = shoot.clone();
                 let Ok(job) = this.update(cx, |this, cx| {
-                    let said = format!("Sending {file} to RollNote ({} of {count})…", i + 1);
+                    let said = format!("Sending {stem} to RollNote ({} of {count})…", i + 1);
                     this.say(said, Say::Busy, cx);
+                    let recipe = this.room.recipe_for(id);
                     this.backend.run(cx, move |backend| {
-                        let jpeg = rollnote::small_jpeg_of_tiff(&path)?;
+                        let (positive, _) = backend.darkroom.positive(id, &recipe)?;
+                        let jpeg = rollnote::small_jpeg_of_positive(&positive)?;
                         Ok(backend.session.rollnote().send(&shoot, n, jpeg))
                     })
                 }) else {
@@ -1348,10 +1345,10 @@ impl ConvertView {
                 let line = match done {
                     Ok(Ok(())) => {
                         sent += 1;
-                        format!("{file}: sent to RollNote, frame {n}")
+                        format!("{stem}: sent to RollNote, frame {n}")
                     }
-                    Ok(Err(e)) => format!("{file}: not sent to RollNote: {e}"),
-                    Err(e) => format!("{file}: not sent to RollNote: {e}"),
+                    Ok(Err(e)) => format!("{stem}: not sent to RollNote: {e}"),
+                    Err(e) => format!("{stem}: not sent to RollNote: {e}"),
                 };
                 let _ = this.update(cx, |this, cx| {
                     this.save_log.push(line);
@@ -1363,10 +1360,7 @@ impl ConvertView {
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.room.busy = false;
-                let all = sent == count
-                    && sorted.not_converted == 0
-                    && sorted.not_this_roll == 0
-                    && sorted.past_done.is_empty();
+                let all = sent == count && sorted.not_this_roll == 0 && sorted.past_done.is_empty();
                 let line = sent_line(sent, count, &sorted, &s.rollnote_shoot_name, s.file_stem());
                 this.say(line, if all { Say::Info } else { Say::Error }, cx);
                 this.changed(window, cx);
@@ -1676,12 +1670,6 @@ fn sent_line(sent: usize, tried: usize, sorted: &Sorted, name: &str, roll: &str)
     let mut line = format!("{sent} sent to {name}.");
     if sent < tried {
         line += &format!(" {} not sent: see Roll, Saved in.", tried - sent);
-    }
-    if sorted.not_converted > 0 {
-        line += &format!(
-            " {} not converted yet: save them first.",
-            sorted.not_converted
-        );
     }
     if sorted.not_this_roll > 0 {
         line += &format!(

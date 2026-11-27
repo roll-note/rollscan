@@ -145,7 +145,7 @@ impl ConvertView {
                                 .icon(IconName::Upload)
                                 .label("Send to RollNote")
                                 .disabled(!negative || busy)
-                                .tooltip("Send the saved positive of the negative shown to its frame in the RollNote shoot picked in Scan")
+                                .tooltip("Convert the negative shown as set on the screen and send it to its frame in the RollNote shoot picked in Scan. Nothing is saved.")
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.send_shown_to_rollnote(window, cx)
                                 })),

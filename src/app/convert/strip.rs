@@ -122,7 +122,7 @@ impl ConvertView {
                             format!("Send {} to RollNote", picked.len())
                         })
                         .disabled(busy)
-                        .tooltip("Send the saved positives to their frames in the RollNote shoot picked in Scan")
+                        .tooltip("Convert each as set on the screen and send it to its frame in the RollNote shoot picked in Scan. Nothing is saved.")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.send_all_to_rollnote(window, cx)
                         })),

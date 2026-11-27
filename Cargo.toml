@@ -17,8 +17,7 @@ async-channel = "2.5"
 base64 = "0.23.1"
 clap = { version = "4.6.7", features = ["derive"] }
 gpui-kit = "0.11"
-# tiff: to read back the positives Convert saves, and send them to RollNote
-image = { version = "0.25", default-features = false, features = ["tiff"] }
+image = { version = "0.25", default-features = false }
 jpeg-encoder = "0.7.1"
 rawler = "0.8"
 rayon = "1.12.0"

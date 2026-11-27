@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Value, json};
 
+use crate::negative::Positive;
 use crate::{Error, Result};
 
 /// Where the API is, unless `ROLLSCAN_ROLLNOTE_URL` says otherwise (a local API, to develop).
@@ -78,8 +79,6 @@ pub fn frame_number(stem: &str, file_stem: &str) -> Option<u32> {
 pub struct Sorted {
     /// The negative's id, its frame number and its file's stem, by number.
     pub send: Vec<(u64, u32, String)>,
-    /// Of this roll, but with no positive saved.
-    pub not_converted: usize,
     /// Not named after this roll: no frame number.
     pub not_this_roll: usize,
     /// The numbers past the end of a shoot marked done, which can't take new frames.
@@ -87,17 +86,12 @@ pub struct Sorted {
 }
 
 /// Sorts negatives (id, file stem) into what Convert sends: those of the roll named
-/// `file_stem` whose positive is saved, by frame number.
-pub fn sort_positives(
-    raws: &[(u64, String)],
-    file_stem: &str,
-    positive_exists: impl Fn(&str) -> bool,
-) -> Sorted {
+/// `file_stem`, by frame number.
+pub fn sort_negatives(raws: &[(u64, String)], file_stem: &str) -> Sorted {
     let mut sorted = Sorted::default();
     for (id, stem) in raws {
         match frame_number(stem, file_stem) {
             None => sorted.not_this_roll += 1,
-            Some(_) if !positive_exists(stem) => sorted.not_converted += 1,
             Some(n) => sorted.send.push((*id, n, stem.clone())),
         }
     }
@@ -530,16 +524,17 @@ pub fn small_jpeg_of_jpeg(bytes: &[u8]) -> Result<Vec<u8>> {
     small_jpeg(rgb)
 }
 
-/// A positive saved by Convert (a 16-bit TIFF), shrunk for RollNote.
-pub fn small_jpeg_of_tiff(path: &Path) -> Result<Vec<u8>> {
-    let unreadable = |e: &dyn std::fmt::Display| {
-        Error::Invalid(format!("couldn't read {}: {e}", path.display()))
-    };
-    let mut reader = image::ImageReader::open(path).map_err(|e| unreadable(&e))?;
-    // the app's own positive, one strip: a 40 MP one is past the default 512 MiB limit
-    reader.no_limits();
-    let picture = reader.decode().map_err(|e| unreadable(&e))?;
-    small_jpeg(picture.to_rgb8())
+/// A negative converted in Convert, shrunk for RollNote.
+pub fn small_jpeg_of_positive(positive: &Positive) -> Result<Vec<u8>> {
+    // 16 bits to 8, rounded, as an 8-bit copy of the saved TIFF would be
+    let px = positive
+        .px
+        .iter()
+        .map(|&v| ((u32::from(v) + 128) / 257) as u8)
+        .collect();
+    let rgb = image::RgbImage::from_raw(positive.w as u32, positive.h as u32, px)
+        .ok_or_else(|| Error::Invalid("the positive is not RGB".into()))?;
+    small_jpeg(rgb)
 }
 
 fn small_jpeg(rgb: image::RgbImage) -> Result<Vec<u8>> {
@@ -608,20 +603,17 @@ mod tests {
     }
 
     #[test]
-    fn sort_positives_by_roll_and_conversion() {
+    fn sort_negatives_by_roll() {
         let raws = [
             (1, "paris_03".to_string()),
             (2, "paris_01".into()),
             (3, "DSCF0012".into()),
-            (4, "paris_02".into()),
             (5, "lyon_01".into()),
         ];
-        let sorted = sort_positives(&raws, "paris", |stem| stem != "paris_02");
         assert_eq!(
-            sorted,
+            sort_negatives(&raws, "paris"),
             Sorted {
                 send: vec![(2, 1, "paris_01".into()), (1, 3, "paris_03".into())],
-                not_converted: 1,
                 not_this_roll: 2,
                 past_done: vec![],
             }
@@ -916,16 +908,14 @@ mod tests {
     }
 
     #[test]
-    fn small_jpeg_of_a_saved_positive() {
-        let path = tmp_dir().join("paris_07_positive.tif");
-        let positive = crate::negative::Positive {
+    fn small_jpeg_of_a_positive() {
+        let positive = Positive {
             w: 2000,
             h: 3000,
             px: vec![0x8000; 2000 * 3000 * 3],
             grey: false,
         };
-        positive.save(&path).unwrap();
-        let (w, h) = size(&small_jpeg_of_tiff(&path).unwrap());
+        let (w, h) = size(&small_jpeg_of_positive(&positive).unwrap());
         assert_eq!(h, 1600);
         assert!(w.abs_diff(1067) <= 1, "{w}");
     }
