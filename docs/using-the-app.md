@@ -174,8 +174,9 @@ the frames in RollNote first.
   ([step 12](#12-convert-negatives)). Slides always send the camera's pictures.
 
 Each picture is sent at 1600 px on its long edge. The checklist over **Start scan** says
-which frames the scan's pictures will go to, how many won't fit when the shoot has fewer
-frames without a picture than the scan has frames, or that RollNote is out of reach.
+which frames the scan's pictures will go to, warns when those frames' numbers aren't the
+pictures' own (picture 1 going to frame 3), says how many won't fit when the shoot has
+fewer frames without a picture than the scan has frames, or that RollNote is out of reach.
 None of it stops the scan, and the shooting never waits for RollNote: each picture sent,
 or why not, shows in the **Activity** log. Pictures that can't be sent are not sent
 again later: send them by hand in RollNote.
@@ -322,8 +323,9 @@ to **Save**, in the right panel, sends the negative shown. Each is converted as 
 set on the screen, without being saved, so there's no need to press **Save** first.
 They go in file order (`roll_07` before `roll_14`) to the shoot's frames without a
 picture; when there are fewer such frames than negatives, the last ones aren't sent. No
-frame is added and no picture replaced. What was sent, and to which frame, shows under
-**Saved in**.
+frame is added and no picture replaced. When a negative would land on a frame of another
+number (`roll_14` on frame 1), the app says which and asks before sending. What was
+sent, and to which frame, shows under **Saved in**.
 
 ---
 

@@ -222,14 +222,35 @@ pub fn rollnote_line(snap: &Snapshot) -> Option<(bool, String)> {
         )
     } else if free.len() >= count {
         let to = &free[..count];
-        (
-            true,
-            format!(
-                "RollNote: sent to {name}, {} {}",
-                frames_of(to.len()),
-                numbers_text(to)
-            ),
-        )
+        let numbers: Vec<u32> = (0..count as u32)
+            .map(|i| s.start.saturating_add(i))
+            .collect();
+        if to == numbers.as_slice() {
+            (
+                true,
+                format!(
+                    "RollNote: sent to {name}, {} {}",
+                    frames_of(to.len()),
+                    numbers_text(to)
+                ),
+            )
+        } else {
+            let (pictures, go) = if count == 1 {
+                ("picture", "goes")
+            } else {
+                ("pictures", "go")
+            };
+            (
+                false,
+                format!(
+                    "RollNote: {pictures} {} {go} to {} {} of {name}: their numbers don't \
+                     match.",
+                    numbers_text(&numbers),
+                    frames_of(count),
+                    numbers_text(to)
+                ),
+            )
+        }
     } else {
         let (k, rest) = (free.len(), count - free.len());
         let first = if k == 1 {
@@ -680,13 +701,19 @@ mod tests {
     }
 
     #[test]
-    fn rollnote_line_skips_the_frames_with_a_picture() {
+    fn rollnote_line_warns_when_numbers_do_not_match() {
         assert_eq!(
             line(paris(40, &[1, 2, 5])),
-            Some((
-                true,
-                "RollNote: sent to Paris, frames 3, 4 and 6 to 39".to_string()
-            ))
+            warns(
+                "RollNote: pictures 1 to 36 go to frames 3, 4 and 6 to 39 of Paris: their \
+                 numbers don't match."
+            )
+        );
+        let mut one = paris(3, &[1]);
+        one["settings"]["frames"] = json!(1);
+        assert_eq!(
+            line(one),
+            warns("RollNote: picture 1 goes to frame 2 of Paris: their numbers don't match.")
         );
     }
 
@@ -782,7 +809,7 @@ mod tests {
     }
 
     #[test]
-    fn rollnote_line_ignores_the_first_number() {
+    fn rollnote_line_follows_the_first_number() {
         let mut strip = paris(12, &[1, 2, 3, 4, 5, 6]);
         strip["settings"]["start"] = json!(7);
         strip["settings"]["frames"] = json!(6);

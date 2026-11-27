@@ -1248,9 +1248,10 @@ impl ConvertView {
                 .rollnote()
                 .read_frames(&shoot)
                 .map_err(|e| Refused::NotAvailable(e.to_string()))?;
-            Ok(rollnote::free_frames(&frames).len())
+            Ok(rollnote::free_frames(&frames))
         });
         let name = s.rollnote_shoot_name.clone();
+        let roll = s.file_stem().to_string();
         cx.spawn_in(window, async move |this, cx| {
             let read = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -1260,14 +1261,38 @@ impl ConvertView {
                     Ok(free) => free,
                     Err(e) => return this.say(e, Say::Error, cx),
                 };
-                if free == 0 {
+                if free.is_empty() {
                     let line = format!(
                         "Every frame of {name} has a picture: add frames in RollNote first."
                     );
                     return this.say(line, Say::Error, cx);
                 }
-                let left_over = negatives.split_off(free.min(negatives.len())).len();
-                this.send_positives(negatives, left_over, window, cx);
+                let left_over = negatives.split_off(free.len().min(negatives.len())).len();
+                let placed: Vec<(&str, u32)> = negatives
+                    .iter()
+                    .zip(&free)
+                    .map(|((_, stem), &frame)| (stem.as_str(), frame))
+                    .collect();
+                let Some(question) = mismatch_question(&placed, &roll) else {
+                    return this.send_positives(negatives, left_over, window, cx);
+                };
+                let view = cx.entity().downgrade();
+                window.open_alert_dialog(cx, move |alert, _, _| {
+                    let view = view.clone();
+                    let negatives = negatives.clone();
+                    alert
+                        .title("Numbers don't match")
+                        .description(question.clone())
+                        .ok_text("Send anyway")
+                        .show_cancel(true)
+                        .on_ok(move |_, window, cx| {
+                            let negatives = negatives.clone();
+                            let _ = view.update(cx, |this, cx| {
+                                this.send_positives(negatives, left_over, window, cx)
+                            });
+                            true
+                        })
+                });
             });
         })
         .detach();
@@ -1656,6 +1681,28 @@ fn sent_line(sent: usize, tried: usize, left_over: usize, name: &str) -> String 
     line
 }
 
+/// What Send to RollNote asks when negatives of the roll named `roll` (file stem, frame
+/// it would go on) would land on a frame of another number. None when they all match.
+fn mismatch_question(placed: &[(&str, u32)], roll: &str) -> Option<String> {
+    const SHOWN: usize = 3;
+    let off: Vec<String> = placed
+        .iter()
+        .filter(|&&(stem, frame)| rollnote::frame_number(stem, roll) != Some(frame))
+        .map(|&(stem, frame)| format!("{stem} on frame {frame}"))
+        .collect();
+    if off.is_empty() {
+        return None;
+    }
+    let mut listed = off[..off.len().min(SHOWN)].join(", ");
+    if off.len() > SHOWN {
+        listed += &format!(" and {} more", off.len() - SHOWN);
+    }
+    Some(format!(
+        "Pictures go on the shoot's frames without a picture, in order, so these would land \
+         on a frame of another number: {listed}. Send anyway?"
+    ))
+}
+
 /// A picture turned as the negative is shown.
 fn display_of(rgb: &Rgb, turns: u8) -> Picture {
     if turns.is_multiple_of(4) {
@@ -1784,7 +1831,7 @@ fn adjusted_of(room: &Room) -> Adjusted {
 
 #[cfg(test)]
 mod tests {
-    use super::{sent_line, short_path, typed};
+    use super::{mismatch_question, sent_line, short_path, typed};
 
     #[test]
     fn send_to_rollnote_says_what_found_no_frame() {
@@ -1793,6 +1840,30 @@ mod tests {
             sent_line(1, 2, 4, "Paris"),
             "1 sent to Paris. 1 not sent: see Roll, Saved in. 4 not sent: every frame of \
              Paris has a picture. Add frames in RollNote to send them."
+        );
+    }
+
+    #[test]
+    fn send_to_rollnote_asks_when_numbers_do_not_match() {
+        assert_eq!(
+            mismatch_question(&[("roll_01", 1), ("roll_02", 2)], "roll"),
+            None
+        );
+        let asked = mismatch_question(
+            &[
+                ("roll_01", 1),
+                ("roll_07", 2),
+                ("roll_14", 3),
+                ("DSCF0012", 4),
+                ("roll_20", 5),
+            ],
+            "roll",
+        )
+        .unwrap();
+        assert!(
+            asked
+                .contains("roll_07 on frame 2, roll_14 on frame 3, DSCF0012 on frame 4 and 1 more"),
+            "{asked}"
         );
     }
 
