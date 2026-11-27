@@ -973,31 +973,30 @@ impl Session {
         Ok(())
     }
 
-    /// Sends to RollNote each frame the scan hands over, one at a time, as they come.
-    /// The line the log ends the scan with, when the scan handed over any frame.
+    /// Sends to RollNote each frame the scan hands over, one at a time, as they come, each
+    /// to the shoot's next frame without a picture. The line the log ends the scan with,
+    /// when the scan handed over any frame.
     fn send_scans(
         &self,
         shoot: &str,
         frames: mpsc::Receiver<(u32, Option<PathBuf>)>,
     ) -> Option<String> {
         let name = self.store.load().rollnote_shoot_name;
-        // a done shoot takes pictures on the frames it has, but no new frames; its count
-        // as listed stands in for frames that couldn't be read
-        let done_count = self.rollnote.shoot(shoot).filter(|s| s.done).map(|s| {
-            self.rollnote
-                .frames(shoot)
-                .map_or(s.frame_count, |f| f.len() as u32)
-        });
         let (mut sent, mut tried, mut refused) = (0, 0, false);
         // a network that hangs costs a timeout per picture, and the scan's end waits on the
         // sender: past two failures in a row, only one picture in SKIPPED + 1 is tried
         const OUT_OF_REACH_AFTER: u32 = 2;
         const SKIPPED: u32 = 5;
         let (mut out_of_reach, mut skipped) = (0, 0);
-        let mut not_added = Vec::new();
+        // the scan's frames past the shoot's last frame without a picture
+        let mut left_over = Vec::new();
         for (n, jpeg) in frames {
             tried += 1;
             if refused {
+                continue;
+            }
+            if !left_over.is_empty() {
+                left_over.push(n);
                 continue;
             }
             if out_of_reach >= OUT_OF_REACH_AFTER && skipped < SKIPPED {
@@ -1006,10 +1005,6 @@ impl Session {
                 continue;
             }
             skipped = 0;
-            if done_count.is_some_and(|count| n > count) {
-                not_added.push(n);
-                continue;
-            }
             let Some(jpeg) = jpeg else {
                 self.log(&format!(
                     "frame {n}: no JPEG, not sent to RollNote: set the camera to RAW+JPEG"
@@ -1020,7 +1015,7 @@ impl Session {
                 .map_err(Error::from)
                 .and_then(|bytes| rollnote::small_jpeg_of_jpeg(&bytes));
             let result = match small {
-                Ok(small) => self.rollnote.send(shoot, n, small).map_err(|e| {
+                Ok(small) => self.rollnote.send(shoot, small).map_err(|e| {
                     refused = matches!(e, ApiError::Refused);
                     if matches!(e, ApiError::Unreachable(_)) {
                         out_of_reach += 1;
@@ -1030,11 +1025,14 @@ impl Session {
                 Err(e) => Err(e.to_string()),
             };
             match result {
-                Ok(()) => {
+                Ok(Some(on)) => {
                     sent += 1;
                     out_of_reach = 0;
-                    self.log(&format!("frame {n}: sent to RollNote"));
+                    self.log(&format!(
+                        "frame {n}: sent to RollNote, frame {on} of {name}"
+                    ));
                 }
+                Ok(None) => left_over.push(n),
                 Err(e) => self.log(&format!("frame {n}: not sent to RollNote: {e}")),
             }
             if out_of_reach == OUT_OF_REACH_AFTER {
@@ -1044,15 +1042,16 @@ impl Session {
                 ));
             }
         }
-        if !not_added.is_empty() {
-            let (frames, were) = if not_added.len() == 1 {
+        if !left_over.is_empty() {
+            let (frames, were) = if left_over.len() == 1 {
                 ("frame", "was")
             } else {
                 ("frames", "were")
             };
             self.log(&format!(
-                "RollNote: {name} is marked done: {frames} {} {were} not added",
-                rollnote::numbers_text(&not_added)
+                "RollNote: every frame of {name} has a picture: {frames} {} {were} not sent. \
+                 Add frames in RollNote to send them by hand.",
+                rollnote::numbers_text(&left_over)
             ));
         }
         if tried == 0 {
@@ -2342,36 +2341,55 @@ pub(crate) mod tests {
             .collect()
     }
 
+    /// The frames of the shoot `s`, those in `pictured` with a picture, as the API lists them.
+    fn shoot_frames(count: u32, pictured: &[u32]) -> Value {
+        (1..=count)
+            .map(|n| {
+                let image = pictured.contains(&n).then_some("i");
+                json!({ "id": format!("f{n}"), "number": n, "imageId": image })
+            })
+            .collect()
+    }
+
     #[test]
-    fn scan_sends_each_frame_to_rollnote() {
-        let frame = |n: u32| json!({ "id": format!("f{n}"), "number": n, "imageId": null });
-        let mut answers = vec![(200, "", json!([]))];
-        for n in 1..=3 {
-            answers.push((201, "", frame(n)));
-            answers.push((200, "", frame(n)));
-        }
-        let (api, seen) = crate::testing::fake_api(answers);
+    fn scan_sends_each_frame_to_a_frame_without_a_picture() {
+        let uploaded = |n: u32| json!({ "id": format!("f{n}"), "number": n, "imageId": "i" });
+        let (api, seen) = crate::testing::fake_api(vec![
+            (200, "", shoot_frames(5, &[1, 3])),
+            (200, "", uploaded(2)),
+            (200, "", uploaded(4)),
+            (200, "", uploaded(5)),
+        ]);
         let (_rig, s) = rollnote_scan(&api, "scans");
         s.start("scan").unwrap();
         wait_for(&s, State::Idle);
         let logged = logged(&s);
-        for n in 1..=3 {
-            assert!(
-                logged.contains(&format!("frame {n}: sent to RollNote")),
-                "{logged:?}"
-            );
+        for line in [
+            "frame 1: sent to RollNote, frame 2 of Paris",
+            "frame 2: sent to RollNote, frame 4 of Paris",
+            "frame 3: sent to RollNote, frame 5 of Paris",
+        ] {
+            assert!(logged.contains(&line.to_string()), "{logged:?}");
         }
         assert_eq!(
             logged.last().map(String::as_str),
             Some("RollNote: 3 pictures sent to Paris")
         );
-        let puts = seen
+        let requests: Vec<String> = seen
             .lock()
             .unwrap()
             .iter()
-            .filter(|r| r.line.starts_with("PUT"))
-            .count();
-        assert_eq!(puts, 3);
+            .map(|r| r.line.clone())
+            .collect();
+        assert_eq!(
+            requests,
+            [
+                "GET /shoot/s/frames",
+                "PUT /frame/f2/image",
+                "PUT /frame/f4/image",
+                "PUT /frame/f5/image"
+            ]
+        );
     }
 
     #[test]
@@ -2407,37 +2425,28 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_done_shoot_whose_frames_were_not_read_takes_its_listed_frames() {
-        let frame = |n: u32| json!({ "id": format!("f{n}"), "number": n, "imageId": null });
+    fn scan_stops_sending_once_every_frame_has_a_picture() {
         let (api, seen) = crate::testing::fake_api(vec![
-            (
-                200,
-                "",
-                json!([{ "id": "s", "name": "Paris", "frameCount": 2, "doneAt": "2026-11-01" }]),
-            ),
-            (500, "", json!({ "message": "Something broke" })), // the frames, at Start scan
-            (200, "", json!([frame(1), frame(2)])),             // read again for frame 1
-            (200, "", frame(1)),
-            (200, "", frame(2)),
+            (200, "", shoot_frames(2, &[1])),
+            (200, "", json!({ "id": "f2", "number": 2, "imageId": "i" })),
         ]);
         let (_rig, s) = rollnote_scan(&api, "scans");
-        s.rollnote().shoots().unwrap();
         s.start("scan").unwrap();
         wait_for(&s, State::Idle);
         let logged = logged(&s);
         for line in [
-            "RollNote: Something broke",
-            "frame 1: sent to RollNote",
-            "frame 2: sent to RollNote",
-            "RollNote: Paris is marked done: frame 3 was not added",
+            "frame 1: sent to RollNote, frame 2 of Paris",
+            "RollNote: every frame of Paris has a picture: frames 2 and 3 were not sent. Add \
+             frames in RollNote to send them by hand.",
         ] {
             assert!(logged.contains(&line.to_string()), "{logged:?}");
         }
         assert_eq!(
             logged.last().map(String::as_str),
-            Some("RollNote: 2 of 3 pictures sent to Paris, see above")
+            Some("RollNote: 1 of 3 pictures sent to Paris, see above")
         );
-        assert!(!seen.lock().unwrap().iter().any(|r| r.line == "POST /frame"));
+        // no frame is added, no picture replaced
+        assert_eq!(seen.lock().unwrap().len(), 2);
     }
 
     #[test]

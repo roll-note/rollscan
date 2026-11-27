@@ -1,6 +1,6 @@
 //! What the Scan side says: each text worked out from the session's snapshot, the same
 //! words as the page had.
-use crate::rollnote::{Cause, Shoot, numbers_text, outlook};
+use crate::rollnote::{Cause, Shoot, free_frames, numbers_text};
 use crate::session::{CANT_REACH, State};
 use crate::settings::Settings;
 
@@ -208,70 +208,45 @@ pub fn rollnote_line(snap: &Snapshot) -> Option<(bool, String)> {
         };
         return Some((false, line));
     };
-    let shoot = shown
-        .shoots
-        .iter()
-        .find(|shoot| shoot.id == id)
-        .cloned()
-        .unwrap_or_else(|| Shoot {
-            id: id.into(),
-            name: name.clone(),
-            frame_count: 0,
-            done: false,
-            film: None,
-        });
-    let last = s.start.saturating_add(s.frames.saturating_sub(1));
-    let numbers: Vec<u32> = (s.start..=last).collect();
-    let out = outlook(&shoot, &frames.list, &numbers);
-    let mut said = Vec::new();
+    // the scan's pictures go, in order, to the frames without a picture
+    let free = free_frames(&frames.list);
+    let count = s.frames as usize;
     let frames_of = |n: usize| if n == 1 { "frame" } else { "frames" };
-    if let Some((first, end)) = out.added {
-        let added = numbers_text(&(first..=end).collect::<Vec<_>>());
-        let these = frames_of((end - first + 1) as usize);
-        said.push(if out.done {
-            let pictures = if first == end {
-                "its picture"
-            } else {
-                "their pictures"
-            };
+    Some(if free.is_empty() {
+        (
+            false,
             format!(
-                "{name} is marked done: {these} {added} can't be added, {pictures} won't be \
-                 sent."
-            )
-        } else {
-            let count = first - 1;
-            format!(
-                "{name} has {count} {}. This scan goes up to {last}: {these} {added} will be \
-                 added.",
-                frames_of(count as usize)
-            )
-        });
-    }
-    if !out.replaced.is_empty() {
-        let one = out.replaced.len() == 1;
-        let which = frames_of(out.replaced.len());
-        let which = if said.is_empty() {
-            which.to_string()
-        } else {
-            which.replacen('f', "F", 1)
-        };
-        let have = if one { "has" } else { "have" };
-        said.push(format!(
-            "{which} {} already {have} a picture: the scan replaces it.",
-            numbers_text(&out.replaced)
-        ));
-    }
-    Some(if said.is_empty() {
+                "RollNote: every frame of {name} has a picture: nothing will be sent. Add \
+                 frames in RollNote first."
+            ),
+        )
+    } else if free.len() >= count {
+        let to = &free[..count];
         (
             true,
             format!(
                 "RollNote: sent to {name}, {} {}",
-                frames_of(numbers.len()),
-                numbers_text(&numbers)
+                frames_of(to.len()),
+                numbers_text(to)
             ),
         )
     } else {
-        (false, format!("RollNote: {}", said.join(" ")))
+        let (k, rest) = (free.len(), count - free.len());
+        let first = if k == 1 {
+            "the first picture goes there".to_string()
+        } else {
+            format!("the first {k} pictures go there")
+        };
+        let others = if rest == 1 { "other" } else { "others" };
+        (
+            false,
+            format!(
+                "RollNote: {name} has {k} {} without a picture ({}): {first}, the {rest} \
+                 {others} won't be sent.",
+                frames_of(k),
+                numbers_text(&free),
+            ),
+        )
     })
 }
 
@@ -705,47 +680,44 @@ mod tests {
     }
 
     #[test]
-    fn rollnote_line_when_frames_are_added() {
+    fn rollnote_line_skips_the_frames_with_a_picture() {
         assert_eq!(
-            line(paris(30, &[])),
-            warns(
-                "RollNote: Paris has 30 frames. This scan goes up to 36: frames 31 to 36 will \
-                 be added."
-            )
+            line(paris(40, &[1, 2, 5])),
+            Some((
+                true,
+                "RollNote: sent to Paris, frames 3, 4 and 6 to 39".to_string()
+            ))
         );
     }
 
     #[test]
-    fn rollnote_line_when_the_shoot_is_done() {
-        let mut done = paris(30, &[]);
-        done["rollnote"]["shoots"][0]["done"] = json!(true);
+    fn rollnote_line_when_frames_are_missing() {
         assert_eq!(
-            line(done),
+            line(paris(30, &[1])),
             warns(
-                "RollNote: Paris is marked done: frames 31 to 36 can't be added, their \
-                 pictures won't be sent."
+                "RollNote: Paris has 29 frames without a picture (2 to 30): the first 29 \
+                 pictures go there, the 7 others won't be sent."
             )
         );
-    }
-
-    #[test]
-    fn rollnote_line_when_pictures_are_replaced() {
         assert_eq!(
-            line(paris(36, &[7, 8, 9, 10, 11, 12])),
-            warns("RollNote: frames 7 to 12 already have a picture: the scan replaces it.")
+            line(paris(3, &[1, 2])),
+            warns(
+                "RollNote: Paris has 1 frame without a picture (3): the first picture goes \
+                 there, the 35 others won't be sent."
+            )
         );
         assert_eq!(
-            line(paris(30, &[7, 8, 9])),
+            line(paris(3, &[1, 2, 3])),
             warns(
-                "RollNote: Paris has 30 frames. This scan goes up to 36: frames 31 to 36 will \
-                 be added. Frames 7 to 9 already have a picture: the scan replaces it."
+                "RollNote: every frame of Paris has a picture: nothing will be sent. Add \
+                 frames in RollNote first."
             )
         );
     }
 
     #[test]
     fn rollnote_line_in_positives_mode() {
-        let mut positives = paris(36, &[1]);
+        let mut positives = paris(3, &[]);
         positives["settings"]["rollnote_sends"] = json!("positives");
         assert_eq!(
             line(positives.clone()),
@@ -756,10 +728,7 @@ mod tests {
         );
         // a slide is its own positive: it is sent as it is shot
         positives["settings"]["polarity"] = json!("positive");
-        assert_eq!(
-            line(positives),
-            warns("RollNote: frame 1 already has a picture: the scan replaces it.")
-        );
+        assert_eq!(line(positives).map(|(ready, _)| ready), Some(false));
     }
 
     #[test]
@@ -813,16 +782,13 @@ mod tests {
     }
 
     #[test]
-    fn rollnote_line_second_strip() {
-        let mut strip = paris(3, &[]);
+    fn rollnote_line_ignores_the_first_number() {
+        let mut strip = paris(12, &[1, 2, 3, 4, 5, 6]);
         strip["settings"]["start"] = json!(7);
         strip["settings"]["frames"] = json!(6);
         assert_eq!(
             line(strip),
-            warns(
-                "RollNote: Paris has 3 frames. This scan goes up to 12: frames 4 to 12 will be \
-                 added."
-            )
+            Some((true, "RollNote: sent to Paris, frames 7 to 12".to_string()))
         );
     }
 

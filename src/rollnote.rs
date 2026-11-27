@@ -74,72 +74,25 @@ pub fn frame_number(stem: &str, file_stem: &str) -> Option<u32> {
     digits.parse().ok().filter(|&n| n > 0)
 }
 
-/// What Convert sends of the negatives it holds, and what it leaves out.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct Sorted {
-    /// The negative's id, its frame number and its file's stem, by number.
-    pub send: Vec<(u64, u32, String)>,
-    /// Not named after this roll: no frame number.
-    pub not_this_roll: usize,
-    /// The numbers past the end of a shoot marked done, which can't take new frames.
-    pub past_done: Vec<u32>,
+/// Puts negatives (id, file stem) in the order Convert sends them: those of the roll
+/// named `file_stem` by their number, then any others by name.
+pub fn in_file_order(raws: &mut [(u64, String)], file_stem: &str) {
+    raws.sort_by(|(_, a), (_, b)| {
+        let number = |stem: &str| frame_number(stem, file_stem).unwrap_or(u32::MAX);
+        number(a).cmp(&number(b)).then_with(|| a.cmp(b))
+    });
 }
 
-/// Sorts negatives (id, file stem) into what Convert sends: those of the roll named
-/// `file_stem`, by frame number.
-pub fn sort_negatives(raws: &[(u64, String)], file_stem: &str) -> Sorted {
-    let mut sorted = Sorted::default();
-    for (id, stem) in raws {
-        match frame_number(stem, file_stem) {
-            None => sorted.not_this_roll += 1,
-            Some(n) => sorted.send.push((*id, n, stem.clone())),
-        }
-    }
-    sorted.send.sort_by_key(|&(_, n, _)| n);
-    sorted
-}
-
-/// What sending `sorted` to a shoot will do there. On a shoot marked done, the pictures
-/// past its last frame are taken out of `sorted.send` into `sorted.past_done`.
-pub fn fit_to_shoot(sorted: &mut Sorted, shoot: &Shoot, frames: &[Frame]) -> Outlook {
-    let numbers: Vec<u32> = sorted.send.iter().map(|&(_, n, _)| n).collect();
-    let out = outlook(shoot, frames, &numbers);
-    if let (true, Some((first, _))) = (out.done, out.added) {
-        let (send, past): (Vec<_>, Vec<_>) = std::mem::take(&mut sorted.send)
-            .into_iter()
-            .partition(|&(_, n, _)| n < first);
-        sorted.send = send;
-        sorted.past_done = past.into_iter().map(|(_, n, _)| n).collect();
-    }
-    out
-}
-
-/// What sending pictures numbered `numbers` to a shoot will do there.
-#[derive(Debug, PartialEq)]
-pub struct Outlook {
-    /// The frames that will be added, first and last: the shoot has fewer.
-    pub added: Option<(u32, u32)>,
-    /// The numbers whose frame already has a picture, which will be replaced.
-    pub replaced: Vec<u32>,
-    /// The shoot is marked done: frames can't be added to it.
-    pub done: bool,
-}
-
-pub fn outlook(shoot: &Shoot, frames: &[Frame], numbers: &[u32]) -> Outlook {
-    let count = frames.iter().map(|f| f.number).max().unwrap_or(0);
-    let last = numbers.iter().copied().max().unwrap_or(0);
-    let mut replaced: Vec<u32> = numbers
+/// The numbers of the frames without a picture, in order: where pictures go. A picture
+/// is never put on a frame that has one, and no frame is added.
+pub fn free_frames(frames: &[Frame]) -> Vec<u32> {
+    let mut free: Vec<u32> = frames
         .iter()
-        .copied()
-        .filter(|n| frames.iter().any(|f| f.number == *n && f.has_picture))
+        .filter(|f| !f.has_picture)
+        .map(|f| f.number)
         .collect();
-    replaced.sort_unstable();
-    replaced.dedup();
-    Outlook {
-        added: (last > count).then_some((count + 1, last)),
-        replaced,
-        done: shoot.done,
-    }
+    free.sort_unstable();
+    free
 }
 
 /// Frame numbers as a person reads them: `1 to 3, 5 and 7 to 9`.
@@ -278,7 +231,6 @@ const BOUNDARY: &str = "rollscan-picture-7c1f0e93b2";
 /// What a request sends.
 enum Body<'a> {
     Nothing,
-    Json(Value),
     Picture(&'a [u8]),
 }
 
@@ -328,11 +280,6 @@ impl RollNote {
 
     pub fn key_shown(&self) -> Option<String> {
         self.kept().key.as_deref().map(key_shown)
-    }
-
-    /// The shoot as last read, if it was.
-    pub fn shoot(&self, id: &str) -> Option<Shoot> {
-        self.kept().shoots.iter().find(|s| s.id == id).cloned()
     }
 
     /// The shoot's frames as last read, if they were.
@@ -395,10 +342,22 @@ impl RollNote {
         read
     }
 
-    /// Puts a picture on frame `n` of a shoot, adding the frames up to n it lacks.
-    pub fn send(&self, shoot: &str, n: u32, jpeg: Vec<u8>) -> std::result::Result<(), ApiError> {
+    /// Puts a picture on the shoot's first frame without one, as last read (read now when
+    /// it never was). That frame's number, or None when every frame has a picture: no
+    /// frame is ever added, and no picture replaced.
+    pub fn send(&self, shoot: &str, jpeg: Vec<u8>) -> std::result::Result<Option<u32>, ApiError> {
         let key = self.kept().key.clone().ok_or(ApiError::Refused)?;
-        let id = self.frame_id(&key, shoot, n)?;
+        let frames = match self.frames(shoot) {
+            Some(frames) => frames,
+            None => self.read_frames(shoot)?,
+        };
+        let Some(frame) = frames
+            .into_iter()
+            .filter(|f| !f.has_picture)
+            .min_by_key(|f| f.number)
+        else {
+            return Ok(None);
+        };
         let mut body = format!(
             "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"image\"; \
              filename=\"frame.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n"
@@ -406,42 +365,18 @@ impl RollNote {
         .into_bytes();
         body.extend_from_slice(&jpeg);
         body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
-        self.call(&key, &format!("/frame/{id}/image"), Body::Picture(&body))?;
+        self.call(
+            &key,
+            &format!("/frame/{}/image", frame.id),
+            Body::Picture(&body),
+        )?;
         if let Some((_, frames)) = self.kept().frames.as_mut().filter(|(of, _)| of == shoot) {
             frames
                 .iter_mut()
-                .filter(|f| f.number == n)
+                .filter(|f| f.id == frame.id)
                 .for_each(|f| f.has_picture = true);
         }
-        Ok(())
-    }
-
-    /// The id of frame `n`, added (with the ones before it) when the shoot has fewer.
-    fn frame_id(&self, key: &str, shoot: &str, n: u32) -> std::result::Result<String, ApiError> {
-        let mut frames = match self.frames(shoot) {
-            Some(frames) => frames,
-            None => self.read_frames(shoot)?,
-        };
-        let mut reread = false;
-        loop {
-            if let Some(frame) = frames.iter().find(|f| f.number == n) {
-                return Ok(frame.id.clone());
-            }
-            if frames.iter().any(|f| f.number > n) {
-                // the shoot changed in RollNote meanwhile (a frame added or deleted)
-                if reread {
-                    return Err(ApiError::Said(format!("Frame {n} isn't in the shoot")));
-                }
-                frames = self.read_frames(shoot)?;
-                reread = true;
-                continue;
-            }
-            let added = self.call(key, "/frame", Body::Json(json!({ "shoot": shoot })))?;
-            let added: Frame = serde_json::from_value(added)
-                .map_err(|e| ApiError::Said(format!("RollNote's new frame: {e}")))?;
-            frames.push(added);
-            self.kept().frames = Some((shoot.into(), frames.clone()));
-        }
+        Ok(Some(frame.number))
     }
 
     /// One request, tried again while RollNote is busy. The answer's JSON.
@@ -451,11 +386,6 @@ impl RollNote {
         loop {
             let sent = match &body {
                 Body::Nothing => self.agent.get(url.as_str()).header(KEY_HEADER, key).call(),
-                Body::Json(json) => self
-                    .agent
-                    .post(url.as_str())
-                    .header(KEY_HEADER, key)
-                    .send_json(json),
                 Body::Picture(bytes) => self
                     .agent
                     .put(url.as_str())
@@ -581,16 +511,6 @@ mod tests {
             .collect()
     }
 
-    fn shoot(frame_count: u32) -> Shoot {
-        Shoot {
-            id: "s".into(),
-            name: "Paris".into(),
-            frame_count,
-            done: false,
-            film: None,
-        }
-    }
-
     #[test]
     fn frame_number_of_stems() {
         assert_eq!(frame_number("paris_07", "paris"), Some(7));
@@ -603,77 +523,23 @@ mod tests {
     }
 
     #[test]
-    fn sort_negatives_by_roll() {
-        let raws = [
-            (1, "paris_03".to_string()),
-            (2, "paris_01".into()),
+    fn negatives_go_in_file_order() {
+        let mut raws = vec![
+            (1, "paris_14".to_string()),
+            (2, "paris_07".into()),
             (3, "DSCF0012".into()),
+            (4, "paris_100".into()),
             (5, "lyon_01".into()),
         ];
-        assert_eq!(
-            sort_negatives(&raws, "paris"),
-            Sorted {
-                send: vec![(2, 1, "paris_01".into()), (1, 3, "paris_03".into())],
-                not_this_roll: 2,
-                past_done: vec![],
-            }
-        );
+        in_file_order(&mut raws, "paris");
+        let ids: Vec<u64> = raws.iter().map(|&(id, _)| id).collect();
+        assert_eq!(ids, [2, 1, 4, 3, 5]);
     }
 
     #[test]
-    fn a_done_shoot_keeps_the_pictures_past_its_end() {
-        let send = |numbers: &[u32]| Sorted {
-            send: numbers
-                .iter()
-                .map(|&n| (n.into(), n, format!("paris_{n:02}")))
-                .collect(),
-            ..Sorted::default()
-        };
-        let mut open = send(&[2, 4, 5]);
-        let out = fit_to_shoot(&mut open, &shoot(3), &frames(3, &[2]));
-        assert_eq!(out.added, Some((4, 5)));
-        assert_eq!(out.replaced, vec![2]);
-        assert_eq!(open, send(&[2, 4, 5]));
-
-        let mut done = send(&[2, 4, 5]);
-        let finished = Shoot {
-            done: true,
-            ..shoot(3)
-        };
-        let out = fit_to_shoot(&mut done, &finished, &frames(3, &[]));
-        assert_eq!(out.added, Some((4, 5)));
-        assert_eq!(
-            done,
-            Sorted {
-                past_done: vec![4, 5],
-                ..send(&[2])
-            }
-        );
-    }
-
-    #[test]
-    fn outlook_adds_past_the_shoot() {
-        let numbers: Vec<u32> = (1..=36).collect();
-        let outlook = outlook(&shoot(30), &frames(30, &[]), &numbers);
-        assert_eq!(outlook.added, Some((31, 36)));
-        assert!(outlook.replaced.is_empty());
-    }
-
-    #[test]
-    fn outlook_second_strip_on_short_shoot() {
-        let numbers: Vec<u32> = (7..=12).collect();
-        assert_eq!(
-            outlook(&shoot(3), &frames(3, &[]), &numbers).added,
-            Some((4, 12))
-        );
-    }
-
-    #[test]
-    fn outlook_lists_pictures_replaced() {
-        let numbers: Vec<u32> = (1..=12).collect();
-        let outlook = outlook(&shoot(12), &frames(12, &[7, 8, 9, 11]), &numbers);
-        assert_eq!(outlook.replaced, vec![7, 8, 9, 11]);
-        assert_eq!(outlook.added, None);
+    fn pictures_go_to_frames_without_one() {
+        assert_eq!(free_frames(&frames(5, &[1, 3])), [2, 4, 5]);
+        assert!(free_frames(&frames(3, &[1, 2, 3])).is_empty());
     }
 
     #[test]
@@ -735,10 +601,14 @@ mod tests {
         assert!(frame.has_picture);
     }
 
-    fn frames_json(count: u32) -> Value {
+    /// A shoot's frames as the API lists them, those in `pictured` with a picture.
+    fn frames_json(count: u32, pictured: &[u32]) -> Value {
         Value::Array(
             (1..=count)
-                .map(|n| json!({ "id": format!("f{n}"), "number": n, "imageId": null }))
+                .map(|n| {
+                    let image = pictured.contains(&n).then_some("i");
+                    json!({ "id": format!("f{n}"), "number": n, "imageId": image })
+                })
                 .collect(),
         )
     }
@@ -783,71 +653,51 @@ mod tests {
     }
 
     #[test]
-    fn send_adds_missing_frames_then_uploads() {
+    fn send_goes_to_the_first_frames_without_a_picture() {
         let (base, seen) = fake_api(vec![
-            (200, "", frames_json(2)),
-            (201, "", json!({ "id": "f3", "number": 3, "imageId": null })),
-            (201, "", json!({ "id": "f4", "number": 4, "imageId": null })),
+            (200, "", frames_json(4, &[1, 3])),
+            (200, "", json!({ "id": "f2", "number": 2, "imageId": "i" })),
             (200, "", json!({ "id": "f4", "number": 4, "imageId": "i" })),
         ]);
         let rollnote = with_key(base);
         rollnote.read_frames("s").unwrap();
-        rollnote.send("s", 4, b"jpeg".to_vec()).unwrap();
+        let sent: Vec<_> = (0..3)
+            .map(|_| rollnote.send("s", b"jpeg".to_vec()).unwrap())
+            .collect();
+        assert_eq!(sent, [Some(2), Some(4), None]);
         assert_eq!(
             lines(&seen),
             [
                 "GET /shoot/s/frames",
-                "POST /frame",
-                "POST /frame",
+                "PUT /frame/f2/image",
                 "PUT /frame/f4/image"
             ]
         );
-        let seen = seen.lock().unwrap();
-        assert_eq!(
-            serde_json::from_slice::<Value>(&seen[1].body).unwrap(),
-            json!({ "shoot": "s" })
-        );
-        let upload = String::from_utf8_lossy(&seen[3].body);
+        let upload = String::from_utf8_lossy(&seen.lock().unwrap()[1].body).into_owned();
         assert!(upload.contains("name=\"image\""));
         assert!(upload.contains("Content-Type: image/jpeg\r\n\r\njpeg\r\n"));
-        assert!(
-            rollnote.shown()["frames"]["list"][3]["hasPicture"]
-                .as_bool()
-                .unwrap()
-        );
     }
 
     #[test]
-    fn send_rereads_when_frames_moved() {
+    fn send_reads_the_frames_it_never_read() {
         let (base, seen) = fake_api(vec![
-            (200, "", frames_json(2)),
-            (201, "", json!({ "id": "f4", "number": 4, "imageId": null })),
-            (200, "", frames_json(4)),
-            (200, "", json!({ "id": "f3", "number": 3, "imageId": "i" })),
+            (200, "", frames_json(2, &[1])),
+            (200, "", json!({ "id": "f2", "number": 2, "imageId": "i" })),
         ]);
         let rollnote = with_key(base);
-        rollnote.read_frames("s").unwrap();
-        rollnote.send("s", 3, b"jpeg".to_vec()).unwrap();
-        assert_eq!(
-            lines(&seen),
-            [
-                "GET /shoot/s/frames",
-                "POST /frame",
-                "GET /shoot/s/frames",
-                "PUT /frame/f3/image"
-            ]
-        );
+        assert_eq!(rollnote.send("s", b"jpeg".to_vec()).unwrap(), Some(2));
+        assert_eq!(lines(&seen), ["GET /shoot/s/frames", "PUT /frame/f2/image"]);
     }
 
     #[test]
     fn send_retries_when_busy() {
         let (base, seen) = fake_api(vec![
-            (200, "", frames_json(1)),
+            (200, "", frames_json(1, &[])),
             (503, "Retry-After: 0", json!({ "message": "Busy" })),
             (200, "", json!({ "id": "f1", "number": 1, "imageId": "i" })),
         ]);
         let rollnote = with_key(base);
-        rollnote.send("s", 1, b"jpeg".to_vec()).unwrap();
+        rollnote.send("s", b"jpeg".to_vec()).unwrap();
         assert_eq!(
             lines(&seen),
             [
@@ -862,11 +712,11 @@ mod tests {
     fn error_message_is_read() {
         let text = "The file is not a JPEG, PNG, WebP or AVIF image.";
         let (base, _) = fake_api(vec![
-            (200, "", frames_json(1)),
+            (200, "", frames_json(1, &[])),
             (400, "", json!({ "statusCode": 400, "message": text })),
         ]);
         let rollnote = with_key(base);
-        match rollnote.send("s", 1, b"jpeg".to_vec()) {
+        match rollnote.send("s", b"jpeg".to_vec()) {
             Err(ApiError::Said(said)) => assert_eq!(said, text),
             other => panic!("{other:?}"),
         }

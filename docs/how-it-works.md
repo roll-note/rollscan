@@ -143,8 +143,8 @@ electronic shutter cost only a few seconds.
 
 With a RollNote shoot picked, each frame's camera JPEG (or, for negatives set to
 **Positives**, each negative converted in Convert as it is set on the screen, without
-saving a file) is shrunk to 1600 px on its long edge and
-sent to the frame of the file's number, adding the frames the shoot lacks. A thread of
+saving a file) is shrunk to 1600 px on its long edge and sent, in order, to the shoot's
+next frame without a picture: Rollscan never adds a frame or replaces a picture. A thread of
 its own sends them, one at a time, while the scan goes on: the shooting never waits for
 RollNote, and a picture that can't be sent is a line in the log, not a pause. A busy
 RollNote is asked again three times; a refused key stops the sending. After two pictures

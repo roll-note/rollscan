@@ -160,8 +160,9 @@ you to change the file name or the first number.
 ### Send to RollNote
 
 Under **RollNote**, the scan's pictures go to a shoot in
-[RollNote](https://roll-note.com), each to the frame of the same number: `paris_07.jpg`
-goes to frame 7.
+[RollNote](https://roll-note.com), in the order they are shot, each to the shoot's next
+frame without a picture. Rollscan never adds a frame and never replaces a picture: make
+the frames in RollNote first.
 
 - **API key**: make one in RollNote, under Profile, Connected apps, Rollscan, and paste
   it here. It is kept on this computer only; **Remove** forgets it.
@@ -172,12 +173,12 @@ goes to frame 7.
   **Positives** sends nothing during the scan, and the positives go from Convert instead
   ([step 12](#12-convert-negatives)). Slides always send the camera's pictures.
 
-Each picture is sent at 1600 px on its long edge. Frames the shoot lacks are added, up to
-the scan's last number; a shoot marked done in RollNote gets no new frames. The checklist
-over **Start scan** says what the scan will do there: frames added, pictures replaced, or
-RollNote out of reach. None of it stops the scan, and the shooting never waits for
-RollNote: each picture sent, or why not, shows in the **Activity** log. Pictures that
-can't be sent are not sent again later: send them by hand in RollNote.
+Each picture is sent at 1600 px on its long edge. The checklist over **Start scan** says
+which frames the scan's pictures will go to, how many won't fit when the shoot has fewer
+frames without a picture than the scan has frames, or that RollNote is out of reach.
+None of it stops the scan, and the shooting never waits for RollNote: each picture sent,
+or why not, shows in the **Activity** log. Pictures that can't be sent are not sent
+again later: send them by hand in RollNote.
 
 ---
 
@@ -318,12 +319,11 @@ the scans' folder. Details in
 When **RollNote** sends **Positives** ([Send to RollNote](#send-to-rollnote)), **Send to
 RollNote** in the strip sends the negatives selected, or all of them, and the one next
 to **Save**, in the right panel, sends the negative shown. Each is converted as it is
-set on the screen and goes to the frame of its file's number; nothing is saved, so
-there's no need to press **Save** first. A negative not named after the roll is left
-out. Frames the shoot lacks are added, and a shoot marked done gets none: the
-negatives past its last frame are left out. If frames already have a picture in
-RollNote, the app asks before replacing them. What was sent, and what wasn't, shows
-under **Saved in**.
+set on the screen, without being saved, so there's no need to press **Save** first.
+They go in file order (`roll_07` before `roll_14`) to the shoot's frames without a
+picture; when there are fewer such frames than negatives, the last ones aren't sent. No
+frame is added and no picture replaced. What was sent, and to which frame, shows under
+**Saved in**.
 
 ---
 

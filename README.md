@@ -80,8 +80,8 @@ Choose your film and frame size, press **Test motor & servo** to check the hardw
 the scan pauses and asks you to line it up with the arrows. The window shows what the
 camera sees, live, with the gaps and the frame's center drawn on it. Your settings are
 remembered. The app runs on your computer, in its own window. Give it a
-[RollNote](https://roll-note.com) key and pick a shoot, and each picture goes to its frame
-there.
+[RollNote](https://roll-note.com) key and pick a shoot, and the pictures fill its frames
+that have none yet.
 
 **[Using the app](docs/using-the-app.md)** goes through the window and a first roll,
 step by step.
