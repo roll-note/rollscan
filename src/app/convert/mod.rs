@@ -12,7 +12,7 @@ mod room;
 mod strip;
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -36,6 +36,8 @@ use super::status::Status;
 use crate::darkroom::Added;
 use crate::negative::Report;
 use crate::operations::Rgb;
+use crate::rollnote::{self, ApiError};
+use crate::session::Refused;
 
 actions!(
     convert,
@@ -1189,14 +1191,183 @@ impl ConvertView {
     }
 
     /// The negatives selected, or all of them.
-    fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn picked_or_all(&self) -> Vec<u64> {
         let picked = self.room.picked_ids();
-        let ids = if picked.is_empty() {
+        if picked.is_empty() {
             self.room.negatives.iter().map(|n| n.id).collect()
         } else {
             picked
+        }
+    }
+
+    fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save(self.picked_or_all(), window, cx);
+    }
+
+    /// RollNote gets the saved positives rather than the camera's pictures.
+    fn sends_positives(&self, cx: &App) -> bool {
+        let s = &self.status.read(cx).snap().settings;
+        s.sends_now().is_some() && !s.sends_scans()
+    }
+
+    fn send_shown_to_rollnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.room.current {
+            self.send_to_rollnote(vec![id], window, cx);
+        }
+    }
+
+    fn send_all_to_rollnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_to_rollnote(self.picked_or_all(), window, cx);
+    }
+
+    /// Converts the negatives `ids` as they are set on the screen and sends them, without
+    /// saving them, in file order, to the shoot's frames without a picture. Those past its
+    /// last such frame are not sent: no frame is added, and no picture replaced.
+    fn send_to_rollnote(&mut self, ids: Vec<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        let s = self.status.read(cx).snap().settings.clone();
+        let Some(shoot) = s.sends_now().map(String::from) else {
+            return;
         };
-        self.save(ids, window, cx);
+        if self.room.busy || ids.is_empty() {
+            return;
+        }
+        let mut negatives: Vec<(u64, String)> = self
+            .room
+            .negatives
+            .iter()
+            .filter(|n| ids.contains(&n.id))
+            .map(|n| (n.id, raw_stem(&n.name)))
+            .collect();
+        rollnote::in_file_order(&mut negatives, s.file_stem());
+        self.room.busy = true;
+        self.changed(window, cx);
+        self.say("Reading the shoot's frames in RollNote…", Say::Busy, cx);
+        let read = self.backend.run(cx, move |backend| {
+            let frames = backend
+                .session
+                .rollnote()
+                .read_frames(&shoot)
+                .map_err(|e| Refused::NotAvailable(e.to_string()))?;
+            Ok(rollnote::free_frames(&frames))
+        });
+        let name = s.rollnote_shoot_name.clone();
+        let roll = s.file_stem().to_string();
+        cx.spawn_in(window, async move |this, cx| {
+            let read = read.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.room.busy = false;
+                this.changed(window, cx);
+                let free = match read {
+                    Ok(free) => free,
+                    Err(e) => return this.say(e, Say::Error, cx),
+                };
+                if free.is_empty() {
+                    let line = format!(
+                        "Every frame of {name} has a picture: add frames in RollNote first."
+                    );
+                    return this.say(line, Say::Error, cx);
+                }
+                let left_over = negatives.split_off(free.len().min(negatives.len())).len();
+                let placed: Vec<(&str, u32)> = negatives
+                    .iter()
+                    .zip(&free)
+                    .map(|((_, stem), &frame)| (stem.as_str(), frame))
+                    .collect();
+                let Some(question) = mismatch_question(&placed, &roll) else {
+                    return this.send_positives(negatives, left_over, window, cx);
+                };
+                let view = cx.entity().downgrade();
+                window.open_alert_dialog(cx, move |alert, _, _| {
+                    let view = view.clone();
+                    let negatives = negatives.clone();
+                    alert
+                        .title("Numbers don't match")
+                        .description(question.clone())
+                        .ok_text("Send anyway")
+                        .show_cancel(true)
+                        .on_ok(move |_, window, cx| {
+                            let negatives = negatives.clone();
+                            let _ = view.update(cx, |this, cx| {
+                                this.send_positives(negatives, left_over, window, cx)
+                            });
+                            true
+                        })
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Converts and sends each of `negatives` (id, file stem), in order, said in the save
+    /// log; `left_over` more found no frame. A key RollNote refuses, or RollNote out of
+    /// reach, stops the rest.
+    fn send_positives(
+        &mut self,
+        negatives: Vec<(u64, String)>,
+        mut left_over: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let s = self.status.read(cx).snap().settings.clone();
+        let Some(shoot) = s.sends_now().map(String::from) else {
+            return;
+        };
+        if self.room.busy {
+            return;
+        }
+        self.room.busy = true;
+        self.changed(window, cx);
+        let count = negatives.len();
+        cx.spawn_in(window, async move |this, cx| {
+            let (mut sent, mut tried) = (0, count);
+            for (i, (id, stem)) in negatives.iter().enumerate() {
+                let id = *id;
+                let shoot = shoot.clone();
+                let Ok(job) = this.update(cx, |this, cx| {
+                    let said = format!("Sending {stem} to RollNote ({} of {count})…", i + 1);
+                    this.say(said, Say::Busy, cx);
+                    let recipe = this.room.recipe_for(id);
+                    this.backend.run(cx, move |backend| {
+                        let (positive, _) = backend.darkroom.positive(id, &recipe)?;
+                        let jpeg = rollnote::small_jpeg_of_positive(&positive)?;
+                        Ok(backend.session.rollnote().send(&shoot, jpeg))
+                    })
+                }) else {
+                    return;
+                };
+                let done = job.await;
+                // a refused key or no RollNote: the rest would fail the same way, slowly
+                let refused = matches!(done, Ok(Err(ApiError::Refused | ApiError::Unreachable(_))));
+                let line = match done {
+                    Ok(Ok(Some(on))) => {
+                        sent += 1;
+                        format!("{stem}: sent to RollNote, frame {on}")
+                    }
+                    // pictures put on the shoot's last free frames meanwhile, on the web
+                    Ok(Ok(None)) => {
+                        (tried, left_over) = (i, left_over + count - i);
+                        break;
+                    }
+                    Ok(Err(e)) => format!("{stem}: not sent to RollNote: {e}"),
+                    Err(e) => format!("{stem}: not sent to RollNote: {e}"),
+                };
+                let _ = this.update(cx, |this, cx| {
+                    this.save_log.push(line);
+                    cx.notify();
+                });
+                if refused {
+                    break;
+                }
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.room.busy = false;
+                let all = sent == count && left_over == 0;
+                let line = sent_line(sent, tried, left_over, &s.rollnote_shoot_name);
+                this.say(line, if all { Say::Info } else { Say::Error }, cx);
+                this.changed(window, cx);
+            });
+        })
+        .detach();
     }
 
     /// The group `name` folded or not, kept for the next run.
@@ -1486,6 +1657,52 @@ fn short_path(path: &str) -> String {
     }
 }
 
+/// A RAW file's name without its extension, as its positive is named after it.
+fn raw_stem(name: &str) -> String {
+    Path::new(name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("negative")
+        .to_string()
+}
+
+/// What Send to RollNote says when done: what went to the shoot `name`, and what didn't.
+fn sent_line(sent: usize, tried: usize, left_over: usize, name: &str) -> String {
+    let mut line = format!("{sent} sent to {name}.");
+    if sent < tried {
+        line += &format!(" {} not sent: see Roll, Saved in.", tried - sent);
+    }
+    if left_over > 0 {
+        line += &format!(
+            " {left_over} not sent: every frame of {name} has a picture. Add frames in RollNote \
+             to send them."
+        );
+    }
+    line
+}
+
+/// What Send to RollNote asks when negatives of the roll named `roll` (file stem, frame
+/// it would go on) would land on a frame of another number. None when they all match.
+fn mismatch_question(placed: &[(&str, u32)], roll: &str) -> Option<String> {
+    const SHOWN: usize = 3;
+    let off: Vec<String> = placed
+        .iter()
+        .filter(|&&(stem, frame)| rollnote::frame_number(stem, roll) != Some(frame))
+        .map(|&(stem, frame)| format!("{stem} on frame {frame}"))
+        .collect();
+    if off.is_empty() {
+        return None;
+    }
+    let mut listed = off[..off.len().min(SHOWN)].join(", ");
+    if off.len() > SHOWN {
+        listed += &format!(" and {} more", off.len() - SHOWN);
+    }
+    Some(format!(
+        "Pictures go on the shoot's frames without a picture, in order, so these would land \
+         on a frame of another number: {listed}. Send anyway?"
+    ))
+}
+
 /// A picture turned as the negative is shown.
 fn display_of(rgb: &Rgb, turns: u8) -> Picture {
     if turns.is_multiple_of(4) {
@@ -1614,7 +1831,41 @@ fn adjusted_of(room: &Room) -> Adjusted {
 
 #[cfg(test)]
 mod tests {
-    use super::{short_path, typed};
+    use super::{mismatch_question, sent_line, short_path, typed};
+
+    #[test]
+    fn send_to_rollnote_says_what_found_no_frame() {
+        assert_eq!(sent_line(3, 3, 0, "Paris"), "3 sent to Paris.");
+        assert_eq!(
+            sent_line(1, 2, 4, "Paris"),
+            "1 sent to Paris. 1 not sent: see Roll, Saved in. 4 not sent: every frame of \
+             Paris has a picture. Add frames in RollNote to send them."
+        );
+    }
+
+    #[test]
+    fn send_to_rollnote_asks_when_numbers_do_not_match() {
+        assert_eq!(
+            mismatch_question(&[("roll_01", 1), ("roll_02", 2)], "roll"),
+            None
+        );
+        let asked = mismatch_question(
+            &[
+                ("roll_01", 1),
+                ("roll_07", 2),
+                ("roll_14", 3),
+                ("DSCF0012", 4),
+                ("roll_20", 5),
+            ],
+            "roll",
+        )
+        .unwrap();
+        assert!(
+            asked
+                .contains("roll_07 on frame 2, roll_14 on frame 3, DSCF0012 on frame 4 and 1 more"),
+            "{asked}"
+        );
+    }
 
     #[test]
     fn a_folder_is_shown_by_its_last_two_parts() {

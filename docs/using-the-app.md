@@ -33,7 +33,7 @@ center; the line under the picture says how far the frame is from the middle.*
 | Where | What is there |
 |---|---|
 | Top bar | **Scan** and **Convert**; **Camera** and **Scanner** (with a list of ports); **Refresh**, **Shortcuts**, **Quit**. **Version X.Y.Z is out** opens a newer version's download page ([updating](installation.md#updating)) |
-| Left | **Film**, **Roll** (name, file name, folder, number of frames, first number) and **Setup** (calibration, hardware test). Kept between sessions |
+| Left | **Film**, **Roll** (name, file name, folder, number of frames, first number), **RollNote** (the shoot the pictures go to) and **Setup** (calibration, hardware test). Kept between sessions |
 | Middle | The live view, with what the scanner found drawn on it, and zoom buttons. Under it, the film controls, and **Check framing** for a camera without a live view |
 | Right | **Scan**: the frame counter, a checklist of what is missing, **Start scan**, the **Activity** log |
 
@@ -156,6 +156,30 @@ Under **Roll**:
 
 The app never overwrites a scan: if a file name is taken, the scan won't start and asks
 you to change the file name or the first number.
+
+### Send to RollNote
+
+Under **RollNote**, the scan's pictures go to a shoot in
+[RollNote](https://roll-note.com), in the order they are shot, each to the shoot's next
+frame without a picture. Rollscan never adds a frame and never replaces a picture: make
+the frames in RollNote first.
+
+- **API key**: make one in RollNote, under Profile, Connected apps, Rollscan, and paste
+  it here. It is kept on this computer only; **Remove** forgets it.
+- **Shoot**: the shoot the pictures go to, with its number of frames and its film under
+  it. **Refresh** reads the list again.
+- **Send pictures to this shoot**: on by default; off, nothing is sent.
+- **Send** (negatives only): **Scans** sends the camera's pictures as they are shot;
+  **Positives** sends nothing during the scan, and the positives go from Convert instead
+  ([step 12](#12-convert-negatives)). Slides always send the camera's pictures.
+
+Each picture is sent at 1600 px on its long edge. The checklist over **Start scan** says
+which frames the scan's pictures will go to, warns when those frames' numbers aren't the
+pictures' own (picture 1 going to frame 3), says how many won't fit when the shoot has
+fewer frames without a picture than the scan has frames, or that RollNote is out of reach.
+None of it stops the scan, and the shooting never waits for RollNote: each picture sent,
+or why not, shows in the **Activity** log. Pictures that can't be sent are not sent
+again later: send them by hand in RollNote.
 
 ---
 
@@ -292,6 +316,16 @@ negatives come in by themselves; add others with **+** or by dropping them on th
 window. Draw the base and the frame, pick **Positive**, adjust, and save a 16-bit TIFF in
 the scans' folder. Details in
 [Turning a negative into a positive](negative-conversion.md#in-the-app).
+
+When **RollNote** sends **Positives** ([Send to RollNote](#send-to-rollnote)), **Send to
+RollNote** in the strip sends the negatives selected, or all of them, and the one next
+to **Save**, in the right panel, sends the negative shown. Each is converted as it is
+set on the screen, without being saved, so there's no need to press **Save** first.
+They go in file order (`roll_07` before `roll_14`) to the shoot's frames without a
+picture; when there are fewer such frames than negatives, the last ones aren't sent. No
+frame is added and no picture replaced. When a negative would land on a frame of another
+number (`roll_14` on frame 1), the app says which and asks before sending. What was
+sent, and to which frame, shows under **Saved in**.
 
 ---
 

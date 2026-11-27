@@ -47,6 +47,7 @@ gpui_kit::assets::icon_assets!(
         Target,
         TriangleAlert,
         Undo2,
+        Upload,
         Usb,
         X,
     ]

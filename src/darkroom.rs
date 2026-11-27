@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::negative::{self, Area, Linear, Options, Report};
+use crate::negative::{self, Area, Linear, Options, Positive, Report};
 use crate::operations::Rgb;
 use crate::{Error, Result};
 
@@ -209,13 +209,12 @@ impl Darkroom {
         negative::neutral(&small, &options, shrink_area(area, scale, &small))
     }
 
-    /// Converts the whole RAW file and saves the positive in `folder`, named after the
-    /// file. A positive saved before under that name is replaced.
-    pub fn save(&self, id: u64, recipe: &Recipe, folder: &Path) -> Result<Saved> {
-        let (raw, name, scale) = {
+    /// The whole RAW file converted with `recipe`, cropped and turned as it is saved.
+    pub fn positive(&self, id: u64, recipe: &Recipe) -> Result<(Positive, Report)> {
+        let (raw, scale) = {
             let negatives = self.negatives.lock().unwrap();
             let negative = negatives.1.get(&id).ok_or_else(|| missing(id))?;
-            (negative.raw.clone(), negative.name.clone(), negative.scale)
+            (negative.raw.clone(), negative.scale)
         };
         let picture = (self.load)(&raw)?;
         // the levels are measured on the picture as small as the one looked at, so that
@@ -226,6 +225,22 @@ impl Darkroom {
         if crop.is_some() || !recipe.rotate.is_multiple_of(4) {
             positive = positive.oriented(crop, recipe.rotate);
         }
+        Ok((positive, report))
+    }
+
+    /// Converts the whole RAW file and saves the positive in `folder`, named after the
+    /// file. A positive saved before under that name is replaced.
+    pub fn save(&self, id: u64, recipe: &Recipe, folder: &Path) -> Result<Saved> {
+        let name = {
+            let negatives = self.negatives.lock().unwrap();
+            negatives
+                .1
+                .get(&id)
+                .ok_or_else(|| missing(id))?
+                .name
+                .clone()
+        };
+        let (positive, report) = self.positive(id, recipe)?;
         std::fs::create_dir_all(folder)?;
         let stem = Path::new(&name)
             .file_stem()

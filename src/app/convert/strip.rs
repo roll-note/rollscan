@@ -19,6 +19,7 @@ const THUMB_H: f32 = 88.;
 
 impl ConvertView {
     pub(super) fn render_strip(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let sends = self.sends_positives(cx);
         let theme = cx.theme().colors;
         let radius = cx.theme().radius;
         let room = &self.room;
@@ -107,6 +108,24 @@ impl ConvertView {
                         .disabled(busy)
                         .tooltip("Save a 16-bit TIFF of each, converted on the screen or not")
                         .on_click(cx.listener(|this, _, window, cx| this.save_all(window, cx))),
+                )
+            })
+            .when(sends && count > 0, |head| {
+                head.child(
+                    Button::new("send-rollnote")
+                        .xsmall()
+                        .outline()
+                        .icon(IconName::Upload)
+                        .label(if picked.is_empty() {
+                            "Send to RollNote".to_string()
+                        } else {
+                            format!("Send {} to RollNote", picked.len())
+                        })
+                        .disabled(busy)
+                        .tooltip("Convert each as set on the screen and send it to its frame in the RollNote shoot picked in Scan. Nothing is saved.")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.send_all_to_rollnote(window, cx)
+                        })),
                 )
             });
 
