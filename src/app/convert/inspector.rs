@@ -67,6 +67,7 @@ impl ConvertView {
         let theme = cx.theme().colors;
         let negative = self.room.current_negative().is_some();
         let busy = self.room.busy;
+        let sends = self.sends_positives(cx);
         let tabs = TabBar::new("cv-tabs")
             .underline()
             .small()
@@ -135,7 +136,21 @@ impl ConvertView {
                                 Some(CONTEXT),
                             )
                             .on_click(cx.listener(|this, _, window, cx| this.save_shown(window, cx))),
-                    ),
+                    )
+                    .when(sends, |row| {
+                        row.child(
+                            Button::new("send-one")
+                                .small()
+                                .outline()
+                                .icon(IconName::Upload)
+                                .label("Send to RollNote")
+                                .disabled(!negative || busy)
+                                .tooltip("Send the saved positive of the negative shown to its frame in the RollNote shoot picked in Scan")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.send_shown_to_rollnote(window, cx)
+                                })),
+                        )
+                    }),
             )
     }
 

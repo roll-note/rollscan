@@ -317,7 +317,8 @@ the scans' folder. Details in
 
 When **RollNote** sends **Positives** ([Send to RollNote](#send-to-rollnote)), **Send to
 RollNote** in the strip sends the saved positives of the negatives selected, or of all,
-each to the frame of its file's number. Save them first: a negative with no positive
+and the one next to **Save**, in the right panel, sends the negative shown. Each goes
+to the frame of its file's number. Save them first: a negative with no positive
 saved is left out, and so is one not named after the roll. Frames the shoot lacks are
 added, and a shoot marked done gets none: the positives past its last frame are left
 out. If frames already have a picture in RollNote, the app asks before replacing them.

@@ -123,9 +123,9 @@ impl ConvertView {
                         })
                         .disabled(busy)
                         .tooltip("Send the saved positives to their frames in the RollNote shoot picked in Scan")
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.send_to_rollnote(window, cx)),
-                        ),
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.send_all_to_rollnote(window, cx)
+                        })),
                 )
             });
 

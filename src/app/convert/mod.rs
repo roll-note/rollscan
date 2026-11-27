@@ -1191,14 +1191,17 @@ impl ConvertView {
     }
 
     /// The negatives selected, or all of them.
-    fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn picked_or_all(&self) -> Vec<u64> {
         let picked = self.room.picked_ids();
-        let ids = if picked.is_empty() {
+        if picked.is_empty() {
             self.room.negatives.iter().map(|n| n.id).collect()
         } else {
             picked
-        };
-        self.save(ids, window, cx);
+        }
+    }
+
+    fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save(self.picked_or_all(), window, cx);
     }
 
     /// RollNote gets the saved positives rather than the camera's pictures.
@@ -1207,10 +1210,20 @@ impl ConvertView {
         s.sends_now().is_some() && !s.sends_scans()
     }
 
-    /// Sends the saved positives of the negatives selected, or of all, to their frames in
-    /// RollNote: says first which frames will be added, leaves out those a done shoot
-    /// can't take, and asks first when pictures there would be replaced.
-    fn send_to_rollnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn send_shown_to_rollnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.room.current {
+            self.send_to_rollnote(vec![id], window, cx);
+        }
+    }
+
+    fn send_all_to_rollnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_to_rollnote(self.picked_or_all(), window, cx);
+    }
+
+    /// Sends the saved positives of the negatives `ids` to their frames in RollNote: says
+    /// first which frames will be added, leaves out those a done shoot can't take, and
+    /// asks first when pictures there would be replaced.
+    fn send_to_rollnote(&mut self, ids: Vec<u64>, window: &mut Window, cx: &mut Context<Self>) {
         let s = self.status.read(cx).snap().settings.clone();
         let Some(shoot) = s.sends_now().map(String::from) else {
             return;
@@ -1219,12 +1232,11 @@ impl ConvertView {
             return;
         }
         let folder = crate::settings::expand_user(&s.out_dir);
-        let picked = self.room.picked_ids();
         let raws: Vec<(u64, String)> = self
             .room
             .negatives
             .iter()
-            .filter(|n| picked.is_empty() || picked.contains(&n.id))
+            .filter(|n| ids.contains(&n.id))
             .map(|n| (n.id, raw_stem(&n.name)))
             .collect();
         let mut sorted = rollnote::sort_positives(&raws, s.file_stem(), |stem| {
