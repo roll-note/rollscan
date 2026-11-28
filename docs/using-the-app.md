@@ -33,7 +33,7 @@ center; the line under the picture says how far the frame is from the middle.*
 | Where | What is there |
 |---|---|
 | Top bar | **Scan** and **Convert**; **Camera** and **Scanner** (with a list of ports); **Refresh**, **Shortcuts**, **Quit**. **Version X.Y.Z is out** opens a newer version's download page ([updating](installation.md#updating)) |
-| Left | **Film**, **Roll** (name, file name, folder, number of frames, first number), **RollNote** (the shoot the pictures go to) and **Setup** (calibration, hardware test). Kept between sessions |
+| Left | **Film**, **Roll** (name, file name, folder, number of frames, first number), **Setup** (calibration, hardware test) and **RollNote** (the shoot the pictures go to). Kept between sessions |
 | Middle | The live view, with what the scanner found drawn on it, and zoom buttons. Under it, the film controls, and **Check framing** for a camera without a live view |
 | Right | **Scan**: the frame counter, a checklist of what is missing, **Start scan**, the **Activity** log |
 
@@ -72,7 +72,7 @@ Under **Film**:
 
 ## 4. Test the motor and servo
 
-Open **Setup**, bottom left, and press **Test motor & servo**. No camera needed.
+Open **Setup**, on the left under **Roll**, and press **Test motor & servo**. No camera needed.
 
 ![Setup open on the left, and the result of the test in the Activity log](images/app-motor-test.png)
 
@@ -164,8 +164,13 @@ Under **RollNote**, the scan's pictures go to a shoot in
 frame without a picture. Rollscan never adds a frame and never replaces a picture: make
 the frames in RollNote first.
 
+- **Server**: leave it empty for RollNote itself. A self-hosted RollNote has an API
+  address of its own (the one its web app talks to, `https://api.example.org` say): type
+  it before the key. It is kept with the key; to change it, **Remove** the key and type
+  both again.
 - **API key**: make one in RollNote, under Profile, Connected apps, Rollscan, and paste
-  it here. It is kept on this computer only; **Remove** forgets it.
+  it here. It is checked with the server above, and kept on this computer only;
+  **Remove** forgets it, and the server with it.
 - **Shoot**: the shoot the pictures go to, with its number of frames and its film under
   it. **Refresh** reads the list again.
 - **Send pictures to this shoot**: on by default; off, nothing is sent.
@@ -307,20 +312,20 @@ negatives in a strip under it, the negative's adjustments on the right.*
 | Where | What is there |
 |---|---|
 | Left of the picture | What a click on it does: **Move**, **Film base**, **Frame**, **Greys**; then **Pick a grey**, the two turns and the crop |
-| Under the picture | What a click does now, the frame's shape while drawing frames, the zoom |
-| Bottom | The negatives, as thumbnails marked converted, adjusted or saved, and what acts on the ones selected |
-| Right | **This negative**: as shot or positive, the histogram, the warnings and the adjustments. **All negatives**: what is drawn, the colour layers, the clipping, where the files go. Under both, **Copy** and **Save** |
+| Over the picture | The zoom, top right; the frame's shape, top left, while drawing frames |
+| Bottom | The negatives, as thumbnails marked converted, adjusted or saved, and which are selected |
+| Right | **This negative**: as shot or positive, the histogram, the warnings and the adjustments. **All negatives**: what is drawn, the colour layers, the clipping, where the files go. Under both, **Copy**, **Save**, and, with negatives selected, **Convert N** |
 
 Point at any control for a moment to see what it does and its key. The latest scan's
 negatives come in by themselves; add others with **+** or by dropping them on the
-window. Draw the base and the frame, pick **Positive**, adjust, and save a 16-bit TIFF in
+window. Draw the base and the frame, press **Convert**, adjust, and save a 16-bit TIFF in
 the scans' folder. Details in
 [Turning a negative into a positive](negative-conversion.md#in-the-app).
 
 When **RollNote** sends **Positives** ([Send to RollNote](#send-to-rollnote)), **Send to
-RollNote** in the strip sends the negatives selected, or all of them, and the one next
-to **Save**, in the right panel, sends the negative shown. Each is converted as it is
-set on the screen, without being saved, so there's no need to press **Save** first.
+RollNote**, next to **Save** in the right panel, sends the negatives selected, or the one
+shown when none is. Each is converted as it is set on the screen, without being saved,
+so there's no need to press **Save** first.
 They go in file order (`roll_07` before `roll_14`) to the shoot's frames without a
 picture; when there are fewer such frames than negatives, the last ones aren't sent. No
 frame is added and no picture replaced. When a negative would land on a frame of another

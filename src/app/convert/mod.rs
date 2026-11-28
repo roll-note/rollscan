@@ -138,7 +138,6 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("0", "Show the whole picture"),
     ("?", "Show this list"),
 ];
-pub const SHORTCUTS_HINT: &str = "Shortcuts wait while you type in a field. On the picture, the mouse wheel zooms; dragging draws, and moves the picture with Space held or the middle button.";
 
 /// The longest side of a negative's small picture in the strip.
 const THUMB_SIDE: f32 = 240.0;
@@ -160,20 +159,20 @@ enum Tab {
     Roll,
 }
 
-/// The negative shown as it was last made: its picture, and what its conversion found
-/// when it is a positive.
+/// The negative shown as it was last made: its picture, its frame's histogram, and what
+/// its conversion found when it is a positive.
 struct Made {
     id: u64,
     rgb: Arc<Rgb>,
     report: Option<Report>,
-    histogram: Option<Histogram>,
+    histogram: Histogram,
 }
 
 /// A picture made off the window's thread, with what it is.
 struct Developed {
     rgb: Arc<Rgb>,
     report: Option<Report>,
-    histogram: Option<Histogram>,
+    histogram: Histogram,
     display: Picture,
     turns: u8,
     thumb: Picture,
@@ -693,9 +692,7 @@ impl ConvertView {
             } else {
                 (backend.darkroom.negative(id)?, None)
             };
-            let histogram = report
-                .as_ref()
-                .map(|_| Histogram::of(&rgb, frame_part(&rgb, &negative, frame)));
+            let histogram = Histogram::of(&rgb, frame_part(&rgb, &negative, frame));
             Ok(Developed {
                 display: display_of(&rgb, turns),
                 thumb: thumb_of(&rgb, &negative, frame, turns),
@@ -1004,6 +1001,13 @@ impl ConvertView {
             return;
         }
         self.room.picking = !self.room.picking;
+        if self.room.picking {
+            self.say(
+                "Click on something that was grey in the scene: warmth and tint are set to make it grey. Esc stops.",
+                Say::Info,
+                cx,
+            );
+        }
         self.changed(window, cx);
     }
 
@@ -1190,18 +1194,14 @@ impl ConvertView {
         }
     }
 
-    /// The negatives selected, or all of them.
-    fn picked_or_all(&self) -> Vec<u64> {
+    /// What the right panel's buttons act on: the negatives selected, or the one shown.
+    pub(super) fn chosen(&self) -> Vec<u64> {
         let picked = self.room.picked_ids();
         if picked.is_empty() {
-            self.room.negatives.iter().map(|n| n.id).collect()
+            self.room.current.into_iter().collect()
         } else {
             picked
         }
-    }
-
-    fn save_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.save(self.picked_or_all(), window, cx);
     }
 
     /// RollNote gets the saved positives rather than the camera's pictures.
@@ -1210,14 +1210,8 @@ impl ConvertView {
         s.sends_now().is_some() && !s.sends_scans()
     }
 
-    fn send_shown_to_rollnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.room.current {
-            self.send_to_rollnote(vec![id], window, cx);
-        }
-    }
-
-    fn send_all_to_rollnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.send_to_rollnote(self.picked_or_all(), window, cx);
+    fn send_chosen_to_rollnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_to_rollnote(self.chosen(), window, cx);
     }
 
     /// Converts the negatives `ids` as they are set on the screen and sends them, without
@@ -1465,10 +1459,16 @@ impl ConvertView {
         self.remaking = true;
         let rgb = made.rgb.clone();
         let frame = self.room.frame_of(id);
+        // the small picture follows the frame, and so does the histogram, which counts it
         let job = self.backend.run(cx, move |_| {
             Ok((
                 display.then(|| display_of(&rgb, turns)),
-                thumb.then(|| thumb_of(&rgb, &negative, frame, turns)),
+                thumb.then(|| {
+                    (
+                        thumb_of(&rgb, &negative, frame, turns),
+                        Histogram::of(&rgb, frame_part(&rgb, &negative, frame)),
+                    )
+                }),
             ))
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -1482,8 +1482,11 @@ impl ConvertView {
                         pixels::replace(&mut this.display, Some(display), window);
                         this.display_key = Some((id, turns));
                     }
-                    if let Some(thumb) = thumb {
+                    if let Some((thumb, histogram)) = thumb {
                         this.set_thumb(id, key, Some(thumb), window);
+                        if let Some(made) = this.made.as_mut().filter(|m| m.id == id) {
+                            made.histogram = histogram;
+                        }
                     }
                 }
                 this.changed(window, cx);

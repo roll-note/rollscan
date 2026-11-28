@@ -10,16 +10,36 @@ use serde_json::{Value, json};
 use crate::negative::Positive;
 use crate::{Error, Result};
 
-/// Where the API is, unless `ROLLSCAN_ROLLNOTE_URL` says otherwise (a local API, to develop).
+/// Where the API is, unless `ROLLSCAN_ROLLNOTE_URL` says otherwise (a local API, to
+/// develop), or a self-hosted RollNote was given with the key.
 const API: &str = "https://api.roll-note.com";
 /// The key's file in the config folder: kept out of settings.json, which the window reads.
 pub const KEY_FILE: &str = "rollnote.json";
 
+/// The API used when no other server is given with the key.
 pub fn base_url() -> String {
     std::env::var("ROLLSCAN_ROLLNOTE_URL")
         .ok()
         .filter(|url| !url.trim().is_empty())
         .map_or_else(|| API.into(), |url| url.trim().trim_end_matches('/').into())
+}
+
+/// A server's address as typed: no slash at its end, `https://` when no scheme is typed.
+/// Nothing typed is None: the default server.
+pub fn server_of(typed: &str) -> std::result::Result<Option<String>, ApiError> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Ok(None);
+    }
+    let (scheme, rest) = typed.split_once("://").unwrap_or(("https", typed));
+    let rest = rest.trim_end_matches('/');
+    if !matches!(scheme, "https" | "http") || rest.is_empty() || rest.contains(char::is_whitespace)
+    {
+        return Err(ApiError::Said(format!(
+            "'{typed}' is not a server's address: https://api.example.org, say"
+        )));
+    }
+    Ok(Some(format!("{scheme}://{rest}")))
 }
 
 /// A shoot: one roll in RollNote. Read from the API (`doneAt`, `film: {name}`) and from
@@ -127,18 +147,27 @@ pub fn key_shown(key: &str) -> String {
     format!("{}…", key.chars().take(6).collect::<String>())
 }
 
-/// The key kept in `dir`, if there is one.
-pub fn load_key(dir: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(dir.join(KEY_FILE)).ok()?;
-    let saved: Value = serde_json::from_str(&text).ok()?;
-    saved["key"]
-        .as_str()
-        .filter(|key| !key.is_empty())
-        .map(String::from)
+/// What the key file holds: the key, and its server when it isn't the default one.
+#[derive(Debug, PartialEq)]
+pub struct SavedKey {
+    pub key: String,
+    pub server: Option<String>,
 }
 
-/// Keeps the key in `dir`, readable by this user only.
-pub fn save_key(dir: &Path, key: &str) -> Result<()> {
+/// The key kept in `dir`, if there is one.
+pub fn load_key(dir: &Path) -> Option<SavedKey> {
+    let text = std::fs::read_to_string(dir.join(KEY_FILE)).ok()?;
+    let saved: Value = serde_json::from_str(&text).ok()?;
+    let key = saved["key"].as_str().filter(|key| !key.is_empty())?;
+    Some(SavedKey {
+        key: key.into(),
+        server: saved["server"].as_str().map(String::from),
+    })
+}
+
+/// Keeps the key, and its server unless it is the default one, in `dir`, readable by this
+/// user only.
+pub fn save_key(dir: &Path, key: &str, server: Option<&str>) -> Result<()> {
     use std::io::Write;
     std::fs::create_dir_all(dir)?;
     let path = dir.join(KEY_FILE);
@@ -153,8 +182,12 @@ pub fn save_key(dir: &Path, key: &str) -> Result<()> {
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
         }
     }
+    let mut saved = json!({ "key": key });
+    if let Some(server) = server {
+        saved["server"] = json!(server);
+    }
     let mut file = options.open(&path)?;
-    file.write_all(json!({ "key": key }).to_string().as_bytes())?;
+    file.write_all(saved.to_string().as_bytes())?;
     Ok(())
 }
 
@@ -237,6 +270,8 @@ enum Body<'a> {
 #[derive(Default)]
 struct Kept {
     key: Option<String>,
+    /// The server the key belongs to, when it isn't the default one.
+    server: Option<String>,
     shoots: Vec<Shoot>,
     /// The frames last read, of one shoot: the one picked.
     frames: Option<(String, Vec<Frame>)>,
@@ -248,13 +283,14 @@ struct Kept {
 /// and the scan: no lock is held during a request.
 pub struct RollNote {
     dir: PathBuf,
-    base: String,
+    /// The server used when the key came without one.
+    default_base: String,
     agent: ureq::Agent,
     kept: Mutex<Kept>,
 }
 
 impl RollNote {
-    /// RollNote at `base`, with the key kept in `dir`, if any.
+    /// RollNote at `base`, or at the server kept with the key in `dir`, if any.
     pub fn new(dir: PathBuf, base: String) -> RollNote {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
@@ -262,13 +298,15 @@ impl RollNote {
             .user_agent(concat!("rollscan/", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
-        let key = load_key(&dir);
+        let (key, server) =
+            load_key(&dir).map_or((None, None), |saved| (Some(saved.key), saved.server));
         RollNote {
             dir,
-            base,
+            default_base: base,
             agent,
             kept: Mutex::new(Kept {
                 key,
+                server,
                 ..Kept::default()
             }),
         }
@@ -289,19 +327,35 @@ impl RollNote {
         (of == shoot).then(|| frames.clone())
     }
 
-    /// Checks a key with RollNote and keeps it only when RollNote takes it.
-    pub fn set_key(&self, key: &str) -> std::result::Result<Vec<Shoot>, ApiError> {
+    /// The key and the server it goes to, when a key is kept.
+    fn access(&self) -> std::result::Result<(String, String), ApiError> {
+        let kept = self.kept();
+        let key = kept.key.clone().ok_or(ApiError::Refused)?;
+        let base = kept
+            .server
+            .clone()
+            .unwrap_or_else(|| self.default_base.clone());
+        Ok((key, base))
+    }
+
+    /// Checks a key with RollNote at `server` (typed; nothing is the default one) and keeps
+    /// both only when RollNote takes the key.
+    pub fn set_key(&self, server: &str, key: &str) -> std::result::Result<Vec<Shoot>, ApiError> {
         let key = key.trim();
-        let shoots = self.read_shoots(key)?;
-        save_key(&self.dir, key).map_err(|e| ApiError::Said(format!("Can't keep the key: {e}")))?;
+        let server = server_of(server)?.filter(|s| *s != self.default_base);
+        let base = server.clone().unwrap_or_else(|| self.default_base.clone());
+        let shoots = self.read_shoots(&base, key)?;
+        save_key(&self.dir, key, server.as_deref())
+            .map_err(|e| ApiError::Said(format!("Can't keep the key: {e}")))?;
         let mut kept = self.kept();
         kept.key = Some(key.into());
+        kept.server = server;
         kept.shoots = shoots.clone();
         kept.error = None;
         Ok(shoots)
     }
 
-    /// Forgets the key, here and on disk.
+    /// Forgets the key and its server, here and on disk.
     pub fn remove_key(&self) -> Result<()> {
         *self.kept() = Kept::default();
         remove_key(&self.dir)
@@ -309,8 +363,8 @@ impl RollNote {
 
     /// Reads the shoots, and keeps them.
     pub fn shoots(&self) -> std::result::Result<Vec<Shoot>, ApiError> {
-        let key = self.kept().key.clone().ok_or(ApiError::Refused)?;
-        let read = self.read_shoots(&key);
+        let (key, base) = self.access()?;
+        let read = self.read_shoots(&base, &key);
         let mut kept = self.kept();
         match &read {
             Ok(shoots) => (kept.shoots, kept.error) = (shoots.clone(), None),
@@ -319,17 +373,22 @@ impl RollNote {
         read
     }
 
-    fn read_shoots(&self, key: &str) -> std::result::Result<Vec<Shoot>, ApiError> {
-        let shoots = self.call(key, "/shoot?all=true", Body::Nothing)?;
+    fn read_shoots(&self, base: &str, key: &str) -> std::result::Result<Vec<Shoot>, ApiError> {
+        let shoots = self.call(base, key, "/shoot?all=true", Body::Nothing)?;
         serde_json::from_value(shoots)
             .map_err(|e| ApiError::Said(format!("RollNote's shoots: {e}")))
     }
 
     /// Reads a shoot's frames, and keeps them.
     pub fn read_frames(&self, shoot: &str) -> std::result::Result<Vec<Frame>, ApiError> {
-        let key = self.kept().key.clone().ok_or(ApiError::Refused)?;
+        let (key, base) = self.access()?;
         let read = self
-            .call(&key, &format!("/shoot/{shoot}/frames"), Body::Nothing)
+            .call(
+                &base,
+                &key,
+                &format!("/shoot/{shoot}/frames"),
+                Body::Nothing,
+            )
             .and_then(|frames| {
                 serde_json::from_value::<Vec<Frame>>(frames)
                     .map_err(|e| ApiError::Said(format!("RollNote's frames: {e}")))
@@ -346,7 +405,7 @@ impl RollNote {
     /// it never was). That frame's number, or None when every frame has a picture: no
     /// frame is ever added, and no picture replaced.
     pub fn send(&self, shoot: &str, jpeg: Vec<u8>) -> std::result::Result<Option<u32>, ApiError> {
-        let key = self.kept().key.clone().ok_or(ApiError::Refused)?;
+        let (key, base) = self.access()?;
         let frames = match self.frames(shoot) {
             Some(frames) => frames,
             None => self.read_frames(shoot)?,
@@ -366,6 +425,7 @@ impl RollNote {
         body.extend_from_slice(&jpeg);
         body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
         self.call(
+            &base,
             &key,
             &format!("/frame/{}/image", frame.id),
             Body::Picture(&body),
@@ -379,9 +439,15 @@ impl RollNote {
         Ok(Some(frame.number))
     }
 
-    /// One request, tried again while RollNote is busy. The answer's JSON.
-    fn call(&self, key: &str, path: &str, body: Body) -> std::result::Result<Value, ApiError> {
-        let url = format!("{}{path}", self.base);
+    /// One request to `base`, tried again while RollNote is busy. The answer's JSON.
+    fn call(
+        &self,
+        base: &str,
+        key: &str,
+        path: &str,
+        body: Body,
+    ) -> std::result::Result<Value, ApiError> {
+        let url = format!("{base}{path}");
         let mut attempt = 0;
         loop {
             let sent = match &body {
@@ -426,6 +492,7 @@ impl RollNote {
         let kept = self.kept();
         json!({
             "key": kept.key.as_deref().map(key_shown),
+            "server": kept.server.as_deref().unwrap_or(&self.default_base),
             "shoots": kept.shoots,
             "frames": kept.frames.as_ref().map(|(shoot, list)| json!({ "shoot": shoot, "list": list })),
             "error": kept.error.as_ref().map(ApiError::to_string),
@@ -553,8 +620,14 @@ mod tests {
     #[test]
     fn key_file_round_trip() {
         let dir = tmp_dir();
-        save_key(&dir, "rn_abcdef123").unwrap();
-        assert_eq!(load_key(&dir).as_deref(), Some("rn_abcdef123"));
+        save_key(&dir, "rn_abcdef123", Some("https://api.example.org")).unwrap();
+        assert_eq!(
+            load_key(&dir),
+            Some(SavedKey {
+                key: "rn_abcdef123".into(),
+                server: Some("https://api.example.org".into()),
+            })
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -623,7 +696,7 @@ mod tests {
 
     fn with_key(base: String) -> RollNote {
         let dir = tmp_dir();
-        save_key(&dir, "rn_abc123").unwrap();
+        save_key(&dir, "rn_abc123", None).unwrap();
         RollNote::new(dir, base)
     }
 
@@ -632,11 +705,50 @@ mod tests {
         let (base, seen) = fake_api(vec![(200, "", json!([]))]);
         let dir = tmp_dir();
         let rollnote = RollNote::new(dir.clone(), base);
-        rollnote.set_key("  rn_abc123\n").unwrap();
-        assert_eq!(load_key(&dir).as_deref(), Some("rn_abc123"));
+        rollnote.set_key("", "  rn_abc123\n").unwrap();
+        assert_eq!(load_key(&dir).map(|s| s.key).as_deref(), Some("rn_abc123"));
         let seen = seen.lock().unwrap();
         assert_eq!(seen[0].line, "GET /shoot?all=true");
         assert_eq!(seen[0].key.as_deref(), Some("rn_abc123"));
+    }
+
+    #[test]
+    fn a_server_typed_is_a_web_address() {
+        assert_eq!(server_of("  ").unwrap(), None);
+        assert_eq!(
+            server_of(" api.example.org/ ").unwrap().as_deref(),
+            Some("https://api.example.org")
+        );
+        assert_eq!(
+            server_of("http://192.168.1.20:3000").unwrap().as_deref(),
+            Some("http://192.168.1.20:3000")
+        );
+        assert!(server_of("ftp://example.org").is_err());
+        assert!(server_of("https://").is_err());
+        assert!(server_of("my server").is_err());
+    }
+
+    #[test]
+    fn a_self_hosted_server_is_kept_with_its_key_and_used_from_then_on() {
+        let (server, seen) = fake_api(vec![(200, "", json!([])), (200, "", json!([]))]);
+        let dir = tmp_dir();
+        // the default server can't be reached: every request must go to the one typed
+        let unreachable = "http://127.0.0.1:9".to_string();
+        let rollnote = RollNote::new(dir.clone(), unreachable.clone());
+        rollnote
+            .set_key(&format!("{server}/"), "rn_abc123")
+            .unwrap();
+        assert_eq!(
+            load_key(&dir).unwrap().server.as_deref(),
+            Some(server.as_str())
+        );
+        let again = RollNote::new(dir.clone(), unreachable.clone());
+        assert_eq!(again.shown()["server"], json!(server));
+        again.shoots().unwrap();
+        assert_eq!(lines(&seen), ["GET /shoot?all=true", "GET /shoot?all=true"]);
+        // forgotten with the key: the default server again
+        again.remove_key().unwrap();
+        assert_eq!(again.shown()["server"], json!(unreachable));
     }
 
     #[test]
@@ -646,7 +758,10 @@ mod tests {
             let (base, _) = fake_api(vec![(status, "", json!({ "message": "Invalid API key." }))]);
             let dir = tmp_dir();
             let rollnote = RollNote::new(dir.clone(), base);
-            assert!(matches!(rollnote.set_key("rn_bad"), Err(ApiError::Refused)));
+            assert!(matches!(
+                rollnote.set_key("", "rn_bad"),
+                Err(ApiError::Refused)
+            ));
             assert_eq!(load_key(&dir), None);
             assert_eq!(rollnote.key_shown(), None);
         }

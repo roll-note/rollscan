@@ -1341,7 +1341,7 @@ pub(crate) mod tests {
         }
         let rollnote = match setup.rollnote {
             Some(api) => {
-                rollnote::save_key(&dir, "rn_test").unwrap();
+                rollnote::save_key(&dir, "rn_test", None).unwrap();
                 Arc::new(RollNote::new(dir.clone(), api))
             }
             None => no_rollnote(&dir),
@@ -1550,7 +1550,10 @@ pub(crate) mod tests {
                     "matches_camera": true, "matches_film": true, "film_base": null,
                 },
                 "progress": null, "scanned_negatives": 0, "image_version": 0,
-                "rollnote": { "key": null, "shoots": [], "frames": null, "error": null, "cause": null },
+                "rollnote": {
+                    "key": null, "server": NO_ROLLNOTE, "shoots": [], "frames": null,
+                    "error": null, "cause": null,
+                },
                 "live": false, "waiting": null, "measured_base": null,
                 "last_event_id": snap["last_event_id"],
             })

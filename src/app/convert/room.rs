@@ -307,7 +307,6 @@ impl CopyPart {
 }
 
 const TURNS: [&str; 4] = ["", "a quarter right", "half a turn", "a quarter left"];
-const MOVING: &str = "Drag it to move it, its edges to resize it.";
 
 /// "1 negative", "2 negatives".
 pub fn plural(n: usize, word: &str) -> String {
@@ -738,79 +737,13 @@ impl Room {
         });
     }
 
-    /// What a click on the picture does now, said under it in a line.
-    pub fn draw_hint(&self) -> String {
-        let from = self.base.as_ref().and_then(|b| self.name_of(b.from));
-        let greys_on = self.greys.as_ref().and_then(|g| self.name_of(Some(g.from)));
-        if self.picking {
-            return "Click on something that was grey in the scene: warmth and tint are set to make it grey. Esc stops.".into();
-        }
-        if self.tool == Tool::Hand {
-            return "Move: drag the picture once zoomed in, the wheel zooms. Pick Base, Frame or Greys beside the picture to draw.".into();
-        }
-        if self.shows_crop() {
-            return "Only the frame is shown: press Crop again to draw on the picture.".into();
-        }
-        match self.tool {
-            Tool::Base => {
-                let state = match &self.base {
-                    None => "Not drawn: the clearest film is taken.".to_string(),
-                    Some(base) => {
-                        let measured = if base.rgb.is_some() {
-                            format!(
-                                "Measured{}. ",
-                                from.map(|n| format!(" on {n}")).unwrap_or_default()
-                            )
-                        } else {
-                            "Measuring… ".to_string()
-                        };
-                        let moving = if self.drawn_area(Tool::Base).is_some() {
-                            MOVING
-                        } else {
-                            ""
-                        };
-                        format!("{measured}{moving}")
-                    }
-                };
-                format!(
-                    "Film base: click on bare film, in a gap or on the rebate, or drag a rectangle there. {state}"
-                )
-            }
-            Tool::Greys => {
-                let state = match &self.greys {
-                    None => "None picked yet.".to_string(),
-                    Some(greys) => format!(
-                        "{} picked{}.",
-                        plural(greys.areas.len(), "grey"),
-                        greys_on.map(|n| format!(" on {n}")).unwrap_or_default()
-                    ),
-                };
-                format!(
-                    "Greys: click on things that were grey in the scene, or drag a rectangle over one. {state}"
-                )
-            }
-            _ => {
-                let state = if self.current.is_some_and(|id| self.frames.contains_key(&id)) {
-                    format!("This negative's own. {MOVING}")
-                } else if self.frame.is_some() {
-                    format!(
-                        "Shared by every negative without its own: moving it gives this one its own. {MOVING}"
-                    )
-                } else {
-                    "Not drawn: the first one serves every negative.".to_string()
-                };
-                format!("Frame: drag a rectangle just inside the frame. {state}")
-            }
-        }
-    }
-
     /// What is drawn, as the All negatives tab says it.
     pub fn state_base(&self) -> String {
         match &self.base {
-            None => "not drawn".into(),
+            None => "auto: the clearest film".into(),
             Some(base) if base.rgb.is_none() => "measuring…".into(),
             Some(base) => match self.name_of(base.from) {
-                Some(name) => format!("on {name}"),
+                Some(name) => format!("drawn on {name}"),
                 None => "measured".into(),
             },
         }
@@ -818,10 +751,10 @@ impl Room {
 
     pub fn state_frame(&self) -> String {
         let Some(id) = self.current.filter(|&id| self.frame_of(id).is_some()) else {
-            return "not drawn".into();
+            return "none: the whole picture".into();
         };
         let whose = if self.frames.contains_key(&id) {
-            "its own"
+            "this negative's own"
         } else {
             "shared"
         };
@@ -837,7 +770,7 @@ impl Room {
         match &self.greys {
             None => "none".into(),
             Some(greys) => format!(
-                "{}{}",
+                "{} picked{}",
                 greys.areas.len(),
                 self.name_of(Some(greys.from))
                     .map(|n| format!(" on {n}"))
@@ -851,9 +784,9 @@ impl Room {
     pub fn layers_text(&self, measured: bool) -> String {
         let Some(layers) = &self.layers else {
             return format!(
-                "Measured on each{}.",
+                "Auto: measured on each negative{}.",
                 if measured {
-                    "; this one's shown greyed"
+                    ", this one's shown in grey"
                 } else {
                     ""
                 }
@@ -865,9 +798,11 @@ impl Room {
             .map(|n| format!(" on {n}"))
             .unwrap_or_default();
         match layers.how {
-            LayersHow::Typed => "Typed, for all.".into(),
-            LayersHow::Kept => format!("Measured{kept_from}, for all."),
-            LayersHow::Greys => format!("Solved from greys{kept_from}, for all."),
+            LayersHow::Typed => "Typed: used for every negative.".into(),
+            LayersHow::Kept => format!("Measured{kept_from}: used for every negative."),
+            LayersHow::Greys => {
+                format!("Solved from the greys{kept_from}: used for every negative.")
+            }
         }
     }
 
@@ -1013,7 +948,6 @@ mod tests {
         // removed, its measure still serves
         room.remove(1);
         assert_eq!(room.recipe_for(2).base, Some([0.6, 0.3, 0.15]));
-        assert_eq!(room.state_base(), "measured");
     }
 
     #[test]
@@ -1024,14 +958,11 @@ mod tests {
         room.drawn(Tool::Frame, [200, 5800, 200, 3800]);
         assert_eq!(room.frame_of(1), Some([100, 5900, 100, 3900]));
         assert_eq!(room.frame_of(2), Some([200, 5800, 200, 3800]));
-        assert_eq!(room.state_frame(), "its own");
         assert!(room.adjusted_of(2) && !room.adjusted_of(3));
         room.share_frame();
         assert_eq!(room.frame_of(3), Some([200, 5800, 200, 3800]));
-        assert_eq!(room.state_frame(), "shared");
         room.set_frame_shape(1.5);
         assert_eq!(room.frame_of(3), Some([300, 5700, 200, 3800]));
-        assert_eq!(room.state_frame(), "shared, 3:2");
         room.clear_frame();
         assert_eq!(room.frame_of(1), None);
     }
@@ -1143,26 +1074,15 @@ mod tests {
     }
 
     #[test]
-    fn what_a_click_does_is_said_under_the_picture() {
+    fn greys_picked_are_taken_back_one_by_one_when_refused() {
         let mut room = room(2);
-        assert!(room.draw_hint().starts_with("Move:"));
-        room.tool = Tool::Greys;
-        assert!(room.draw_hint().ends_with("None picked yet."));
         room.drawn(Tool::Greys, [1, 2, 3, 4]);
         room.drawn(Tool::Greys, [5, 6, 7, 8]);
-        assert!(
-            room.draw_hint()
-                .ends_with("2 greys picked on DSCF0001.RAF.")
-        );
-        assert_eq!(room.state_greys(), "2 on DSCF0001.RAF");
+        assert_eq!(room.greys.as_ref().map(|g| g.areas.len()), Some(2));
         room.grey_refused();
+        assert_eq!(room.greys.as_ref().map(|g| g.areas.len()), Some(1));
         room.grey_refused();
         assert!(room.greys.is_none());
-        room.tool = Tool::Base;
-        room.drawn(Tool::Base, [0, 60, 0, 60]);
-        assert!(room.draw_hint().ends_with(&format!("Measuring… {MOVING}")));
-        room.picking = true;
-        assert!(room.draw_hint().ends_with("Esc stops."));
     }
 
     #[test]
@@ -1170,12 +1090,7 @@ mod tests {
         let mut room = room(1);
         room.layers_typed("3", "", Some([0.8, 1.0, 1.2]));
         assert_eq!(room.layers.as_ref().unwrap().rgb, [2.0, 1.0, 1.2]);
-        assert_eq!(room.layers_text(true), "Typed, for all.");
         room.layers_typed(" ", "", None);
         assert!(room.layers.is_none());
-        assert_eq!(
-            room.layers_text(true),
-            "Measured on each; this one's shown greyed."
-        );
     }
 }

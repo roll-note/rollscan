@@ -1,17 +1,17 @@
 //! The strip of negatives under the picture: a small picture of each, what was done to
-//! it, and what acts on the ones selected.
+//! it, and which are selected for the right panel's buttons to act on.
 use gpui_kit::assets::IconName;
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::spinner::Spinner;
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::ConvertView;
 use super::room::plural;
+use crate::app::tips::Tip as _;
 use crate::darkroom::Added;
 
 const TILE_W: f32 = 132.;
@@ -19,15 +19,12 @@ const THUMB_H: f32 = 88.;
 
 impl ConvertView {
     pub(super) fn render_strip(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let sends = self.sends_positives(cx);
         let theme = cx.theme().colors;
         let radius = cx.theme().radius;
         let room = &self.room;
         let picked = room.picked_ids();
         let count = room.negatives.len();
         let busy = room.busy;
-        let back = !picked.is_empty() && picked.iter().all(|id| room.converted.contains(id));
-        let others_picked = picked.iter().any(|&id| Some(id) != room.current);
 
         let head = h_flex()
             .gap_4()
@@ -54,7 +51,7 @@ impl ConvertView {
                         .checked(!picked.is_empty() && picked.len() == count)
                         .indeterminate(!picked.is_empty() && picked.len() < count)
                         .disabled(busy)
-                        .tooltip("Convert, Copy and Save then act on every negative")
+                        .tip("Select every negative: the buttons under the right panel then act on all of them")
                         .on_click(cx.listener(|this, on: &bool, window, cx| {
                             this.room.selected = if *on {
                                 this.room.negatives.iter().map(|n| n.id).collect()
@@ -65,67 +62,12 @@ impl ConvertView {
                         })),
                 )
             })
-            .child(div().flex_1())
             .when(!picked.is_empty(), |head| {
                 head.child(
                     div()
                         .text_sm()
                         .text_color(theme.muted_foreground)
                         .child(SelectableText::new("picked", format!("{} selected", picked.len()))),
-                )
-                .child(
-                    Button::new("convert-many")
-                        .xsmall()
-                        .outline()
-                        .icon(if back { IconName::Film } else { IconName::Contrast })
-                        .label(if back { "Show as shot" } else { "Convert" })
-                        .disabled(busy)
-                        .tooltip("Turn the negatives selected into positives, or all back as shot")
-                        .on_click(cx.listener(|this, _, window, cx| this.convert_many(window, cx))),
-                )
-                .child(
-                    Button::new("copy-many")
-                        .xsmall()
-                        .outline()
-                        .icon(IconName::Copy)
-                        .accessibility_label("Copy settings to them")
-                        .disabled(busy || !others_picked)
-                        .tooltip("Copy settings of the negative shown to the ones selected: you choose what (tone, colour, curves, rotation, frame)")
-                        .on_click(cx.listener(|this, _, window, cx| this.open_copy(window, cx))),
-                )
-            })
-            .when(!picked.is_empty() || count >= 2, |head| {
-                head.child(
-                    Button::new("save-all")
-                        .xsmall()
-                        .outline()
-                        .icon(IconName::Save)
-                        .label(if picked.is_empty() {
-                            format!("Save all {count}")
-                        } else {
-                            format!("Save {}", picked.len())
-                        })
-                        .disabled(busy)
-                        .tooltip("Save a 16-bit TIFF of each, converted on the screen or not")
-                        .on_click(cx.listener(|this, _, window, cx| this.save_all(window, cx))),
-                )
-            })
-            .when(sends && count > 0, |head| {
-                head.child(
-                    Button::new("send-rollnote")
-                        .xsmall()
-                        .outline()
-                        .icon(IconName::Upload)
-                        .label(if picked.is_empty() {
-                            "Send to RollNote".to_string()
-                        } else {
-                            format!("Send {} to RollNote", picked.len())
-                        })
-                        .disabled(busy)
-                        .tooltip("Convert each as set on the screen and send it to its frame in the RollNote shoot picked in Scan. Nothing is saved.")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.send_all_to_rollnote(window, cx)
-                        })),
                 )
             });
 
@@ -135,8 +77,7 @@ impl ConvertView {
             .accessibility_label("Add RAW files")
             .disabled(busy)
             .w(px(56.))
-            .h(px(THUMB_H))
-            .tooltip("Add RAW files, or drop them anywhere on the window. The files themselves are never changed.")
+            .h(px(THUMB_H)).tip("Add RAW files, or drop them anywhere on the window. The files themselves are never changed.")
             .on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx)));
         let tiles = room
             .negatives
@@ -213,7 +154,7 @@ impl ConvertView {
             .overflow_hidden()
             .bg(theme.muted)
             .cursor_pointer()
-            .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+            .tip(tip)
             .when_some(thumb, |pic, thumb| {
                 pic.child(
                     img(thumb.image.clone())
@@ -265,7 +206,7 @@ impl ConvertView {
                             .checked(selected)
                             .disabled(room.busy)
                             .accessibility_label(format!("Select {}", n.name))
-                            .tooltip("Select it: Convert, Copy adjustments and Save then act on every negative selected")
+                            .tip("Select it: the buttons under the right panel then act on every negative selected")
                             .on_click(cx.listener(move |this, on: &bool, window, cx| {
                                 if *on {
                                     this.room.selected.insert(id);
@@ -290,8 +231,7 @@ impl ConvertView {
                             .xsmall()
                             .icon(IconName::X)
                             .disabled(room.busy)
-                            .accessibility_label(format!("Remove {}", n.name))
-                            .tooltip("Remove it from the list. The file itself is not touched.")
+                            .accessibility_label(format!("Remove {}", n.name)).tip("Remove it from the list. The file itself is not touched.")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.remove_negative(id, window, cx)
                             })),

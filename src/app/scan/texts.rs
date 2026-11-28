@@ -2,7 +2,6 @@
 //! words as the page had.
 use crate::rollnote::{Cause, Shoot, free_frames, numbers_text};
 use crate::session::{CANT_REACH, State};
-use crate::settings::Settings;
 
 use super::super::status::{BaseShown, Progress, Snapshot, Waiting, WaitingFor};
 use super::overlay::Found;
@@ -303,13 +302,6 @@ pub fn shoot_details(snap: &Snapshot) -> Option<String> {
     Some(details)
 }
 
-/// What the files of the scan will be called, under the file name.
-pub fn file_example(settings: &Settings) -> String {
-    let first = format!("{:02}", settings.start);
-    let stem = settings.file_stem();
-    format!("Files: {stem}_{first}.jpg, {stem}_{first}.raf…")
-}
-
 /// How the note under the scan's buttons looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoteKind {
@@ -574,6 +566,8 @@ pub fn next_step(mm: f64, longer: bool) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
+
+    use crate::settings::Settings;
 
     use super::*;
 
@@ -860,25 +854,6 @@ mod tests {
         assert_eq!(window_title(&during), "3 / 4 · Rollscan");
         let one = snap(json!({ "settings": { "frames": 1 } }));
         assert_eq!(counter(&one).1, "frame to scan");
-    }
-
-    #[test]
-    fn the_file_example_follows_the_file_name_or_else_the_roll() {
-        let mut settings = Settings {
-            name: "portra".into(),
-            start: 7,
-            ..Settings::default()
-        };
-        assert_eq!(
-            file_example(&settings),
-            "Files: portra_07.jpg, portra_07.raf…"
-        );
-        settings.file_name = " trip ".into();
-        settings.start = 123;
-        assert_eq!(
-            file_example(&settings),
-            "Files: trip_123.jpg, trip_123.raf…"
-        );
     }
 
     #[test]

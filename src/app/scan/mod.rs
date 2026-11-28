@@ -92,8 +92,6 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("R", "Refresh: look for the camera and the scanner again"),
     ("?", "Show this list"),
 ];
-pub const SHORTCUTS_HINT: &str = "Shortcuts wait while you type in a field. On the picture, the \
-                                  mouse wheel zooms and dragging moves it.";
 
 pub enum ScanEvent {
     /// Show Convert, with the RAW files of this scan.
@@ -214,9 +212,11 @@ pub struct ScanView {
     picked: Option<Area>,
     log: Vec<SharedString>,
     log_scroll: ScrollHandle,
+    /// RollNote's server, typed with the key: empty for RollNote's own.
+    rollnote_server: Entity<InputState>,
     /// RollNote's API key, while one is typed: a key kept is never shown again.
     rollnote_key: Entity<InputState>,
-    /// The key last sent to RollNote from the field.
+    /// The server and the key last sent to RollNote from the fields.
     key_tried: String,
     rollnote_shoot: Entity<SelectState<Vec<ShootItem>>>,
     /// The shoots in `rollnote_shoot`'s list.
@@ -308,18 +308,24 @@ impl ScanView {
                 },
             ));
         }
+        let rollnote_server =
+            cx.new(|cx| InputState::new(window, cx).placeholder(crate::rollnote::base_url()));
         let rollnote_key =
             cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("rn_…"));
         let rollnote_shoot = cx.new(|cx| SelectState::new(Vec::new(), None, window, cx));
-        subscriptions.push(cx.subscribe_in(
-            &rollnote_key,
-            window,
-            |this, _, event: &InputEvent, window, cx| match event {
-                InputEvent::PressEnter { .. } => this.save_key(true, window, cx),
-                InputEvent::Blur => this.save_key(false, window, cx),
-                _ => {}
-            },
-        ));
+        // Enter in either field checks the key with the server typed; leaving the key's
+        // field does too
+        for (field, on_blur) in [(&rollnote_server, false), (&rollnote_key, true)] {
+            subscriptions.push(cx.subscribe_in(
+                field,
+                window,
+                move |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter { .. } => this.save_key(true, window, cx),
+                    InputEvent::Blur if on_blur => this.save_key(false, window, cx),
+                    _ => {}
+                },
+            ));
+        }
         subscriptions.push(cx.subscribe_in(
             &rollnote_shoot,
             window,
@@ -404,6 +410,7 @@ impl ScanView {
             picked: None,
             log: Vec::new(),
             log_scroll: ScrollHandle::new(),
+            rollnote_server,
             rollnote_key,
             key_tried: String::new(),
             rollnote_shoot,
@@ -563,19 +570,22 @@ impl ScanView {
         }
     }
 
-    /// A key typed: checked with RollNote, and kept when RollNote takes it. Enter asks
-    /// again; leaving the field again doesn't ask about the key last tried.
+    /// A key typed: checked with RollNote at the server typed, and kept with it when
+    /// RollNote takes it. Enter asks again; leaving the field again doesn't ask about the
+    /// key last tried.
     fn save_key(&mut self, again: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let server = self.rollnote_server.read(cx).value().trim().to_string();
         let typed = self.rollnote_key.read(cx).value().trim().to_string();
-        if typed.is_empty() || (!again && typed == self.key_tried) {
+        let tried = format!("{server}\n{typed}");
+        if typed.is_empty() || (!again && tried == self.key_tried) {
             return;
         }
-        self.key_tried = typed.clone();
+        self.key_tried = tried;
         self.act(
             move |backend| {
                 let rollnote = backend.session.rollnote();
                 rollnote
-                    .set_key(&typed)
+                    .set_key(&server, &typed)
                     .map_err(|e| Refused::NotAvailable(e.to_string()))?;
                 if let Some(shoot) = backend.session.store.load().rollnote_shoot {
                     let _ = rollnote.read_frames(&shoot); // what went wrong shows in the group
@@ -587,8 +597,9 @@ impl ScanView {
             |this, kept, window, cx| {
                 if kept.is_some() {
                     this.key_tried.clear();
-                    this.rollnote_key
-                        .update(cx, |state, cx| state.set_value("", window, cx));
+                    for field in [&this.rollnote_server, &this.rollnote_key] {
+                        field.update(cx, |state, cx| state.set_value("", window, cx));
+                    }
                 }
             },
         );
