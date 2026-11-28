@@ -434,7 +434,6 @@ impl Render for Rollscan {
             .child(
                 TabBar::new("mode")
                     .segmented()
-                    .small()
                     .selected_index(match mode {
                         Mode::Scan => 0,
                         Mode::Convert => 1,

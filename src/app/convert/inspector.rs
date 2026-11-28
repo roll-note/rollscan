@@ -61,7 +61,6 @@ impl ConvertView {
         let theme = cx.theme().colors;
         let tabs = TabBar::new("cv-tabs")
             .underline()
-            .small()
             .selected_index(if self.tab == Tab::This { 0 } else { 1 })
             .child(
                 TabItem::new()
@@ -586,7 +585,7 @@ impl ConvertView {
         let adjusted = adjusted_of(&self.room);
         let grey = adjusted.black_and_white;
         let channel = self.curve_channel;
-        let mut group = ButtonGroup::new("curve-channels").outline().small();
+        let mut group = ButtonGroup::new("curve-channels").outline();
         for c in Channel::ALL {
             group = group.child(
                 Button::new(SharedString::from(format!("curve-{}", c.short())))

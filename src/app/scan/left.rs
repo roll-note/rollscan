@@ -143,7 +143,6 @@ impl ScanView {
                     ),
             ))
             .child(Input::new(&self.file_name).disabled(locked))
-            .child(hint("file-example", texts::file_example(s), cx))
             .child(field_label(SelectableText::new("saved-in", "Saved in")))
             .child(
                 h_flex()
@@ -209,11 +208,11 @@ impl ScanView {
             .gap_5()
             .child(group("Film").child(film))
             .child(below_line(group("Roll").child(roll), cx))
+            .child(self.render_setup(snap, controls, cx))
             .child(below_line(
                 group("RollNote").child(self.render_rollnote(snap, locked, cx)),
                 cx,
             ))
-            .child(self.render_setup(snap, controls, cx))
     }
 
     /// Where the pictures go in RollNote: the key, the shoot, and what is sent.

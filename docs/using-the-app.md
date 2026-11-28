@@ -33,7 +33,7 @@ center; the line under the picture says how far the frame is from the middle.*
 | Where | What is there |
 |---|---|
 | Top bar | **Scan** and **Convert**; **Camera** and **Scanner** (with a list of ports); **Refresh**, **Shortcuts**, **Quit**. **Version X.Y.Z is out** opens a newer version's download page ([updating](installation.md#updating)) |
-| Left | **Film**, **Roll** (name, file name, folder, number of frames, first number), **RollNote** (the shoot the pictures go to) and **Setup** (calibration, hardware test). Kept between sessions |
+| Left | **Film**, **Roll** (name, file name, folder, number of frames, first number), **Setup** (calibration, hardware test) and **RollNote** (the shoot the pictures go to). Kept between sessions |
 | Middle | The live view, with what the scanner found drawn on it, and zoom buttons. Under it, the film controls, and **Check framing** for a camera without a live view |
 | Right | **Scan**: the frame counter, a checklist of what is missing, **Start scan**, the **Activity** log |
 
@@ -72,7 +72,7 @@ Under **Film**:
 
 ## 4. Test the motor and servo
 
-Open **Setup**, bottom left, and press **Test motor & servo**. No camera needed.
+Open **Setup**, on the left under **Roll**, and press **Test motor & servo**. No camera needed.
 
 ![Setup open on the left, and the result of the test in the Activity log](images/app-motor-test.png)
 
