@@ -149,9 +149,10 @@ its own sends them, one at a time, while the scan goes on: the shooting never wa
 RollNote, and a picture that can't be sent is a line in the log, not a pause. A busy
 RollNote is asked again three times; a refused key stops the sending. After two pictures
 that can't reach RollNote, only one in six is tried until one gets through, so a network
-that hangs doesn't hold the end of the scan for long. The key is kept in
-`rollnote.json` in the settings folder (readable by you only on Linux and macOS), and
-never written to the settings or the log.
+that hangs doesn't hold the end of the scan for long. The key, and the server it belongs
+to when it isn't RollNote's own, are kept in `rollnote.json` in the settings folder
+(readable by you only on Linux and macOS); the key is never written to the settings or
+the log.
 
 ## Tests
 

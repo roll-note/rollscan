@@ -164,8 +164,13 @@ Under **RollNote**, the scan's pictures go to a shoot in
 frame without a picture. Rollscan never adds a frame and never replaces a picture: make
 the frames in RollNote first.
 
+- **Server**: leave it empty for RollNote itself. A self-hosted RollNote has an API
+  address of its own (the one its web app talks to, `https://api.example.org` say): type
+  it before the key. It is kept with the key; to change it, **Remove** the key and type
+  both again.
 - **API key**: make one in RollNote, under Profile, Connected apps, Rollscan, and paste
-  it here. It is kept on this computer only; **Remove** forgets it.
+  it here. It is checked with the server above, and kept on this computer only;
+  **Remove** forgets it, and the server with it.
 - **Shoot**: the shoot the pictures go to, with its number of frames and its film under
   it. **Refresh** reads the list again.
 - **Send pictures to this shoot**: on by default; off, nothing is sent.

@@ -220,6 +220,24 @@ impl ScanView {
         let s = &snap.settings;
         let shown = &snap.rollnote;
         let warning = cx.theme().warning;
+        // the server goes with the key: typed with it, and changed by removing the key
+        let server = match &shown.key {
+            None => Input::new(&self.rollnote_server)
+                .disabled(locked)
+                .into_any_element(),
+            Some(_) => div()
+                .text_sm()
+                .truncate()
+                .child(SelectableText::new(
+                    "server-shown",
+                    shown
+                        .server
+                        .strip_prefix("https://")
+                        .unwrap_or(&shown.server)
+                        .to_string(),
+                ))
+                .into_any_element(),
+        };
         let key = match &shown.key {
             None => v_flex()
                 .gap_1p5()
@@ -246,7 +264,7 @@ impl ScanView {
                     Button::new("remove-key")
                         .outline()
                         .label("Remove")
-                        .tip("Forget the key on this computer")
+                        .tip("Forget the key, and its server, on this computer")
                         .disabled(locked)
                         .on_click(cx.listener(|this, _, window, cx| this.remove_key(window, cx))),
                 ),
@@ -258,6 +276,17 @@ impl ScanView {
         };
         v_flex()
             .gap_1p5()
+            .child(field_label(
+                h_flex()
+                    .gap_1p5()
+                    .child(SelectableText::new("server-label", "Server"))
+                    .child(info(
+                        "server-info",
+                        "RollNote's API address. Leave it empty for RollNote itself; a self-hosted RollNote has its own, the one its web app talks to. It is kept with the key: remove the key to change it.",
+                        cx,
+                    )),
+            ))
+            .child(server)
             .child(field_label(SelectableText::new("api-key", "API key")))
             .child(key)
             .child(field_label(SelectableText::new("shoot", "Shoot")))

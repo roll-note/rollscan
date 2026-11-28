@@ -56,6 +56,9 @@ impl Snapshot {
 pub struct RollNoteShown {
     /// The key's start, when one is kept.
     pub key: Option<String>,
+    /// The server the key goes to.
+    #[serde(default)]
+    pub server: String,
     pub shoots: Vec<Shoot>,
     pub frames: Option<FramesShown>,
     /// Why the shoots or the frames couldn't be read, last time, and which kind of reason.
