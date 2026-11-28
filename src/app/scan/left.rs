@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::super::status::Snapshot;
 use super::{Controls, ScanView, texts};
+use crate::app::tips::Tip as _;
 use crate::detect::Polarity;
 
 /// A group of the panel, under its title.
@@ -38,6 +39,24 @@ pub(super) fn hint(id: &'static str, text: impl Into<SharedString>, cx: &App) ->
         .child(SelectableText::new(id, text))
 }
 
+/// An info icon, its tooltip saying what is beside it.
+fn info(id: &'static str, text: &'static str, cx: &App) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .child(
+            Icon::new(IconName::Info)
+                .small()
+                .text_color(cx.theme().muted_foreground),
+        )
+        .tip(text)
+}
+
+/// A group under a line that sets it apart from the one above.
+fn below_line(group: Div, cx: &App) -> Div {
+    group.pt_5().border_t_1().border_color(cx.theme().border)
+}
+
 /// Buttons of which one is picked: `options` are the value and what its button says;
 /// `key` is the setting saved when another is picked.
 fn segmented(
@@ -51,7 +70,6 @@ fn segmented(
     let current = selected.to_string();
     ButtonGroup::new(id)
         .outline()
-        .small()
         .disabled(locked)
         .children(options.iter().map(|&(value, label)| {
             Button::new(SharedString::from(format!("{id}-{value}")))
@@ -113,7 +131,7 @@ impl ScanView {
         let roll = v_flex()
             .gap_1p5()
             .child(field_label(SelectableText::new("name", "Name")))
-            .child(Input::new(&self.name).small().disabled(locked))
+            .child(Input::new(&self.name).disabled(locked))
             .child(field_label(
                 h_flex()
                     .gap_1p5()
@@ -124,7 +142,7 @@ impl ScanView {
                             .child(SelectableText::new("optional", "(optional)")),
                     ),
             ))
-            .child(Input::new(&self.file_name).small().disabled(locked))
+            .child(Input::new(&self.file_name).disabled(locked))
             .child(hint("file-example", texts::file_example(s), cx))
             .child(field_label(SelectableText::new("saved-in", "Saved in")))
             .child(
@@ -134,15 +152,14 @@ impl ScanView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .child(Input::new(&self.out_dir).small().disabled(locked)),
+                            .child(Input::new(&self.out_dir).disabled(locked)),
                     )
                     .child(
                         Button::new("browse")
-                            .small()
                             .outline()
                             .icon(IconName::Folder)
                             .label("Change")
-                            .tooltip("Pick the folder the scans go to")
+                            .tip("Pick the folder the scans go to")
                             .disabled(locked)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.pick_folder(window, cx)),
@@ -153,7 +170,7 @@ impl ScanView {
                 h_flex().child(
                     Button::new("open-folder")
                         .ghost()
-                        .xsmall()
+                        .small()
                         .icon(IconName::ExternalLink)
                         .label("Show scans in the file manager")
                         .disabled(locked)
@@ -168,7 +185,7 @@ impl ScanView {
                             .flex_1()
                             .gap_1p5()
                             .child(field_label(SelectableText::new("frames", "Frames")))
-                            .child(NumberInput::new(&self.frames).small().disabled(locked)),
+                            .child(NumberInput::new(&self.frames).disabled(locked)),
                     )
                     .child(
                         v_flex()
@@ -178,7 +195,7 @@ impl ScanView {
                                 "first-number",
                                 "First number",
                             )))
-                            .child(NumberInput::new(&self.start).small().disabled(locked)),
+                            .child(NumberInput::new(&self.start).disabled(locked)),
                     ),
             );
 
@@ -189,10 +206,13 @@ impl ScanView {
             .h_full()
             .overflow_y_scroll()
             .p_5()
-            .gap_8()
+            .gap_5()
             .child(group("Film").child(film))
-            .child(group("Roll").child(roll))
-            .child(group("RollNote").child(self.render_rollnote(snap, locked, cx)))
+            .child(below_line(group("Roll").child(roll), cx))
+            .child(below_line(
+                group("RollNote").child(self.render_rollnote(snap, locked, cx)),
+                cx,
+            ))
             .child(self.render_setup(snap, controls, cx))
     }
 
@@ -206,7 +226,6 @@ impl ScanView {
                 .gap_1p5()
                 .child(
                     Input::new(&self.rollnote_key)
-                        .small()
                         .mask_toggle()
                         .disabled(locked),
                 )
@@ -226,10 +245,9 @@ impl ScanView {
                 )
                 .child(
                     Button::new("remove-key")
-                        .small()
                         .outline()
                         .label("Remove")
-                        .tooltip("Forget the key on this computer")
+                        .tip("Forget the key on this computer")
                         .disabled(locked)
                         .on_click(cx.listener(|this, _, window, cx| this.remove_key(window, cx))),
                 ),
@@ -246,7 +264,6 @@ impl ScanView {
             .child(field_label(SelectableText::new("shoot", "Shoot")))
             .child(
                 Select::new(&self.rollnote_shoot)
-                    .small()
                     .placeholder(placeholder)
                     .disabled(locked || shown.key.is_none()),
             )
@@ -267,19 +284,22 @@ impl ScanView {
             .when(s.polarity == Polarity::Negative, |group| {
                 let sends = json!(s.rollnote_sends);
                 group
-                    .child(field_label(SelectableText::new("send-label", "Send")))
+                    .child(field_label(
+                        h_flex()
+                            .gap_1p5()
+                            .child(SelectableText::new("send-label", "Send"))
+                            .child(info(
+                                "sends-info",
+                                "Scans: the camera's pictures, sent as they are shot. Positives: converted in Convert, sent with its Send to RollNote button.",
+                                cx,
+                            )),
+                    ))
                     .child(segmented(
                         "rollnote-sends",
                         "rollnote_sends",
                         SENDS,
                         sends.as_str().unwrap_or_default(),
                         locked,
-                        cx,
-                    ))
-                    .child(hint(
-                        "sends-hint",
-                        "Scans: the camera's pictures, as they are shot. Positives: from \
-                         Convert, with Send to RollNote.",
                         cx,
                     ))
             })
@@ -346,42 +366,48 @@ impl ScanView {
                     .child(SelectableText::new("calibration", cal.text.clone())),
             )
             .child(
-                Button::new("calibrate")
-                    .w_full()
-                    .outline()
-                    .label(if snap.calibration.is_some() {
-                        "Calibrate again"
-                    } else {
-                        "Calibrate"
-                    })
-                    .disabled(!controls.calibrate)
-                    .on_click(cx.listener(|this, _, window, cx| this.calibrate(window, cx))),
+                h_flex()
+                    .gap_3()
+                    .child(
+                        Button::new("calibrate")
+                            .flex_1()
+                            .outline()
+                            .label(if snap.calibration.is_some() {
+                                "Calibrate again"
+                            } else {
+                                "Calibrate"
+                            })
+                            .disabled(!controls.calibrate)
+                            .on_click(cx.listener(|this, _, window, cx| this.calibrate(window, cx))),
+                    )
+                    .child(info(
+                        "calibrate-info",
+                        "Load a strip with a frame roughly centred first. Calibrate again after changing the lens, the camera's height or the film format.",
+                        cx,
+                    )),
             )
-            .child(hint(
-                "calibrate-hint",
-                "Load a strip with a frame roughly centered first. Calibrate again after \
-                 changing the lens, the camera height or the film format.",
-                cx,
-            ))
             .child(
-                Button::new("transport-test")
-                    .w_full()
-                    .outline()
-                    .label("Test motor & servo")
-                    .disabled(!controls.transport_test)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.start("transport_test", window, cx)),
-                    ),
-            )
-            .child(hint(
-                "transport-test-hint",
-                "Works without the camera: the plate lifts twice and the film moves a little \
-                 forward, then back.",
-                cx,
-            ));
+                h_flex()
+                    .gap_3()
+                    .child(
+                        Button::new("transport-test")
+                            .flex_1()
+                            .outline()
+                            .label("Test motor & servo")
+                            .disabled(!controls.transport_test)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.start("transport_test", window, cx)
+                            })),
+                    )
+                    .child(info(
+                        "transport-test-info",
+                        "Works without the camera: the plate lifts twice, and the film moves a little forward, then back.",
+                        cx,
+                    )),
+            );
         Collapsible::new()
             .open(open)
-            .pt_4()
+            .pt_5()
             .border_t_1()
             .border_color(theme.border)
             .child(summary)

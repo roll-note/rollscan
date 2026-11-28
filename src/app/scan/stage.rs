@@ -20,6 +20,7 @@ use super::{
     Back, CONTEXT, CheckFraming, Controls, Drag, Forward, FrameBack, FrameForward, Move, ScanView,
     ZoomFit, ZoomIn, ZoomOut,
 };
+use crate::app::tips::Tip as _;
 use crate::session::Area;
 
 /// What the picture is drawn with, taken out of the view for the frame being drawn.
@@ -314,7 +315,7 @@ impl ScanView {
                     .small()
                     .icon(IconName::Minus)
                     .disabled(z <= 1.0)
-                    .tooltip_with_action("Zoom out", &ZoomOut, Some(CONTEXT))
+                    .tip_keys("Zoom out", &ZoomOut, CONTEXT)
                     .on_click(cx.listener(|this, _, _, cx| this.zoom_by(Zoom::zoom_out, cx))),
             )
             .child(
@@ -324,7 +325,7 @@ impl ScanView {
                     .min_w(px(60.))
                     .label(self.zoom.percent())
                     .selected(self.zoom.is_zoomed())
-                    .tooltip_with_action("Show the whole picture", &ZoomFit, Some(CONTEXT))
+                    .tip_keys("Show the whole picture", &ZoomFit, CONTEXT)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.zoom_by(|zoom, place| zoom.to(1.0, None, place), cx)
                     })),
@@ -335,7 +336,7 @@ impl ScanView {
                     .small()
                     .icon(IconName::Plus)
                     .disabled(z >= MAX_ZOOM)
-                    .tooltip_with_action("Zoom in", &ZoomIn, Some(CONTEXT))
+                    .tip_keys("Zoom in", &ZoomIn, CONTEXT)
                     .on_click(cx.listener(|this, _, _, cx| this.zoom_by(Zoom::zoom_in, cx))),
             )
     }
@@ -534,47 +535,55 @@ impl ScanView {
                 Button::new(SharedString::from(format!("step-{step}")))
                     .label(texts::step_label(step))
                     .selected(step == mm)
-                    .tooltip(format!("Move {step} mm at a time (↑ ↓)"))
+                    .tip(format!("Move {step} mm at a time (↑ ↓)"))
             }))
             .on_click(cx.listener(|this, picked: &Vec<usize>, _, cx| {
                 if let Some(&mm) = picked.first().and_then(|&i| texts::STEPS_MM.get(i)) {
                     this.pick_step(mm, cx);
                 }
             }));
-        let transport =
-            h_flex()
-                .gap_1p5()
-                .p_1p5()
-                .rounded(cx.theme().radius_lg)
-                .border_1()
-                .border_color(cx.theme().border)
-                .child(
-                    arrow("frame-back", IconName::ChevronFirst, Move::Frame(-1))
-                        .tooltip_with_action("Back one frame", &FrameBack, Some(CONTEXT)),
-                )
-                .child(
-                    arrow("step-back", IconName::ChevronLeft, Move::Step(-1)).tooltip_with_action(
-                        format!("Back {mm} mm"),
-                        &Back,
-                        Some(CONTEXT),
-                    ),
-                )
-                .child(steps)
-                .child(
-                    div()
-                        .px_1p5()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(SelectableText::new("step-unit", "mm")),
-                )
-                .child(
-                    arrow("step-forward", IconName::ChevronRight, Move::Step(1))
-                        .tooltip_with_action(format!("Forward {mm} mm"), &Forward, Some(CONTEXT)),
-                )
-                .child(
-                    arrow("frame-forward", IconName::ChevronLast, Move::Frame(1))
-                        .tooltip_with_action("Forward one frame", &FrameForward, Some(CONTEXT)),
-                );
+        let transport = h_flex()
+            .gap_1p5()
+            .p_1p5()
+            .rounded(cx.theme().radius_lg)
+            .border_1()
+            .border_color(cx.theme().border)
+            .child(
+                arrow("frame-back", IconName::ChevronFirst, Move::Frame(-1)).tip_keys(
+                    "Back one frame",
+                    &FrameBack,
+                    CONTEXT,
+                ),
+            )
+            .child(
+                arrow("step-back", IconName::ChevronLeft, Move::Step(-1)).tip_keys(
+                    format!("Back {mm} mm"),
+                    &Back,
+                    CONTEXT,
+                ),
+            )
+            .child(steps)
+            .child(
+                div()
+                    .px_1p5()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(SelectableText::new("step-unit", "mm")),
+            )
+            .child(
+                arrow("step-forward", IconName::ChevronRight, Move::Step(1)).tip_keys(
+                    format!("Forward {mm} mm"),
+                    &Forward,
+                    CONTEXT,
+                ),
+            )
+            .child(
+                arrow("frame-forward", IconName::ChevronLast, Move::Frame(1)).tip_keys(
+                    "Forward one frame",
+                    &FrameForward,
+                    CONTEXT,
+                ),
+            );
         h_flex()
             .flex_wrap()
             .justify_center()
@@ -587,10 +596,10 @@ impl ScanView {
                         .icon(IconName::CircleDot)
                         .label("Check framing")
                         .disabled(!controls.test_shot)
-                        .tooltip_with_action(
+                        .tip_keys(
                             "Take a picture and show what the scanner finds in it",
                             &CheckFraming,
-                            Some(CONTEXT),
+                            CONTEXT,
                         )
                         .on_click(
                             cx.listener(|this, _, window, cx| this.start("test_shot", window, cx)),

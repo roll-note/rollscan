@@ -9,7 +9,6 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::Input;
 use gpui_kit::component::slider::Slider as SliderBar;
 use gpui_kit::component::tab::{Tab as TabItem, TabBar};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -22,15 +21,10 @@ use super::{
     AdjustWidgets, CONTEXT, ConvertView, Kind, SaveShown, Tab, ToggleConverted, adjusted_of,
     short_path,
 };
+use crate::app::tips::Tip as _;
 
 /// The side of the curves' square.
 const CURVE_SIDE: f32 = 280.;
-
-/// A tooltip saying `text`.
-fn tip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
-    let text = text.into();
-    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
-}
 
 fn muted(id: &'static str, text: impl Into<SharedString>, cx: &App) -> Div {
     div()
@@ -65,22 +59,17 @@ impl ConvertView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let theme = cx.theme().colors;
-        let negative = self.room.current_negative().is_some();
-        let busy = self.room.busy;
-        let sends = self.sends_positives(cx);
         let tabs = TabBar::new("cv-tabs")
             .underline()
             .small()
             .selected_index(if self.tab == Tab::This { 0 } else { 1 })
             .child(
                 TabItem::new()
-                    .label("This negative")
-                    .tooltip(tip("What changes the negative shown alone: as shot or positive, tone, colour, curves. Each negative keeps its own.")),
+                    .label("This negative").tip("What changes the negative shown alone: as shot or positive, tone, colour, curves. Each negative keeps its own."),
             )
             .child(
                 TabItem::new()
-                    .label("All negatives")
-                    .tooltip(tip("What serves every negative in the list: the film base and the frame drawn, the colour layers, the clipping, where the files go")),
+                    .label("All negatives").tip("What serves every negative in the list: the film base and the frame drawn, the colour layers, the clipping, where the files go"),
             )
             .on_click(cx.listener(|this, index: &usize, _, cx| {
                 this.tab = if *index == 0 { Tab::This } else { Tab::Roll };
@@ -106,48 +95,95 @@ impl ConvertView {
                     .p_4()
                     .child(body),
             )
+            .child(self.render_actions(cx))
+    }
+
+    /// Under the panel: what acts on the negatives selected, or on the one shown when
+    /// none is.
+    fn render_actions(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme().colors;
+        let room = &self.room;
+        let busy = room.busy;
+        let sends = self.sends_positives(cx);
+        let chosen = self.chosen();
+        let n = room.picked_ids().len();
+        let none = chosen.is_empty() || busy;
+        // with a selection, each button says how many it acts on
+        let counted = |what: &str| {
+            if n > 0 {
+                format!("{what} {n}")
+            } else {
+                what.to_string()
+            }
+        };
+        let back = n > 0 && chosen.iter().all(|id| room.converted.contains(id));
+        // the dialog picks the targets: the ones selected, or every other negative
+        let others = room.negatives.len() >= 2;
+        let save = Button::new("save")
+            .primary()
+            .flex_1()
+            .icon(IconName::Save)
+            .label(counted("Save"))
+            .disabled(none);
+        let save = if n > 0 {
+            save.tip("Save a 16-bit TIFF of each negative selected, converted on the screen or not")
+        } else {
+            save.tip_keys(
+                "Save a 16-bit TIFF of the negative shown, converted on the screen or not",
+                &SaveShown,
+                CONTEXT,
+            )
+        };
+        v_flex()
+            .gap_3()
+            .p_4()
+            .border_t_1()
+            .border_color(theme.border)
+            .when(n > 0, |actions| {
+                actions.child(
+                    Button::new("convert-many")
+                        .outline()
+                        .w_full()
+                        .icon(if back { IconName::Film } else { IconName::Contrast })
+                        .label(if back {
+                            format!("Show {n} as shot")
+                        } else {
+                            format!("Convert {n}")
+                        })
+                        .disabled(busy)
+                        .tip("Turn the negatives selected into positives, or all back as shot")
+                        .on_click(cx.listener(|this, _, window, cx| this.convert_many(window, cx))),
+                )
+            })
             .child(
                 h_flex()
                     .gap_3()
-                    .p_4()
-                    .border_t_1()
-                    .border_color(theme.border)
                     .child(
                         Button::new("copy-open")
-                            .small()
                             .outline()
                             .icon(IconName::Copy)
                             .accessibility_label("Copy settings to others")
-                            .disabled(!negative || self.room.negatives.len() < 2 || busy)
-                            .tooltip("Copy settings of this negative to others: you choose what (tone, colour, curves, rotation, frame) and to which")
+                            .disabled(room.current.is_none() || !others || busy)
+                            .tip("Copy settings of the negative shown to others: you choose what (tone, colour, curves, rotation, frame) and to which")
                             .on_click(cx.listener(|this, _, window, cx| this.open_copy(window, cx))),
                     )
-                    .child(
-                        Button::new("save-one")
-                            .small()
-                            .primary()
-                            .flex_1()
-                            .icon(IconName::Save)
-                            .label("Save")
-                            .disabled(!negative || busy)
-                            .tooltip_with_action(
-                                "Save a 16-bit TIFF of the negative shown, converted on the screen or not",
-                                &SaveShown,
-                                Some(CONTEXT),
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| this.save_shown(window, cx))),
-                    )
+                    .child(save.on_click(cx.listener(|this, _, window, cx| {
+                        this.save(this.chosen(), window, cx)
+                    })))
                     .when(sends, |row| {
                         row.child(
-                            Button::new("send-one")
-                                .small()
+                            Button::new("send")
                                 .outline()
                                 .icon(IconName::Upload)
-                                .label("Send to RollNote")
-                                .disabled(!negative || busy)
-                                .tooltip("Convert the negative shown as set on the screen and send it to its frame in the RollNote shoot picked in Scan. Nothing is saved.")
+                                .label(if n > 0 {
+                                    format!("Send {n} to RollNote")
+                                } else {
+                                    "Send to RollNote".to_string()
+                                })
+                                .disabled(none)
+                                .tip("Convert as set on the screen and send to the frames of the RollNote shoot picked in Scan. Nothing is saved.")
                                 .on_click(cx.listener(|this, _, window, cx| {
-                                    this.send_shown_to_rollnote(window, cx)
+                                    this.send_chosen_to_rollnote(window, cx)
                                 })),
                         )
                     }),
@@ -163,14 +199,19 @@ impl ConvertView {
         note: String,
         body: impl IntoElement,
         cx: &mut Context<Self>,
-    ) -> Accordion {
+    ) -> Div {
         let open = !self.folded(name);
         let theme = cx.theme().colors;
         let title = h_flex()
             .id(SharedString::from(format!("fold-{name}")))
             .gap_3()
-            .tooltip(tip(title_tip))
+            .tip(title_tip)
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(
+                Icon::new(IconName::Info)
+                    .xsmall()
+                    .text_color(theme.muted_foreground),
+            )
             .when(!note.is_empty(), |t| {
                 t.child(
                     div()
@@ -179,13 +220,20 @@ impl ConvertView {
                         .child(note),
                 )
             });
-        Accordion::new(SharedString::from(format!("accordion-{name}")))
-            .bordered(false)
-            .small()
-            .item(|item| item.open(open).title(title).child(body))
-            .on_toggle_click(cx.listener(move |this, open: &[usize], _, cx| {
-                this.set_fold(name, !open.is_empty(), cx)
-            }))
+        // a line over each group sets it apart from the one before
+        div()
+            .border_t_1()
+            .border_color(theme.border)
+            .py_1p5()
+            .child(
+                Accordion::new(SharedString::from(format!("accordion-{name}")))
+                    .bordered(false)
+                    .small()
+                    .item(|item| item.open(open).title(title).child(body))
+                    .on_toggle_click(cx.listener(move |this, open: &[usize], _, cx| {
+                        this.set_fold(name, !open.is_empty(), cx)
+                    })),
+            )
     }
 
     /// The negative shown: what changes it alone.
@@ -202,16 +250,15 @@ impl ConvertView {
 
         let shown = ButtonGroup::new("shown")
             .outline()
-            .small()
             .child(
                 Button::new("shown-shot")
                     .label("As shot")
                     .selected(!converted)
                     .disabled(!negative || room.busy)
-                    .tooltip_with_action(
+                    .tip_keys(
                         "The negative as it was shot. Hold B to see it over the positive.",
                         &ToggleConverted,
-                        Some(CONTEXT),
+                        CONTEXT,
                     ),
             )
             .child(
@@ -219,10 +266,10 @@ impl ConvertView {
                     .label("Positive")
                     .selected(converted)
                     .disabled(!negative || room.busy)
-                    .tooltip_with_action(
+                    .tip_keys(
                         "Converted to a positive, with what is set for it: then it can be adjusted",
                         &ToggleConverted,
-                        Some(CONTEXT),
+                        CONTEXT,
                     ),
             )
             .on_click(cx.listener(|this, picked: &Vec<usize>, window, cx| {
@@ -242,8 +289,7 @@ impl ConvertView {
                             .xsmall()
                             .icon(IconName::Undo2)
                             .accessibility_label("Reset all adjustments")
-                            .disabled(locked || adjusted.is_empty())
-                            .tooltip("Every adjustment and curve of the negative shown back to none")
+                            .disabled(locked || adjusted.is_empty()).tip("Every adjustment and curve of the negative shown back to none")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.reset_adjustments(window, cx)
                             })),
@@ -255,8 +301,7 @@ impl ConvertView {
                 head.child(
                     v_flex()
                         .id("histogram")
-                        .gap_1p5()
-                        .tooltip(tip("The frame's red, green and blue, from black at the left to white at the right, and the share of it clipped to black and to white"))
+                        .gap_1p5().tip("The frame's red, green and blue, from black at the left to white at the right, and the share of it clipped to black and to white")
                         .child(
                             canvas(
                                 |_, _, _| {},
@@ -301,17 +346,35 @@ impl ConvertView {
             })
             .when(negative && !converted, |head| {
                 head.child(
-                    h_flex()
-                        .gap_1p5()
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .child(SelectableText::new("pick-hint-1", "Pick"))
+                    v_flex()
+                        .gap_3()
+                        .p_3()
+                        .rounded(radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.muted.opacity(0.4))
                         .child(
-                            div()
-                                .font_weight(FontWeight::BOLD)
-                                .child(SelectableText::new("pick-hint-2", "Positive")),
+                            h_flex()
+                                .gap_3()
+                                .items_start()
+                                .text_sm()
+                                .child(Icon::new(IconName::Info).small().flex_none().mt_0p5())
+                                .child(div().flex_1().min_w_0().child(SelectableText::new(
+                                    "convert-first",
+                                    "This negative is shown as shot. Convert it to a positive to adjust its tone, colour and curves.",
+                                ))),
                         )
-                        .child(SelectableText::new("pick-hint-3", "to adjust it.")),
+                        .child(
+                            Button::new("convert-shown")
+                                .primary()
+                                .icon(IconName::Contrast)
+                                .label("Convert")
+                                .disabled(room.busy)
+                                .tip_keys("Convert the negative shown to a positive", &ToggleConverted, CONTEXT)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.show_converted(true, window, cx)
+                                })),
+                        ),
                 )
             });
 
@@ -334,8 +397,7 @@ impl ConvertView {
             .gap_3()
             .child(
                 div()
-                    .id("adj-bw-row")
-                    .tooltip(tip("No colour left at all, whatever cast the film has, and a grey TIFF. Warmth and tint then work as a coloured filter on the lens: they change how light each colour of the scene comes out in grey."))
+                    .id("adj-bw-row").tip("No colour left at all, whatever cast the film has, and a grey TIFF. Warmth and tint then work as a coloured filter on the lens: they change how light each colour of the scene comes out in grey.")
                     .child(
                         Checkbox::new("adj-bw")
                             .label("Black and white")
@@ -373,7 +435,7 @@ impl ConvertView {
                         .id(id)
                         .gap_4()
                         .text_sm()
-                        .tooltip(tip(tip_text))
+                        .tip(tip_text)
                         .child(
                             div()
                                 .w(px(100.))
@@ -402,9 +464,9 @@ impl ConvertView {
             }
         };
 
-        v_flex()
-            .gap_1p5()
-            .child(head)
+        // shown as shot, the adjustments can't be changed: they are greyed as a whole
+        let adjustments = v_flex()
+            .when(locked, |groups| groups.opacity(0.4))
             .child(self.fold(
                 "tone",
                 "Tone",
@@ -428,25 +490,21 @@ impl ConvertView {
                 curves_note,
                 self.render_curves(locked, cx),
                 cx,
-            ))
-            .child(self.fold(
-                "details",
-                "Details",
-                "What the conversion measured on this negative",
-                String::new(),
-                details,
-                cx,
-            ))
+            ));
+        v_flex().child(head).child(adjustments).child(self.fold(
+            "details",
+            "Details",
+            "What the conversion measured on this negative",
+            String::new(),
+            details,
+            cx,
+        ))
     }
 
-    /// The histogram of the positive shown.
+    /// The histogram of the picture shown, positive or as shot.
     fn histogram_shown(&self) -> Option<histogram::Histogram> {
         let made = self.made.as_ref()?;
-        (Some(made.id) == self.room.current
-            && self.room.converted.contains(&made.id)
-            && made.report.is_some())
-        .then(|| made.histogram.clone())
-        .flatten()
+        (Some(made.id) == self.room.current).then(|| made.histogram.clone())
     }
 
     /// An adjustment: its name, slider, field, and the button that puts it back.
@@ -476,7 +534,7 @@ impl ConvertView {
                     .text_sm()
                     .when(value != 0, |l| l.font_weight(FontWeight::SEMIBOLD))
                     .when(off, |l| l.text_color(theme.muted_foreground))
-                    .tooltip(tip(slider.tip()))
+                    .tip(slider.tip())
                     .child(SelectableText::new("label", slider.label())),
             )
             .child(
@@ -502,7 +560,7 @@ impl ConvertView {
             .child(
                 div().w(px(56.)).flex_none().child(
                     Input::new(field)
-                        .xsmall()
+                        .small()
                         .disabled(off)
                         .aria_label(format!("{}, from -100 to 100", slider.name())),
                 ),
@@ -514,7 +572,7 @@ impl ConvertView {
                     .icon(IconName::Undo2)
                     .disabled(off || value == 0)
                     .accessibility_label(format!("Reset {}", slider.name().to_lowercase()))
-                    .tooltip("Back to 0")
+                    .tip("Back to 0")
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.adjust_to(slider, 0.0, window, cx)
                     })),
@@ -528,7 +586,7 @@ impl ConvertView {
         let adjusted = adjusted_of(&self.room);
         let grey = adjusted.black_and_white;
         let channel = self.curve_channel;
-        let mut group = ButtonGroup::new("curve-channels").outline().xsmall();
+        let mut group = ButtonGroup::new("curve-channels").outline().small();
         for c in Channel::ALL {
             group = group.child(
                 Button::new(SharedString::from(format!("curve-{}", c.short())))
@@ -590,7 +648,7 @@ impl ConvertView {
                             .icon(IconName::Undo2)
                             .accessibility_label("Straighten this curve")
                             .disabled(locked || adjusted.curve(channel).is_empty())
-                            .tooltip("Straighten the curve picked: its points are removed")
+                            .tip("Straighten the curve picked: its points are removed")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let channel = this.curve_channel;
                                 this.set_curve(channel, STRAIGHT.to_vec(), window, cx)
@@ -688,6 +746,7 @@ impl ConvertView {
         let own_frame = room.current.is_some_and(|id| room.frames.contains_key(&id));
         let drawn_row = |kind: Kind,
                          name: &'static str,
+                         what: &'static str,
                          state: String,
                          clear_id: &'static str,
                          clear_label: &'static str,
@@ -699,9 +758,12 @@ impl ConvertView {
                 .gap_3()
                 .child(
                     h_flex()
-                        .w(px(80.))
+                        .id(SharedString::from(format!("what-{clear_id}")))
+                        .w(px(96.))
+                        .flex_none()
                         .gap_3()
                         .text_sm()
+                        .tip(what)
                         .child(key_square(kind))
                         .child(SelectableText::new(name, name)),
                 )
@@ -713,7 +775,7 @@ impl ConvertView {
                         .truncate()
                         .text_sm()
                         .text_color(theme.muted_foreground)
-                        .tooltip(tip(state_tip))
+                        .tip(state_tip)
                         .child(SelectableText::new("state", state)),
                 )
                 .child(
@@ -723,7 +785,7 @@ impl ConvertView {
                         .icon(IconName::X)
                         .accessibility_label(clear_label)
                         .disabled(!enabled)
-                        .tooltip(clear_tip)
+                        .tip(clear_tip)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             match kind {
                                 Kind::Base => this.room.base = None,
@@ -737,9 +799,15 @@ impl ConvertView {
         };
         let drawn = v_flex()
             .gap_3()
+            .child(muted(
+                "drawn-hint",
+                "Drawn with the tools left of the picture.",
+                cx,
+            ))
             .child(drawn_row(
                 Kind::Base,
-                "Base",
+                "Film base",
+                "Bare film, between frames or on the rebate: the film's colour, taken out of every negative. Not drawn, the clearest film of each picture is taken. Tool 1, yellow.",
                 room.state_base(),
                 "clear-base",
                 "Forget the film base",
@@ -750,6 +818,7 @@ impl ConvertView {
             .child(drawn_row(
                 Kind::Frame,
                 "Frame",
+                "Just inside the frame: the black and white points are measured there, and Crop keeps it. The first one drawn serves every negative. Tool 2, green.",
                 room.state_frame(),
                 "clear-frame",
                 "Forget the frame",
@@ -760,6 +829,7 @@ impl ConvertView {
             .child(drawn_row(
                 Kind::Greys,
                 "Greys",
+                "Things that were grey in the scene: the colour layers are solved from them, for every negative. Tool 3, blue.",
                 room.state_greys(),
                 "clear-greys",
                 "Forget the greys",
@@ -773,8 +843,7 @@ impl ConvertView {
                         .link()
                         .small()
                         .label("Use this frame for all")
-                        .disabled(!own_frame)
-                        .tooltip("Every negative without a frame of its own takes the frame of the one shown")
+                        .disabled(!own_frame).tip("Every negative without a frame of its own takes the frame of the one shown")
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.room.share_frame();
                             this.changed(window, cx);
@@ -783,8 +852,7 @@ impl ConvertView {
             )
             .child(
                 div()
-                    .id("crop-row")
-                    .tooltip(tip("Keep only the frame in the TIFF files saved. Untick to save the whole picture."))
+                    .id("crop-row").tip("Keep only the frame in the TIFF files saved. Untick to save the whole picture.")
                     .child(
                         Checkbox::new("crop")
                             .label("Crop saved files to the frame")
@@ -807,13 +875,9 @@ impl ConvertView {
                 .flex_1()
                 .gap_3()
                 .text_sm()
-                .tooltip(tip(tip_text))
+                .tip(tip_text)
                 .child(SelectableText::new("name", name))
-                .child(
-                    div()
-                        .flex_1()
-                        .child(Input::new(input).small().disabled(disabled)),
-                )
+                .child(div().flex_1().child(Input::new(input).disabled(disabled)))
         };
         let layers = v_flex()
             .gap_3()
@@ -831,9 +895,9 @@ impl ConvertView {
                         Button::new("layers-keep")
                             .link()
                             .small()
-                            .label("Keep these for all")
+                            .label("Use this one's for all")
                             .disabled(room.busy || room.layers.is_some() || !measured)
-                            .tooltip("The layers measured on the negative shown, kept for every negative")
+                            .tip("The layers measured on the negative shown, used for every negative")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let Some(rgb) = this.measured_layers() else {
                                     return;
@@ -853,9 +917,9 @@ impl ConvertView {
                         Button::new("layers-auto")
                             .link()
                             .small()
-                            .label("Measure on each")
+                            .label("Back to auto")
                             .disabled(room.busy || room.layers.is_none())
-                            .tooltip("Measure the layers on each negative again")
+                            .tip("Measure the layers on each negative again")
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.room.layers = None;
                                 this.room.greys = None;
@@ -896,7 +960,7 @@ impl ConvertView {
                             .truncate()
                             .text_sm()
                             .font_family(mono)
-                            .tooltip(tip(out_dir.clone()))
+                            .tip(out_dir.clone())
                             .child(SelectableText::new("path", short_path(&out_dir))),
                     )
                     .child(
@@ -905,7 +969,7 @@ impl ConvertView {
                             .xsmall()
                             .icon(IconName::Folder)
                             .accessibility_label("Change the folder")
-                            .tooltip("Choose another folder, for the scans and the positives")
+                            .tip("Choose another folder, for the scans and the positives")
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.pick_folder(window, cx)),
                             ),
@@ -931,11 +995,15 @@ impl ConvertView {
             "auto"
         };
         v_flex()
-            .gap_1p5()
+            .child(div().pb_4().child(muted(
+                "roll-intro",
+                "What is set here serves every negative in the list, not only the one shown.",
+                cx,
+            )))
             .child(self.fold(
                 "drawn",
                 "Drawn on the picture",
-                "What is drawn on the picture with the tools beside it, and serves every negative",
+                "Drawn with the tools left of the picture, once, for every negative",
                 String::new(),
                 drawn,
                 cx,
@@ -943,7 +1011,7 @@ impl ConvertView {
             .child(self.fold(
                 "layers",
                 "Colour layers",
-                "Each colour layer of the film has its own contrast. Red's and blue's, as a share of green's, are brought to green's so that a grey comes out grey in the mid-tones, not only in the black and the white. 1 changes nothing.",
+                "Each colour layer of the film has its own contrast. Red's and blue's, as a share of green's, are brought to green's so that a grey comes out grey in the mid-tones too. Measured on each negative by itself; typed, kept from one negative or solved from greys, the same for all. 1 changes nothing.",
                 layers_note.to_string(),
                 layers,
                 cx,

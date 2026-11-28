@@ -8,7 +8,6 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::tab::{Tab, TabBar};
-use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IndexPath, Sizable as _, WindowExt as _, h_flex,
     v_flex,
@@ -20,6 +19,7 @@ use serde_json::json;
 use super::convert::{self, ConvertView};
 use super::scan::{self, ScanEvent, ScanView};
 use super::status::Status;
+use super::tips::Tip as _;
 use super::{Backend, instance, prefs, pump};
 use crate::updates::{self, NewVersion};
 
@@ -280,26 +280,19 @@ impl Rollscan {
     }
 
     fn show_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (title, keys, hint) = match self.mode {
-            Mode::Scan => (
-                "Keyboard shortcuts: Scan",
-                scan::SHORTCUTS,
-                scan::SHORTCUTS_HINT,
-            ),
-            Mode::Convert => (
-                "Keyboard shortcuts: Convert",
-                convert::SHORTCUTS,
-                convert::SHORTCUTS_HINT,
-            ),
+        let (title, keys) = match self.mode {
+            Mode::Scan => ("Keyboard shortcuts: Scan", scan::SHORTCUTS),
+            Mode::Convert => ("Keyboard shortcuts: Convert", convert::SHORTCUTS),
         };
         window.open_dialog(cx, move |dialog, _, cx| {
             let rows = keys.iter().enumerate().map(|(i, (keys, what))| {
                 h_flex()
+                    .items_start()
                     .gap_5()
                     .py_1p5()
                     .child(
                         div()
-                            .w(px(150.))
+                            .w(px(130.))
                             .flex_none()
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_sm()
@@ -307,19 +300,16 @@ impl Rollscan {
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_sm()
                             .child(SelectableText::new(("shortcut-what", i), *what)),
                     )
             });
-            dialog.title(title).w(px(560.)).child(
-                v_flex().children(rows).child(
-                    div()
-                        .pt_4()
-                        .text_sm()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(SelectableText::new("shortcuts-hint", hint)),
-                ),
-            )
+            dialog
+                .title(title)
+                .w(px(600.))
+                .child(v_flex().children(rows))
         });
     }
 
@@ -351,7 +341,7 @@ impl Rollscan {
             snap.camera.is_some(),
             cx,
         )
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .tip(tip)
         .child(
             div()
                 .text_color(cx.theme().muted_foreground)
@@ -469,7 +459,7 @@ impl Render for Rollscan {
                     .icon(IconName::RefreshCw)
                     .label("Refresh")
                     .disabled(!idle)
-                    .tooltip("Look for the camera and the scanner again (R)")
+                    .tip("Look for the camera and the scanner again (R)")
                     .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
             )
             .child(div().flex_1())
@@ -479,7 +469,7 @@ impl Render for Rollscan {
                         .small()
                         .icon(IconName::Download)
                         .label(format!("Version {} is out", newer.version))
-                        .tooltip("Opens the download page in your browser")
+                        .tip("Opens the download page in your browser")
                         .on_click(move |_, _, cx| cx.open_url(&newer.url)),
                 )
             })
@@ -489,7 +479,7 @@ impl Render for Rollscan {
                     .small()
                     .icon(IconName::Keyboard)
                     .label("Shortcuts")
-                    .tooltip("Every keyboard shortcut of the view shown (?)")
+                    .tip("Every keyboard shortcut of the view shown (?)")
                     .on_click(cx.listener(|this, _, window, cx| this.show_shortcuts(window, cx))),
             )
             .child(
@@ -498,7 +488,7 @@ impl Render for Rollscan {
                     .small()
                     .icon(IconName::Power)
                     .label("Quit")
-                    .tooltip("Releases the camera and the scanner")
+                    .tip("Releases the camera and the scanner")
                     .on_click(cx.listener(|this, _, window, cx| this.quit(window, cx))),
             );
 

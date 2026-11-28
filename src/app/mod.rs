@@ -13,6 +13,7 @@ mod prefs;
 mod root;
 mod scan;
 mod status;
+mod tips;
 
 use std::path::Path;
 use std::sync::Arc;

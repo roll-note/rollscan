@@ -11,6 +11,7 @@ use gpui_kit::*;
 use super::super::status::Snapshot;
 use super::texts::{self, NoteKind};
 use super::{CONTEXT, Controls, ScanEvent, ScanView, StartScan, StopScan};
+use crate::app::tips::Tip as _;
 
 impl ScanView {
     pub(super) fn render_right(
@@ -99,10 +100,10 @@ impl ScanView {
                 .icon(IconName::Play)
                 .label("Start scan")
                 .disabled(!controls.scan)
-                .tooltip_with_action(
+                .tip_keys(
                     "Center, shoot and advance, frame after frame",
                     &StartScan,
-                    Some(CONTEXT),
+                    CONTEXT,
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.scan(window, cx)))
         } else {
@@ -112,7 +113,7 @@ impl ScanView {
                 .w_full()
                 .icon(IconName::Square)
                 .label("Stop scan")
-                .tooltip_with_action("Stop after the frame being shot", &StopScan, Some(CONTEXT))
+                .tip_keys("Stop after the frame being shot", &StopScan, CONTEXT)
                 .on_click(cx.listener(|this, _, window, cx| this.stop(window, cx)))
         };
 
@@ -179,7 +180,7 @@ impl ScanView {
                         .w_full()
                         .icon(IconName::Film)
                         .label(texts::to_convert_text(scanned))
-                        .tooltip("Opens Convert with the RAW files of this scan")
+                        .tip("Opens Convert with the RAW files of this scan")
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(ScanEvent::OpenConvert))),
                 )
             })

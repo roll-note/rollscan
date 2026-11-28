@@ -31,10 +31,10 @@ serves every one). Point at any control for a moment to see what it does and its
 3. **Frame.** Pick the green tool (`2`) and drag a rectangle just inside the frame,
    without rebate, gaps or film holder. The black and white points are measured there,
    and it is what the crop keeps.
-   - **Shape**, under the picture while drawing frames, keeps the frame to a format's
-     shape whichever way round it is drawn: 3:2 (35mm and 6 × 9), 1:1 (6 × 6), 4:3
-     (6 × 4.5), 5:4 (6 × 7), 35mm panoramic, or free. A frame already drawn takes the new
-     shape, the largest inside it, centred.
+   - **Shape**, top left of the picture while drawing frames, keeps the frame to a
+     format's shape whichever way round it is drawn: 3:2 (35mm and 6 × 9), 1:1 (6 × 6),
+     4:3 (6 × 4.5), 5:4 (6 × 7), 35mm panoramic, or free. A frame already drawn takes the
+     new shape, the largest inside it, centred.
    - The first frame drawn serves every negative. Drawing or moving one after that changes
      it on the negative shown only, which then has a frame of its own. Under **All
      negatives**, the cross beside **Frame** takes that one away (the shared frame serves
@@ -52,22 +52,23 @@ serves every one). Point at any control for a moment to see what it does and its
    in yellow on the gap at the left, the frame in green, a grey in blue. **All negatives**
    lists what is drawn.*
 
-4. **Positive.** Under **This negative**, **Positive** (or `Y`) converts the negative
-   shown; it then follows the clipping and what is drawn on it. **As shot** goes back,
-   and holding `B` shows it as shot for as long as the key is down. With negatives
-   selected, **Convert** in the strip turns them all into positives, or all back.
+4. **Positive.** Under **This negative**, **Convert** or **Positive** (or `Y`) converts
+   the negative shown; it then follows the clipping and what is drawn on it. Until then
+   its adjustments are greyed out. **As shot** goes back, and holding `B` shows it as
+   shot for as long as the key is down. With negatives selected, **Convert N** under the
+   right panel turns them all into positives, or all back.
 5. **Colour layers**, under **All negatives**: how much contrast the film's red and blue
    layers have, as a share of green's (see [step 2](#2-the-colour-layers) below). They are
-   measured on each negative, and shown greyed in the two fields. To set them for every
+   measured on each negative, and shown in grey in the two fields. To set them for every
    negative in the list:
    - type them;
-   - or **Keep these for all**: the ones measured on the negative shown;
+   - or **Use this one's for all**: the ones measured on the negative shown;
    - or pick the blue tool (`3`) and click on things that were grey in the scene (a grey
      card, a white wall, a cloud, asphalt), or drag a rectangle over one. One grey is
      enough, the film's base being another; more, from dark to light, give a surer
      result. Bare film is refused.
 
-   **Measure on each** goes back to measuring them.
+   **Back to auto** goes back to measuring them.
 6. **Adjustments**, under **This negative**, in groups that fold and stay as you left
    them: **Tone** (black point, white point, exposure, contrast, brightness), **Colour**
    (black and white, warmth and tint of the mid-tones, the shadows and the highlights,
@@ -76,8 +77,8 @@ serves every one). Point at any control for a moment to see what it does and its
      its own, and a folded group says how many of its own are changed.
    - The arrow beside a slider, or a double click on it, resets it; the arrow beside
      **As shot** and **Positive** resets them all.
-   - The histogram shows the frame's red, green and blue, and the share of it clipped to
-     black and to white.
+   - The histogram shows the frame's red, green and blue, as shot or as a positive, and
+     the share of it clipped to black and to white.
    - **Pick a grey** (the target beside the picture, `G`), then click on something that
      was grey in the scene: warmth and tint are set to make it grey. Esc stops.
    - **Curves**: click to add a point, drag it, double-click it to remove it. Dragging the
@@ -100,15 +101,13 @@ serves every one). Point at any control for a moment to see what it does and its
    arrows (`[` and `]`) turn the negative shown a quarter turn, on the screen and in the
    saved file, after the crop. Each negative keeps its own, and what is drawn on it turns
    with it.
-8. **Copy to others.** The copy button beside **Save** (or in the strip, with negatives
-   selected) gives other negatives the settings of the one shown. Tick what to copy:
-   tone, colour, curves, rotation, frame, each shown with its value; a part with nothing
-   set puts theirs back to none. Then pick the negatives selected, or every other one.
-   What was ticked is kept for next time.
-9. **Save** (or `S`) the negative shown, or, in the strip, **Save all** (**Save N** when
-   negatives are selected), converted on the screen or not. Files go to the scans'
-   folder, named after the RAW file: `DSCF0012_positive.tif`. Saving again replaces the
-   file.
+8. **Copy to others.** The copy button beside **Save** gives other negatives the
+   settings of the one shown. Tick what to copy: tone, colour, curves, rotation, frame,
+   each shown with its value; a part with nothing set puts theirs back to none. Then pick
+   the negatives selected, or every other one. What was ticked is kept for next time.
+9. **Save** (or `S`) the negative shown, or, with negatives selected, **Save N** saves
+   them all, converted on the screen or not. Files go to the scans' folder, named after
+   the RAW file: `DSCF0012_positive.tif`. Saving again replaces the file.
 
 Under **This negative**, the warnings say when a channel was clipped in the scan, a scan
 was shot far too dark, a negative is thin, or film holder shows inside the frame area.

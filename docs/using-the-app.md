@@ -307,20 +307,20 @@ negatives in a strip under it, the negative's adjustments on the right.*
 | Where | What is there |
 |---|---|
 | Left of the picture | What a click on it does: **Move**, **Film base**, **Frame**, **Greys**; then **Pick a grey**, the two turns and the crop |
-| Under the picture | What a click does now, the frame's shape while drawing frames, the zoom |
-| Bottom | The negatives, as thumbnails marked converted, adjusted or saved, and what acts on the ones selected |
-| Right | **This negative**: as shot or positive, the histogram, the warnings and the adjustments. **All negatives**: what is drawn, the colour layers, the clipping, where the files go. Under both, **Copy** and **Save** |
+| Over the picture | The zoom, top right; the frame's shape, top left, while drawing frames |
+| Bottom | The negatives, as thumbnails marked converted, adjusted or saved, and which are selected |
+| Right | **This negative**: as shot or positive, the histogram, the warnings and the adjustments. **All negatives**: what is drawn, the colour layers, the clipping, where the files go. Under both, **Copy**, **Save**, and, with negatives selected, **Convert N** |
 
 Point at any control for a moment to see what it does and its key. The latest scan's
 negatives come in by themselves; add others with **+** or by dropping them on the
-window. Draw the base and the frame, pick **Positive**, adjust, and save a 16-bit TIFF in
+window. Draw the base and the frame, press **Convert**, adjust, and save a 16-bit TIFF in
 the scans' folder. Details in
 [Turning a negative into a positive](negative-conversion.md#in-the-app).
 
 When **RollNote** sends **Positives** ([Send to RollNote](#send-to-rollnote)), **Send to
-RollNote** in the strip sends the negatives selected, or all of them, and the one next
-to **Save**, in the right panel, sends the negative shown. Each is converted as it is
-set on the screen, without being saved, so there's no need to press **Save** first.
+RollNote**, next to **Save** in the right panel, sends the negatives selected, or the one
+shown when none is. Each is converted as it is set on the screen, without being saved,
+so there's no need to press **Save** first.
 They go in file order (`roll_07` before `roll_14`) to the shoot's frames without a
 picture; when there are fewer such frames than negatives, the last ones aren't sent. No
 frame is added and no picture replaced. When a negative would land on a frame of another

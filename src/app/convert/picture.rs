@@ -1,5 +1,5 @@
-//! The picture of the negative shown, with what is drawn on it, the tools beside it, what
-//! a click does said under it, and the zoom.
+//! The picture of the negative shown, with what is drawn on it, the tools beside it, and
+//! the zoom and what the app says over it.
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Selectable as _, SelectableText};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
@@ -16,6 +16,7 @@ use super::{
     PickGrey, Say, TurnLeft, TurnRight, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::app::picture::MAX_ZOOM;
+use crate::app::tips::Tip as _;
 
 /// The colours of what is drawn: the film's base, the frame, the greys.
 pub fn drawn_colour(kind: Kind) -> Hsla {
@@ -455,24 +456,8 @@ impl ConvertView {
                     ),
             );
         }
-        if as_shot {
-            stage = stage.child(
-                div()
-                    .absolute()
-                    .top_3()
-                    .right_3()
-                    .px_2()
-                    .py_1()
-                    .rounded(radius)
-                    .bg(theme.background.opacity(0.8))
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    // a label on the picture: drawing goes on through it
-                    .child("As shot"),
-            );
-        }
-        // beside the picture, so that it keeps the window's height: what a click on it
-        // does, and the negative's turn; under it, what a click does and the zoom
+        // the tools beside the picture keep the window's height for it; the zoom, the
+        // frame's shape and what the app says float over it
         if let Some((text, kind)) = self.said.clone() {
             let (icon, colour) = match kind {
                 Say::Info => (
@@ -509,21 +494,61 @@ impl ConvertView {
                     ),
             );
         }
-        let Some(_) = negative else {
+        if negative.is_none() {
             return v_flex().flex_1().min_h_0().child(stage);
-        };
-        v_flex()
+        }
+        let shape_shown = self.room.tool == Tool::Frame && !self.room.shows_crop();
+        let stage = stage
+            .child(
+                v_flex()
+                    .absolute()
+                    .top_3()
+                    .right_3()
+                    .items_end()
+                    .gap_3()
+                    .child(self.render_zoom(cx))
+                    .when(as_shot, |corner| {
+                        corner.child(
+                            div()
+                                .px_2()
+                                .py_1()
+                                .rounded(radius)
+                                .bg(theme.background.opacity(0.8))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                // a label on the picture: drawing goes on through it
+                                .child("As shot"),
+                        )
+                    }),
+            )
+            .when(shape_shown, |stage| {
+                stage.child(
+                    h_flex()
+                        .id("frame-shape")
+                        .absolute()
+                        .top_3()
+                        .left_3()
+                        .gap_3()
+                        .pl_3()
+                        .pr_1()
+                        .py_1()
+                        .rounded(radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .bg(theme.background.opacity(0.85))
+                        .occlude()
+                        .text_sm()
+                        .tip("The frame's shape: a film format's, either way round, or free. A frame already drawn takes it, kept inside and centred.")
+                        .child(SelectableText::new("label", "Shape"))
+                        .child(div().w(px(200.)).child(Select::new(&self.shape).small())),
+                )
+            });
+        h_flex()
             .flex_1()
             .min_h_0()
-            .child(
-                h_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .items_stretch()
-                    .child(self.render_rail(cx))
-                    .child(stage),
-            )
-            .child(self.render_foot(cx))
+            .items_stretch()
+            .child(self.render_rail(cx))
+            .child(stage)
     }
 
     /// Beside the picture: what a click on it does, and the negative's turn.
@@ -561,11 +586,13 @@ impl ConvertView {
             .small()
             .layout(Axis::Vertical);
         for (tool, id, tip, action) in tools {
+            // the same square for each, whether it shows an icon or a colour
             let button = Button::new(id)
+                .size_8()
                 .selected(room.tool == tool)
-                .tooltip_with_action(tip, action, Some(CONTEXT));
+                .tip_keys(tip, action, CONTEXT);
             let button = match tool {
-                Tool::Hand => button.icon(IconName::Hand),
+                Tool::Hand => button.icon(IconName::Hand).accessibility_label("Move"),
                 Tool::Base => button.child(key_square(Kind::Base)),
                 Tool::Frame => button.child(key_square(Kind::Frame)),
                 Tool::Greys => button.child(key_square(Kind::Greys)),
@@ -595,148 +622,102 @@ impl ConvertView {
                 Button::new("pick-grey")
                     .ghost()
                     .small()
+                    .size_8()
                     .icon(IconName::Target)
                     .selected(room.picking)
                     .disabled(locked)
-                    .accessibility_label("Pick a grey")
-                    .tooltip_with_action(
-                        "Pick a grey: then click on something that was grey in the scene, and warmth and tint are set to make it grey. Esc stops.",
-                        &PickGrey,
-                        Some(CONTEXT),
-                    )
+                    .accessibility_label("Pick a grey").tip_keys("Pick a grey: then click on something that was grey in the scene, and warmth and tint are set to make it grey. Esc stops.", &PickGrey, CONTEXT)
                     .on_click(cx.listener(|this, _, window, cx| this.pick_grey(window, cx))),
             )
             .child(
                 Button::new("turn-left")
                     .ghost()
                     .small()
+                    .size_8()
                     .icon(IconName::RotateCcw)
                     .disabled(no_turn)
-                    .accessibility_label("Turn left")
-                    .tooltip_with_action(
-                        "Turn a quarter left, on the screen and in the saved file. What is drawn turns with it.",
-                        &TurnLeft,
-                        Some(CONTEXT),
-                    )
+                    .accessibility_label("Turn left").tip_keys("Turn a quarter left, on the screen and in the saved file. What is drawn turns with it.", &TurnLeft, CONTEXT)
                     .on_click(cx.listener(|this, _, window, cx| this.turn(-1, window, cx))),
             )
             .child(
                 Button::new("turn-right")
                     .ghost()
                     .small()
+                    .size_8()
                     .icon(IconName::RotateCw)
                     .disabled(no_turn)
-                    .accessibility_label("Turn right")
-                    .tooltip_with_action(
-                        "Turn a quarter right, on the screen and in the saved file. What is drawn turns with it.",
-                        &TurnRight,
-                        Some(CONTEXT),
-                    )
+                    .accessibility_label("Turn right").tip_keys("Turn a quarter right, on the screen and in the saved file. What is drawn turns with it.", &TurnRight, CONTEXT)
                     .on_click(cx.listener(|this, _, window, cx| this.turn(1, window, cx))),
             )
             .child(
                 Button::new("crop-view")
                     .ghost()
                     .small()
+                    .size_8()
                     .icon(IconName::Crop)
                     .selected(room.shows_crop())
                     .disabled(crop_off)
-                    .accessibility_label("Show only the frame")
-                    .tooltip_with_action(
-                        "Crop: show only the frame, as it is saved. Press again to draw on the whole picture.",
-                        &CropView,
-                        Some(CONTEXT),
-                    )
+                    .accessibility_label("Show only the frame").tip_keys("Crop: show only the frame, as it is saved. Press again to draw on the whole picture.", &CropView, CONTEXT)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_crop_view(window, cx))),
             )
     }
 
-    /// Under the picture: what a click does, the frame's shape, the zoom.
-    fn render_foot(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let theme = cx.theme().colors;
-        let hint: SharedString = self.room.draw_hint().into();
-        let shape_shown = self.room.tool == Tool::Frame && !self.room.shows_crop();
+    /// Over the picture's corner: zoom out, the zoom (a click shows the whole picture),
+    /// zoom in.
+    fn render_zoom(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme();
         let shown = self.picture_shown();
-        let tip = hint.clone();
         h_flex()
-            .flex_none()
-            .gap_4()
-            .px_4()
-            .py_3()
-            .border_t_1()
+            .gap_0p5()
+            .p_0p5()
+            .rounded(theme.radius)
+            .border_1()
             .border_color(theme.border)
+            .bg(theme.background.opacity(0.85))
+            .occlude()
             .child(
-                h_flex()
-                    .id("draw-text")
-                    .flex_1()
-                    .min_w_0()
-                    .gap_3()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .tooltip(move |window, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-                    })
-                    .child(Icon::new(IconName::Info).small().flex_none())
-                    .child(div().min_w_0().truncate().child(SelectableText::new("hint", hint))),
+                Button::new("zoom-out")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Minus)
+                    .accessibility_label("Zoom out")
+                    .disabled(!shown || !self.zoom.is_zoomed())
+                    .tip_keys("Zoom out", &ZoomOut, CONTEXT)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.zoom.zoom_out(this.place);
+                        cx.notify();
+                    })),
             )
-            .when(shape_shown, |foot| {
-                foot.child(
-                    h_flex()
-                        .id("frame-shape-row")
-                        .gap_3()
-                        .text_sm()
-                        .tooltip(|window, cx| {
-                            gpui_kit::component::tooltip::Tooltip::new("The shape of the frame drawn: a film format's, whichever way round it is drawn, or free. A frame already drawn takes the new shape, kept inside it and centred on it.").build(window, cx)
-                        })
-                        .child(SelectableText::new("label", "Shape"))
-                        .child(div().w(px(200.)).child(Select::new(&self.shape).small())),
-                )
-            })
             .child(
-                h_flex()
-                    .gap_1p5()
-                    .child(
-                        Button::new("zoom-out")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Minus)
-                            .accessibility_label("Zoom out")
-                            .disabled(!shown || !self.zoom.is_zoomed())
-                            .tooltip_with_action("Zoom out", &ZoomOut, Some(CONTEXT))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.zoom.zoom_out(this.place);
-                                cx.notify();
-                            })),
+                Button::new("zoom-reset")
+                    .ghost()
+                    .small()
+                    .min_w(px(60.))
+                    .label(self.zoom.percent())
+                    .selected(self.zoom.is_zoomed())
+                    .disabled(!shown)
+                    .tip_keys(
+                        "Show the whole picture. The wheel zooms where it points; Space held, or the middle button, drags the picture.",
+                        &ZoomReset,
+                        CONTEXT,
                     )
-                    .child(
-                        Button::new("zoom-reset")
-                            .ghost()
-                            .xsmall()
-                            .label(self.zoom.percent())
-                            .disabled(!shown)
-                            .tooltip_with_action(
-                                "Show the whole picture. The wheel zooms where it points; Space held, or the middle button, drags the picture.",
-                                &ZoomReset,
-                                Some(CONTEXT),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.zoom = crate::app::picture::Zoom::FIT;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("zoom-in")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Plus)
-                            .accessibility_label("Zoom in")
-                            .disabled(!shown || self.zoom.z >= MAX_ZOOM)
-                            .tooltip_with_action("Zoom in", &ZoomIn, Some(CONTEXT))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.zoom.zoom_in(this.place);
-                                cx.notify();
-                            })),
-                    ),
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.zoom = crate::app::picture::Zoom::FIT;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                Button::new("zoom-in")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Plus)
+                    .accessibility_label("Zoom in")
+                    .disabled(!shown || self.zoom.z >= MAX_ZOOM)
+                    .tip_keys("Zoom in", &ZoomIn, CONTEXT)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.zoom.zoom_in(this.place);
+                        cx.notify();
+                    })),
             )
     }
 }

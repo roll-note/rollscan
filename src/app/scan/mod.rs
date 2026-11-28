@@ -92,8 +92,6 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("R", "Refresh: look for the camera and the scanner again"),
     ("?", "Show this list"),
 ];
-pub const SHORTCUTS_HINT: &str = "Shortcuts wait while you type in a field. On the picture, the \
-                                  mouse wheel zooms and dragging moves it.";
 
 pub enum ScanEvent {
     /// Show Convert, with the RAW files of this scan.
