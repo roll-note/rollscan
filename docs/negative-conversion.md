@@ -27,7 +27,7 @@ serves every one). Point at any control for a moment to see what it does and its
 2. **Film base.** Pick the yellow tool beside the picture (or press `1`) and click on bare
    film (a gap or the rebate), or drag a rectangle over bare film only. A click measures a
    small square around it. The base serves every negative in the list, so they must be
-   the same film; it is kept until the app is quit.
+   the same film; it is kept until the app is quit or the last negative is taken out.
 3. **Frame.** Pick the green tool (`2`) and drag a rectangle just inside the frame,
    without rebate, gaps or film holder. The black and white points are measured there,
    and it is what the crop keeps.
@@ -311,7 +311,9 @@ saturated than they were.
 
 In the app, adjustments, the black and white points picked, rotation and the frames of
 their own are per negative and forgotten on quit, like the list. The base, the shared
-frame, the layers and the clipping serve the whole list.
+frame, the greys, the layers, the clipping, the frame's shape and the crop serve the
+whole list. Taking out its last negative puts them all back as when the app opens, so
+the next film starts afresh.
 
 ## What goes wrong, and what happens then
 

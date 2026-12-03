@@ -1169,13 +1169,35 @@ impl ConvertView {
                 if let Some((_, Some(picture))) = this.thumbs.remove(&id) {
                     let _ = window.drop_image(picture.image);
                 }
-                match this.room.remove(id) {
+                let shown = this.room.remove(id);
+                if this.room.negatives.is_empty() {
+                    this.roll_forgotten(window, cx);
+                }
+                match shown {
                     Some(next) => this.select(next, window, cx),
                     None => this.changed(window, cx),
                 }
             });
         })
         .detach();
+    }
+
+    /// The list emptied and the room started afresh: the fields that serve the whole roll
+    /// show it, and the frame's shape is free again, for this run and the next.
+    fn roll_forgotten(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (field, value) in [
+            (&self.clip_shadows, self.room.clip_shadows),
+            (&self.clip_highlights, self.room.clip_highlights),
+        ] {
+            set_field(field, &value.to_string(), true, window, cx);
+        }
+        prefs::set("frame-shape", json!(self.room.frame_shape));
+        let free = SHAPES
+            .iter()
+            .position(|(ratio, _)| *ratio == self.room.frame_shape)
+            .map(IndexPath::new);
+        self.shape
+            .update(cx, |shape, cx| shape.set_selected_index(free, window, cx));
     }
 
     /// Saves a 16-bit TIFF of each negative, one after the other, said in the log.

@@ -592,9 +592,20 @@ impl Room {
     }
 
     /// A negative taken out of the strip: what was measured on it still holds for the
-    /// others. The negative to show instead, when it was the one shown.
+    /// others. The negative to show instead, when it was the one shown. The last one taken
+    /// out takes the roll's settings with it (base, frames, greys, layers, clipping, frame
+    /// shape, crop): the next film starts afresh, as when the app opens.
     pub fn remove(&mut self, id: u64) -> Option<Option<u64>> {
         self.negatives.retain(|n| n.id != id);
+        if self.negatives.is_empty() {
+            let shown = self.current.is_some();
+            *self = Room {
+                loading: std::mem::take(&mut self.loading),
+                busy: self.busy,
+                ..Room::default()
+            };
+            return shown.then_some(None);
+        }
         if let Some(base) = &mut self.base
             && base.from == Some(id)
         {
@@ -993,6 +1004,38 @@ mod tests {
         assert_eq!(room.frame_of(3), Some([300, 5700, 200, 3800]));
         room.clear_frame();
         assert_eq!(room.frame_of(1), None);
+    }
+
+    #[test]
+    fn the_last_negative_taken_out_takes_the_roll_s_settings_with_it() {
+        let mut room = room(2);
+        room.drawn(Tool::Base, [10, 100, 10, 100]);
+        room.base.as_mut().unwrap().rgb = Some([0.6, 0.3, 0.15]);
+        room.drawn(Tool::Frame, [100, 5900, 100, 3900]);
+        room.drawn(Tool::Greys, [1, 2, 3, 4]);
+        room.layers_typed("1.2", "0.8", None);
+        room.set_frame_shape(1.0);
+        room.clip_shadows = 2.0;
+        room.crop = false;
+        room.tool = Tool::Frame;
+        room.loading.push("DSCF0003.RAF".into());
+        // one left: the roll's settings still serve it
+        assert_eq!(room.remove(1), Some(Some(2)));
+        assert!(room.base.is_some() && room.frame.is_some() && room.layers.is_some());
+        room.current = Some(2);
+        // none left: the next film starts afresh, the files being read still come in
+        assert_eq!(room.remove(2), Some(None));
+        assert_eq!(
+            (room.base.clone(), room.frame, room.greys.clone()),
+            (None, None, None)
+        );
+        assert!(room.layers.is_none() && room.current.is_none());
+        assert_eq!(
+            (room.frame_shape, room.clip_shadows, room.crop),
+            (0.0, 0.5, true)
+        );
+        assert_eq!(room.tool, Tool::Hand);
+        assert_eq!(room.loading, ["DSCF0003.RAF"]);
     }
 
     #[test]
