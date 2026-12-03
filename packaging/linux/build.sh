@@ -32,6 +32,9 @@ ar x "$deb"
 mkdir control
 tar -xzf control.tar.gz -C control
 install -m 755 "$root/packaging/postinst.sh" control/postinst
+# A pre-release (1.0.0-rc.1) is written 1.0.0~rc.1: dpkg reads what follows a hyphen as a
+# Debian revision, and would put 1.0.0 before it; a tilde puts it before 1.0.0.
+sed -i 's/^\(Version: [^-]*\)-/\1~/' control/control
 tar -czf control.tar.gz --owner=0 --group=0 -C control .
 # The members in the order dpkg reads them
 rm -f "$deb"
