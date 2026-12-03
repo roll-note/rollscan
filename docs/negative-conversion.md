@@ -70,9 +70,10 @@ serves every one). Point at any control for a moment to see what it does and its
 
    **Back to auto** goes back to measuring them.
 6. **Adjustments**, under **This negative**, in groups that fold and stay as you left
-   them: **Tone** (black point, white point, exposure, contrast, brightness), **Colour**
-   (black and white, warmth and tint of the mid-tones, the shadows and the highlights,
-   saturation), **Curves**, and **Details** (what was measured).
+   them: **Tone** (black point, white point, exposure, contrast, brightness, and the
+   black and white points picked on the picture), **Colour** (black and white, warmth and
+   tint of the mid-tones, the shadows and the highlights, saturation), **Curves**, and
+   **Details** (what was measured).
    - Drag a slider or type a value, -100 to 100; 0 changes nothing. Each negative keeps
      its own, and a folded group says how many of its own are changed.
    - The arrow beside a slider, or a double click on it, resets it; the arrow beside
@@ -81,6 +82,15 @@ serves every one). Point at any control for a moment to see what it does and its
      the share of it clipped to black and to white.
    - **Pick a grey** (the target beside the picture, `G`), then click on something that
      was grey in the scene: warmth and tint are set to make it grey. Esc stops.
+   - **Pick the black point** (the moon beside the picture, `K`) or **the white point**
+     (the sun, `W`), then click on the darkest part of the picture, which should be
+     black, or the brightest, which should be white, or drag a rectangle over it. Each
+     channel's point is set from what is under it, so it comes out neutral: a
+     semi-automatic way between the levels measured and curves by hand. Under **Tone**,
+     **Picked on the picture** says which points are picked; the arrow beside one
+     measures it again. A pick that would put black above white in a channel is
+     refused. A point is kept as the colour of the film picked, so copying the tone to
+     other negatives of the same film gives them the same black or white.
    - **Curves**: click to add a point, drag it, double-click it to remove it. Dragging the
      bottom-left point to the right clips the shadows to black, the top-right one to the
      left the highlights to white. **All** acts on the three channels, **R**, **G** and
@@ -135,7 +145,8 @@ rollscan convert DSCF0012.RAF \
 - `--clip-shadows 0.5`, `--clip-highlights 0.001`: percent of the frame clipped to black
   and to white, per channel.
 - `--black r,g,b`, `--white r,g,b`: black and white points by hand, as the command
-  prints them. `--black-at`, `--white-at` take an area of the negative instead.
+  prints them. `--black-at`, `--white-at` take an area of the negative instead, each
+  channel its own, refused when black would land above white.
 - `--base-rgb r,g,b`: a base measured before, as the sensor reads it.
 - `--black-point`, `--white-point`, `--shadow-warmth`, `--shadow-tint`,
   `--highlight-warmth`, `--highlight-tint`, `--warmth`, `--tint`, `--saturation`,
@@ -218,10 +229,24 @@ stretched.
 
 ### 5. Levels, channel by channel
 
-Per channel, `lo` is the value 0.5 % of the frame lies below, `hi` the one 0.001 % lies
-above. Then `w = 0.02 + (e - lo) / (hi - lo) * 0.96`: black and white points land just
-inside black and white, with a little room at both ends. What lies past them is held at
-black or white at the end, after the adjustments.
+Per channel, `lo` is the value 0.5 % of the frame lies below. Then
+`w = 0.02 + (e - lo) / (hi - lo) * 0.96`: black and white points land just inside black
+and white, with a little room at both ends. What lies past them is held at black or
+white at the end, after the adjustments.
+
+The white points `hi` are found in two steps:
+
+1. **Sure highlights.** Per channel, `sure` is the value 1 % of the frame lies above:
+   bright tones there are many of, not dust.
+2. **Widened alike.** Every channel's span from `lo` to `sure` is widened by the same
+   share `k`: `hi = sure + k * (sure - lo)`. `k` is the largest one that takes a channel
+   to `top`, the value 0.001 % of the frame lies above in it, and never less than 0.
+
+So the sure highlights come out the same in the three channels, and the brightest tone
+of the frame just reaches white in the channel that needs the most room. Measured
+channel by channel instead, a highlight bright in one channel alone (a speck of dust
+denser in one dye layer, a scratch, a coloured light) would set that channel's white
+point alone and tint the highlights and the mid-tones.
 
 This removes the colour cast left at both ends, whatever is left of the mask and whatever
 the scene's light.
@@ -237,8 +262,12 @@ They are measured:
   not grain. The app shows that copy, so what is saved is what was shown. The layers are
   measured on the same copy.
 - **With almost no highlight clipping.** Dust is opaque, so white and small in the
-  positive; 0.001 % gets past it only on a clean frame. On a dusty one the white point
-  lands on the dust and the picture comes out dark: clip more highlights.
+  positive; 0.001 % gets past it only on a clean frame. On a dusty one the white points
+  land on the dust and the picture comes out dark, though not tinted: clip more
+  highlights, or pick the white point.
+
+A point picked on the picture replaces the measured one in each channel: what lies under
+it is the black or the white of that channel.
 
 A black or white point forces that tone neutral. On a sunset or under a forest canopy,
 where nothing was neutral, that removes a colour the scene had.
@@ -280,9 +309,9 @@ channels equal; the adjustments after them keep a grey grey.
 Saturation makes up for the missing camera colour profile, which leaves colours less
 saturated than they were.
 
-In the app, adjustments, rotation and the frames of their own are per negative and
-forgotten on quit, like the list. The base, the shared frame, the layers and the clipping
-serve the whole list.
+In the app, adjustments, the black and white points picked, rotation and the frames of
+their own are per negative and forgotten on quit, like the list. The base, the shared
+frame, the layers and the clipping serve the whole list.
 
 ## What goes wrong, and what happens then
 
@@ -294,9 +323,10 @@ serve the whole list.
 | The base reads under a sixteenth of the sensor's ceiling | Converted anyway, with a warning: shoot with more exposure, the densest parts will be noisy |
 | The film holder in the frame area | Left out of the levels, with a warning: draw the frame |
 | A thin or flat negative | The measured points of a channel are never closer than 0.05, and the app says so; the layers are left at 1 |
-| One colour fills the frame | The levels over-correct, and the layers measured on it are wrong: give `--black`, `--white` and `--layers` taken from a neutral frame of the same roll, or keep that frame's layers for every negative |
+| One colour fills the frame | The levels over-correct, and the layers measured on it are wrong: pick the black and white points, or give `--black`, `--white` and `--layers` taken from a neutral frame of the same roll, or keep that frame's layers for every negative |
 | A grey picked on bare film | Refused: it says nothing of the layers |
-| Dust and scratches | Left out by the clipping, as long as they cover less than it |
+| A black point picked no darker than white, or a white point no brighter than black, in a channel | Refused, and the channel named |
+| Dust and scratches | Left out by the clipping, as long as they cover less than it; one bright in a single channel widens all three white points alike, so it darkens the picture a little but casts no colour |
 
 ## Not done
 
@@ -319,6 +349,8 @@ layers are settings.
   and a colour film whose three layers have different contrasts both come out grey at
   every step, the same negative shot two stops darker gives the same positive, its
   densest steps stay apart, the layers are measured or solved from greys, the levels come
-  from the frame, and dust and the holder don't move them.
+  from the frame, dust and the holder don't move them, a speck bright in one channel
+  leaves the wedge grey, and points picked on it come out black and white in every
+  channel.
 - On real film: convert a shot of a grey card or step wedge, and check it is grey with
   every step told apart.

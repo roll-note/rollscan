@@ -16,10 +16,10 @@ use gpui_kit::*;
 use super::curves::{self, Channel, STRAIGHT};
 use super::histogram::{self, share};
 use super::picture::key_square;
-use super::room::Slider;
+use super::room::{Pick, Slider};
 use super::{
-    AdjustWidgets, CONTEXT, ConvertView, Kind, SaveShown, Tab, ToggleConverted, adjusted_of,
-    short_path,
+    AdjustWidgets, CONTEXT, ConvertView, Kind, PickBlack, PickWhite, SaveShown, Tab,
+    ToggleConverted, adjusted_of, short_path,
 };
 use crate::app::tips::Tip as _;
 
@@ -384,13 +384,16 @@ impl ConvertView {
                 String::new()
             }
         };
-        let tone_note = count(adjusted.changed(&Slider::TONE));
+        let tone_note = count(adjusted.changed(&Slider::TONE) + adjusted.points_picked());
         let colour_note =
             count(adjusted.changed(&Slider::COLOUR) + usize::from(adjusted.black_and_white));
         let curves_note = count(adjusted.curves_changed());
         let tone = v_flex()
             .gap_3()
-            .children(Slider::TONE.map(|s| self.adjust_row(s, locked, false, cx)));
+            .children(Slider::TONE.map(|s| self.adjust_row(s, locked, false, cx)))
+            .child(sub("Picked on the picture", cx))
+            .child(self.point_row(false, locked, cx))
+            .child(self.point_row(true, locked, cx));
         let grey = adjusted.black_and_white;
         let colour = v_flex()
             .gap_3()
@@ -451,8 +454,8 @@ impl ConvertView {
                     .gap_1p5()
                     .child(row("m-base", "Film base", "The bare film as the sensor read it, red, green and blue", numbers(&r.base, 3)))
                     .child(row("m-wb", "White balance", "What each channel is multiplied by so that the film base comes out grey, green kept as it is", numbers(&r.wb, 2)))
-                    .child(row("m-black", "Black at", "Where black is set in each channel, from the shadows clipped", numbers(&r.levels.lo, 2)))
-                    .child(row("m-white", "White at", "Where white is set in each channel, from the highlights clipped", numbers(&r.levels.hi, 2)))
+                    .child(row("m-black", "Black at", "Where black is set in each channel: from the shadows clipped, or picked on the picture", numbers(&r.levels.lo, 2)))
+                    .child(row("m-white", "White at", "Where white is set in each channel: widened alike from each one's sure highlights until one reaches the highlights clipped, or picked on the picture", numbers(&r.levels.hi, 2)))
                     .child(row(
                         "m-layers",
                         "Layers",
@@ -469,7 +472,7 @@ impl ConvertView {
             .child(self.fold(
                 "tone",
                 "Tone",
-                "Type a value or drag, from -100 to 100: 0 changes nothing. A double click on a slider, or the arrow beside it, puts it back.",
+                "Type a value or drag, from -100 to 100: 0 changes nothing. A double click on a slider, or the arrow beside it, puts it back. The black and white points can also be picked on the picture, each channel its own.",
                 tone_note,
                 tone,
                 cx,
@@ -504,6 +507,93 @@ impl ConvertView {
     fn histogram_shown(&self) -> Option<histogram::Histogram> {
         let made = self.made.as_ref()?;
         (Some(made.id) == self.room.current).then(|| made.histogram.clone())
+    }
+
+    /// The black (`white` false) or the white point: measured or picked, the picker, and
+    /// the button that measures it again.
+    fn point_row(
+        &self,
+        white: bool,
+        locked: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let theme = cx.theme().colors;
+        let adjusted = adjusted_of(&self.room);
+        let picked = if white {
+            adjusted.white_point.is_some()
+        } else {
+            adjusted.black_point.is_some()
+        };
+        let (id, name, pick, icon, tip) = if white {
+            (
+                "point-white",
+                "White",
+                Pick::White,
+                IconName::Sun,
+                "Pick the white point: then click on the brightest part of the picture, which should be white. Each channel's white point is set from it, so it comes out neutral.",
+            )
+        } else {
+            (
+                "point-black",
+                "Black",
+                Pick::Black,
+                IconName::Moon,
+                "Pick the black point: then click on the darkest part of the picture, which should be black. Each channel's black point is set from it, so it comes out neutral.",
+            )
+        };
+        let picker = Button::new((id, 0usize))
+            .ghost()
+            .xsmall()
+            .icon(icon)
+            .selected(self.room.picking == Some(pick))
+            .disabled(locked)
+            .accessibility_label(format!("Pick the {} point", name.to_lowercase()));
+        let picker = if white {
+            picker.tip_keys(tip, &PickWhite, CONTEXT)
+        } else {
+            picker.tip_keys(tip, &PickBlack, CONTEXT)
+        };
+        h_flex()
+            .gap_3()
+            .child(
+                div()
+                    .w(px(84.))
+                    .flex_none()
+                    .text_sm()
+                    .when(picked, |l| l.font_weight(FontWeight::SEMIBOLD))
+                    .when(locked, |l| l.text_color(theme.muted_foreground))
+                    .child(SelectableText::new((id, 1usize), name)),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_sm()
+                    .text_color(theme.muted_foreground)
+                    .child(SelectableText::new(
+                        (id, 2usize),
+                        if picked {
+                            "picked, each channel its own"
+                        } else {
+                            "measured on the frame"
+                        },
+                    )),
+            )
+            .child(picker.on_click(
+                cx.listener(move |this, _, window, cx| this.start_pick(pick, window, cx)),
+            ))
+            .child(
+                Button::new((id, 3usize))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Undo2)
+                    .disabled(locked || !picked)
+                    .accessibility_label(format!("Measure the {} point again", name.to_lowercase()))
+                    .tip("Back to the point measured on the frame")
+                    .on_click(
+                        cx.listener(move |this, _, window, cx| this.clear_point(white, window, cx)),
+                    ),
+            )
     }
 
     /// An adjustment: its name, slider, field, and the button that puts it back.

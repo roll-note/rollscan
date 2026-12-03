@@ -19,6 +19,15 @@ pub enum Tool {
     Greys,
 }
 
+/// What the next click on the picture picks on a positive: a grey for the mid-tones, or
+/// the black or the white point of each channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pick {
+    Grey,
+    Black,
+    White,
+}
+
 /// The film's base: drawn on the negative `from` (gone from the list: None), measured as
 /// `rgb` once it was.
 #[derive(Clone, Debug, PartialEq)]
@@ -165,12 +174,15 @@ impl Slider {
 }
 
 /// What is changed on a negative's positive: the sliders from -100 to 100, black and
-/// white, the curves (empty: straight).
+/// white, the curves (empty: straight), and the black and white points picked on it, as
+/// colours of the negative (none: measured).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Adjusted {
     values: [i32; 12],
     pub black_and_white: bool,
     pub curves: [Vec<[f32; 2]>; 4],
+    pub black_point: Option<[f32; 3]>,
+    pub white_point: Option<[f32; 3]>,
 }
 
 impl Adjusted {
@@ -203,6 +215,11 @@ impl Adjusted {
     /// How many of `sliders` are changed.
     pub fn changed(&self, sliders: &[Slider]) -> usize {
         sliders.iter().filter(|&&s| self.get(s) != 0).count()
+    }
+
+    /// How many of the black and the white points are picked.
+    pub fn points_picked(&self) -> usize {
+        usize::from(self.black_point.is_some()) + usize::from(self.white_point.is_some())
     }
 
     /// How many curves are changed.
@@ -337,8 +354,8 @@ pub struct Room {
     /// Set for every negative; None to measure them on each.
     pub layers: Option<Layers>,
     pub greys: Option<Greys>,
-    /// The next click on the picture picks a grey for the mid-tones.
-    pub picking: bool,
+    /// What the next click on the picture picks, when not drawing.
+    pub picking: Option<Pick>,
     pub tool: Tool,
     /// Shown as positives: the others as shot.
     pub converted: HashSet<u64>,
@@ -375,7 +392,7 @@ impl Default for Room {
             frames: HashMap::new(),
             layers: None,
             greys: None,
-            picking: false,
+            picking: None,
             tool: Tool::Hand,
             converted: HashSet::new(),
             selected: HashSet::new(),
@@ -437,14 +454,15 @@ impl Room {
         self.crop_view && self.current.and_then(|id| self.frame_of(id)).is_some()
     }
 
-    /// The Move tool, and no grey being picked.
+    /// The Move tool, and nothing being picked.
     pub fn hand_tool(&self) -> bool {
-        self.tool == Tool::Hand && !self.picking
+        self.tool == Tool::Hand && self.picking.is_none()
     }
 
     /// How a negative is to be converted: the base is measured where it was drawn, and
     /// given as numbers to the other negatives.
     pub fn recipe_for(&self, id: u64) -> Recipe {
+        let adjusted = self.adjust.get(&id);
         let mut recipe = Recipe {
             clip_shadows: Some(self.clip_shadows.clamp(0.0, 10.0)),
             clip_highlights: Some(self.clip_highlights.clamp(0.0, 1.0)),
@@ -452,11 +470,9 @@ impl Room {
             frame: self.frame_of(id),
             layers: self.layers.as_ref().map(|l| l.rgb),
             rotate: self.turns_of(id),
-            adjust: self
-                .adjust
-                .get(&id)
-                .map(Adjusted::to_adjust)
-                .unwrap_or_default(),
+            black: adjusted.and_then(|a| a.black_point),
+            white: adjusted.and_then(|a| a.white_point),
+            adjust: adjusted.map(Adjusted::to_adjust).unwrap_or_default(),
             ..Recipe::default()
         };
         match &self.base {
@@ -821,7 +837,16 @@ impl Room {
                 .collect::<Vec<_>>()
         };
         match part {
-            CopyPart::Tone => sliders(&Slider::TONE).join(", "),
+            CopyPart::Tone => {
+                let mut said = sliders(&Slider::TONE);
+                if mine.black_point.is_some() {
+                    said.push("black point picked".into());
+                }
+                if mine.white_point.is_some() {
+                    said.push("white point picked".into());
+                }
+                said.join(", ")
+            }
             CopyPart::Colour => {
                 let mut said = Vec::new();
                 if mine.black_and_white {
@@ -874,6 +899,9 @@ impl Room {
                         for s in Slider::TONE {
                             theirs.set(s, mine.get(s));
                         }
+                        // colours of the negative: the same black and white on the same film
+                        theirs.black_point = mine.black_point;
+                        theirs.white_point = mine.white_point;
                     }
                     CopyPart::Colour => {
                         theirs.black_and_white = mine.black_and_white;
@@ -1071,6 +1099,27 @@ mod tests {
         assert_eq!(room.turns_of(2), 1);
         assert_eq!(room.frame_of(2), None, "the negative copied from had none");
         assert!(room.copy_targets(true).is_empty());
+    }
+
+    #[test]
+    fn points_picked_go_into_the_recipe_and_are_copied_with_the_tone() {
+        let mut room = room(2);
+        let mine = Adjusted {
+            black_point: Some([0.5, 0.3, 0.2]),
+            ..Adjusted::default()
+        };
+        room.set_adjusted(1, mine);
+        assert!(room.adjusted_of(1), "a point picked is an adjustment");
+        assert_eq!(room.adjusted(1).points_picked(), 1);
+        let recipe = room.recipe_for(1);
+        assert_eq!((recipe.black, recipe.white), (Some([0.5, 0.3, 0.2]), None));
+        assert_eq!(room.copy_value(CopyPart::Tone, 1), "black point picked");
+        room.copy(1, &[CopyPart::Tone], &[2]);
+        assert_eq!(room.recipe_for(2).black, Some([0.5, 0.3, 0.2]));
+        // colour alone copied: the points stay theirs
+        room.set_adjusted(2, Adjusted::default());
+        room.copy(1, &[CopyPart::Colour], &[2]);
+        assert_eq!(room.recipe_for(2).black, None);
     }
 
     #[test]

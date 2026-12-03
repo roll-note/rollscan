@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::negative::{self, Area, Linear, Options, Positive, Report};
+use crate::negative::{self, Area, Linear, Options, Point, Positive, Report};
 use crate::operations::Rgb;
 use crate::{Error, Result};
 
@@ -30,6 +30,10 @@ pub struct Recipe {
     /// Quarter turns clockwise of the saved file, after the crop. The window turns what
     /// it shows itself, so the preview is never turned.
     pub rotate: u8,
+    /// Colours of the negative, as the sensor read them, picked as its black and its
+    /// white point: each channel's own. Measured when not given.
+    pub black: Option<[f32; 3]>,
+    pub white: Option<[f32; 3]>,
     /// What is changed on this negative's positive.
     pub adjust: negative::Adjust,
 }
@@ -48,8 +52,9 @@ impl Recipe {
             clip_shadows: self.clip_shadows.unwrap_or(defaults.clip_shadows),
             clip_highlights: self.clip_highlights.unwrap_or(defaults.clip_highlights),
             shrink,
+            black: self.black.map(Point::OnNegative),
+            white: self.white.map(Point::OnNegative),
             adjust: self.adjust.clone(),
-            ..defaults
         }
     }
 }
@@ -207,6 +212,21 @@ impl Darkroom {
         let (small, scale) = self.small(id)?;
         let options = recipe.options(scale, 1, &small);
         negative::neutral(&small, &options, shrink_area(area, scale, &small))
+    }
+
+    /// The colour of an area of this negative, as the sensor read it, to be its black
+    /// point (`white` false) or its white point with the rest of the recipe. Refused when
+    /// it would not leave black below white in every channel.
+    pub fn point_at(
+        &self,
+        id: u64,
+        recipe: &Recipe,
+        area: [usize; 4],
+        white: bool,
+    ) -> Result<[f32; 3]> {
+        let (small, scale) = self.small(id)?;
+        let options = recipe.options(scale, 1, &small);
+        negative::picked_point(&small, &options, shrink_area(area, scale, &small), white)
     }
 
     /// The whole RAW file converted with `recipe`, cropped and turned as it is saved.
