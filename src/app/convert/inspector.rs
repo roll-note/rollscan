@@ -19,7 +19,7 @@ use super::picture::key_square;
 use super::room::{Pick, Slider};
 use super::{
     AdjustWidgets, CONTEXT, ConvertSelected, ConvertView, Kind, PickBlack, PickWhite, SaveShown,
-    Tab, ToggleConverted, adjusted_of, short_path,
+    Tab, ToggleConverted, adjusted_of,
 };
 use crate::app::tips::Tip as _;
 
@@ -125,10 +125,10 @@ impl ConvertView {
             .label(counted("Save"))
             .disabled(none);
         let save = if n > 0 {
-            save.tip("Save a 16-bit TIFF of each negative selected, converted on the screen or not")
+            save.tip("Save each negative selected, converted on the screen or not: you choose the folder and the file type")
         } else {
             save.tip_keys(
-                "Save a 16-bit TIFF of the negative shown, converted on the screen or not",
+                "Save the negative shown, converted on the screen or not: you choose the folder and the file type",
                 &SaveShown,
                 CONTEXT,
             )
@@ -171,7 +171,7 @@ impl ConvertView {
                             .on_click(cx.listener(|this, _, window, cx| this.open_copy(window, cx))),
                     )
                     .child(save.on_click(cx.listener(|this, _, window, cx| {
-                        this.confirm_save(this.chosen(), window, cx)
+                        this.open_save(this.chosen(), window, cx)
                     })))
                     .when(sends, |row| {
                         row.child(
@@ -833,7 +833,6 @@ impl ConvertView {
     /// What serves every negative in the list.
     fn render_roll(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme().colors;
-        let mono = cx.theme().mono_font_family.clone();
         let room = &self.room;
         let current_frame = room.current.and_then(|id| room.frame_of(id));
         let own_frame = room.current.is_some_and(|id| room.frames.contains_key(&id));
@@ -1039,48 +1038,20 @@ impl ConvertView {
                 false,
             ));
 
-        let out_dir = self.out_dir(cx);
         let saving = v_flex()
-            .gap_3()
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(
-                        div()
-                            .id("positives-path")
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_sm()
-                            .font_family(mono)
-                            .tip(out_dir.clone())
-                            .child(SelectableText::new("path", short_path(&out_dir))),
-                    )
-                    .child(
-                        Button::new("positives-browse")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Folder)
-                            .accessibility_label("Change the folder")
-                            .tip("Choose another folder, for the scans and the positives")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.pick_folder(window, cx)),
-                            ),
-                    ),
-            )
-            .child(
-                v_flex()
-                    .id("convert-log")
-                    .max_h(px(200.))
-                    .overflow_y_scroll()
-                    .gap_1p5()
-                    .children(self.save_log.iter().enumerate().map(|(i, line)| {
-                        div()
-                            .text_xs()
-                            .text_color(theme.muted_foreground)
-                            .child(SelectableText::new(("save-log", i), line.clone()))
-                    })),
-            );
+            .id("convert-log")
+            .max_h(px(200.))
+            .overflow_y_scroll()
+            .gap_1p5()
+            .when(self.save_log.is_empty(), |log| {
+                log.child(muted("save-log-empty", "Nothing saved or sent yet.", cx))
+            })
+            .children(self.save_log.iter().enumerate().map(|(i, line)| {
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(SelectableText::new(("save-log", i), line.clone()))
+            }));
 
         let layers_note = if room.layers.is_some() {
             "for all"
@@ -1119,8 +1090,8 @@ impl ConvertView {
             ))
             .child(self.fold(
                 "saving",
-                "Saved in",
-                "16-bit TIFF files named after the RAW file (DSCF0012_positive.tif), in the same folder as the scans. Saving again replaces the file.",
+                "Saved",
+                "What was saved and where, and what was sent to RollNote. Save asks for the folder and the file type.",
                 String::new(),
                 saving,
                 cx,

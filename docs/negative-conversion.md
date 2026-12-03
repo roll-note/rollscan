@@ -1,7 +1,7 @@
 # Turning a negative into a positive
 
 The app turns the RAW file of a frame shot on the scanner into a positive, saved as a
-16-bit TIFF. Colour or black-and-white; no camera or Arduino needed.
+TIFF (16 or 8 bits) or a JPEG. Colour or black-and-white; no camera or Arduino needed.
 
 ## In the app
 
@@ -116,9 +116,16 @@ serves every one). Point at any control for a moment to see what it does and its
    each shown with its value; a part with nothing set puts theirs back to none. Then pick
    the negatives selected, or every other one. What was ticked is kept for next time.
 9. **Save** (or `S`) the negative shown, or, with negatives selected, **Save N** saves
-   them all, converted on the screen or not. Files go to the scans' folder, named after
-   the RAW file: `DSCF0012_positive.tif`. The app asks first, saying where they go and
-   how many files of the same name there are replaced.
+   them all, converted on the screen or not. A dialog asks first:
+   - **Folder**: the scans' folder at first; **Choose…** picks another. The scans' own
+     folder, set in Scan, stays as it is.
+   - **File type**: **TIFF, 16 bits** keeps every tone, to edit further; **TIFF, 8 bits**
+     is half the size; **JPEG** is small, to share, at the **Quality** set with its
+     slider (1 to 100, 90 at first).
+
+   Files are named after the RAW file: `DSCF0012_positive.tif`, or `.jpg`. The dialog
+   says when files of those names are already there, which saving replaces. The folder,
+   the type and the quality are kept for next time.
 
 Under **This negative**, the warnings say when a channel was clipped in the scan, a scan
 was shot far too dark, a negative is thin, or film holder shows inside the frame area.

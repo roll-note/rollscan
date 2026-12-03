@@ -927,6 +927,31 @@ pub fn srgb(light: f32) -> f32 {
     }
 }
 
+/// How a positive is written to a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileType {
+    /// TIFF, 16 bits a channel: every tone the conversion made, to edit further.
+    Tiff16,
+    /// TIFF, 8 bits a channel: half the size, as many tones as a screen shows.
+    Tiff8,
+    /// JPEG, at a quality from 1 to 100: small, to share.
+    Jpeg(u8),
+}
+
+impl FileType {
+    pub fn extension(self) -> &'static str {
+        match self {
+            FileType::Tiff16 | FileType::Tiff8 => "tif",
+            FileType::Jpeg(_) => "jpg",
+        }
+    }
+}
+
+/// A 16-bit value on 8 bits, rounded.
+fn to_8_bits(v: u16) -> u8 {
+    ((v as u32 * 255 + 32767) / 65535) as u8
+}
+
 /// A positive picture, sRGB, 16 bits a channel, rows top to bottom.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Positive {
@@ -939,18 +964,26 @@ pub struct Positive {
 }
 
 impl Positive {
-    /// As an uncompressed TIFF, which every editor opens, written to `out` as it is made:
-    /// red, green and blue, or a single grey channel for a black and white picture.
-    pub fn write_tiff(&self, out: &mut impl Write) -> std::io::Result<()> {
+    /// As an uncompressed TIFF of `bits` (8 or 16) a channel, which every editor opens,
+    /// written to `out` as it is made: red, green and blue, or a single grey channel for a
+    /// black and white picture.
+    pub fn write_tiff(&self, out: &mut impl Write, bits: u16) -> std::io::Result<()> {
+        debug_assert!(bits == 8 || bits == 16);
         let samples: u32 = if self.grey { 1 } else { 3 };
-        let data_len = (self.w * self.h) as u32 * samples * 2;
+        let data_len = (self.w * self.h) as u32 * samples * (bits as u32 / 8);
+        // what follows the data starts on an even offset, as TIFF asks
+        let pad = data_len % 2;
         // bits per sample: one short fits in its entry, three go after the data
         let after_data: u32 = if self.grey { 0 } else { 6 };
-        let bits = if self.grey { 16 } else { 8 + data_len };
+        let bits_at = if self.grey {
+            bits as u32
+        } else {
+            8 + data_len + pad
+        };
         let mut entries: Vec<(u16, u16, u32, u32)> = vec![
             (256, 4, 1, self.w as u32),                 // width
             (257, 4, 1, self.h as u32),                 // height
-            (258, 3, samples, bits),                    // bits per sample
+            (258, 3, samples, bits_at),                 // bits per sample
             (259, 3, 1, 1),                             // no compression
             (262, 3, 1, if self.grey { 1 } else { 2 }), // black is zero, or RGB
             (273, 4, 1, 8),                             // the data starts after the header
@@ -962,7 +995,7 @@ impl Positive {
         if !self.grey {
             entries.push((40961, 3, 1, 1)); // sRGB
         }
-        let ifd_at = 8 + data_len + after_data;
+        let ifd_at = 8 + data_len + pad + after_data;
         out.write_all(b"II")?;
         out.write_all(&42u16.to_le_bytes())?;
         out.write_all(&ifd_at.to_le_bytes())?;
@@ -972,14 +1005,21 @@ impl Positive {
         let step = if self.grey { 3 } else { 1 };
         for chunk in self.px.chunks(3 << 16) {
             bytes.clear();
-            for v in chunk.iter().step_by(step) {
-                bytes.extend_from_slice(&v.to_le_bytes());
+            for &v in chunk.iter().step_by(step) {
+                if bits == 16 {
+                    bytes.extend_from_slice(&v.to_le_bytes());
+                } else {
+                    bytes.push(to_8_bits(v));
+                }
             }
             out.write_all(&bytes)?;
         }
+        if pad == 1 {
+            out.write_all(&[0])?;
+        }
         if !self.grey {
             for _ in 0..3 {
-                out.write_all(&16u16.to_le_bytes())?;
+                out.write_all(&bits.to_le_bytes())?;
             }
         }
         out.write_all(&(entries.len() as u16).to_le_bytes())?;
@@ -997,9 +1037,42 @@ impl Positive {
         out.write_all(&0u32.to_le_bytes())
     }
 
-    pub fn save(&self, path: &Path) -> Result<()> {
+    /// As a JPEG at `quality` (1 to 100), 8 bits a channel: grey for a black and white
+    /// picture. JPEG holds 65,535 pixels a side at most.
+    pub fn write_jpeg(&self, out: &mut impl Write, quality: u8) -> Result<()> {
+        let side = |n: usize| {
+            u16::try_from(n).map_err(|_| {
+                Error::Invalid(format!(
+                    "the picture is {} × {} pixels: a JPEG holds 65,535 a side at most, save a TIFF",
+                    self.w, self.h
+                ))
+            })
+        };
+        let (w, h) = (side(self.w)?, side(self.h)?);
+        let step = if self.grey { 3 } else { 1 };
+        let px: Vec<u8> = self
+            .px
+            .iter()
+            .step_by(step)
+            .map(|&v| to_8_bits(v))
+            .collect();
+        let colour = if self.grey {
+            jpeg_encoder::ColorType::Luma
+        } else {
+            jpeg_encoder::ColorType::Rgb
+        };
+        jpeg_encoder::Encoder::new(out, quality.clamp(1, 100))
+            .encode(&px, w, h, colour)
+            .map_err(|e| Error::Invalid(format!("couldn't make the JPEG: {e}")))
+    }
+
+    pub fn save(&self, path: &Path, kind: FileType) -> Result<()> {
         let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
-        self.write_tiff(&mut file)?;
+        match kind {
+            FileType::Tiff16 => self.write_tiff(&mut file, 16)?,
+            FileType::Tiff8 => self.write_tiff(&mut file, 8)?,
+            FileType::Jpeg(quality) => self.write_jpeg(&mut file, quality)?,
+        }
         Ok(file.flush()?)
     }
 
@@ -2270,7 +2343,7 @@ mod tests {
             grey: false,
         };
         let mut tiff = Vec::new();
-        positive.write_tiff(&mut tiff).unwrap();
+        positive.write_tiff(&mut tiff, 16).unwrap();
         assert_eq!(&tiff[..4], b"II\x2a\x00");
         assert_eq!(
             &tiff[8..20],
@@ -2292,7 +2365,7 @@ mod tests {
             grey: true,
         };
         let mut tiff = Vec::new();
-        positive.write_tiff(&mut tiff).unwrap();
+        positive.write_tiff(&mut tiff, 16).unwrap();
         assert_eq!(&tiff[..4], b"II\x2a\x00");
         assert_eq!(&tiff[8..12], &[7, 0, 0x34, 0x12]);
         let ifd = u32::from_le_bytes(tiff[4..8].try_into().unwrap()) as usize;
@@ -2309,5 +2382,55 @@ mod tests {
         assert_eq!(tag(262), Some(1), "black is zero");
         assert_eq!(tag(277), Some(1), "one sample per pixel");
         assert_eq!(tag(279), Some(4), "the strip's length");
+    }
+
+    #[test]
+    fn an_8_bit_tiff_rounds_each_value_and_keeps_what_follows_on_an_even_offset() {
+        // 1 × 1 RGB on 8 bits: 3 bytes of data, odd, so one byte pads it
+        let positive = Positive {
+            w: 1,
+            h: 1,
+            px: vec![0, 0x8080, 0xFFFF],
+            grey: false,
+        };
+        let mut tiff = Vec::new();
+        positive.write_tiff(&mut tiff, 8).unwrap();
+        assert_eq!(&tiff[8..11], &[0, 0x80, 0xFF]);
+        assert_eq!(
+            &tiff[12..18],
+            &[8, 0, 8, 0, 8, 0],
+            "bits per sample after the pad"
+        );
+        let ifd = u32::from_le_bytes(tiff[4..8].try_into().unwrap()) as usize;
+        assert_eq!(ifd, 18);
+        let entries = u16::from_le_bytes([tiff[ifd], tiff[ifd + 1]]) as usize;
+        let entry = |wanted: u16| {
+            (0..entries)
+                .map(|i| &tiff[ifd + 2 + i * 12..ifd + 14 + i * 12])
+                .find(|e| u16::from_le_bytes([e[0], e[1]]) == wanted)
+                .map(|e| u32::from_le_bytes([e[8], e[9], e[10], e[11]]))
+        };
+        assert_eq!(entry(258), Some(12), "where the bits per sample are");
+        assert_eq!(entry(279), Some(3), "the strip's length");
+    }
+
+    #[test]
+    fn a_jpeg_keeps_the_picture_and_its_size() {
+        let (w, h) = (16, 8);
+        let positive = Positive {
+            w,
+            h,
+            px: (0..w * h).flat_map(|_| [0x8000u16; 3]).collect(),
+            grey: true,
+        };
+        let mut jpeg = Vec::new();
+        positive.write_jpeg(&mut jpeg, 95).unwrap();
+        let luma = crate::image::jpeg_luma(&jpeg, None).unwrap();
+        assert_eq!((luma.w, luma.h), (w, h));
+        assert!(
+            luma.px.iter().all(|&v| v.abs_diff(128) <= 1),
+            "{:?}",
+            luma.px
+        );
     }
 }

@@ -9,6 +9,7 @@ mod histogram;
 mod inspector;
 mod picture;
 mod room;
+mod save;
 mod strip;
 
 use std::collections::HashMap;
@@ -35,8 +36,8 @@ use super::picture::Zoom;
 use super::pixels::{self, Picture};
 use super::prefs;
 use super::status::Status;
-use crate::darkroom::{Added, positive_path};
-use crate::negative::Report;
+use crate::darkroom::Added;
+use crate::negative::{FileType, Report};
 use crate::operations::Rgb;
 use crate::rollnote::{self, ApiError};
 use crate::session::Refused;
@@ -569,54 +570,7 @@ impl ConvertView {
         .detach();
     }
 
-    /// Another folder for the scans and the positives, picked in the system's picker.
-    fn pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Use this folder".into()),
-        });
-        let status = self.status.clone();
-        let backend = self.backend.clone();
-        cx.spawn_in(window, async move |_, cx| {
-            let folder = match picked.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(e)) => {
-                    let _ = cx.update(|window, cx| {
-                        alert::error(format!("Can't open the folder picker: {e}"), window, cx)
-                    });
-                    None
-                }
-            };
-            let Some(folder) = folder else {
-                return;
-            };
-            let Ok(set) = cx.update(|_, cx| {
-                backend.run(cx, move |backend| {
-                    let mut changes = serde_json::Map::new();
-                    changes.insert(
-                        "out_dir".into(),
-                        Value::String(folder.to_string_lossy().into_owned()),
-                    );
-                    backend.session.update_settings(changes)
-                })
-            }) else {
-                return;
-            };
-            let done = set.await;
-            let _ = cx.update(|window, cx| {
-                if let Err(e) = done {
-                    alert::error(e, window, cx);
-                }
-                status.update(cx, |status, cx| status.reload(cx));
-            });
-        })
-        .detach();
-    }
-
-    /// Where the positives are saved: the scans' folder.
+    /// The scans' folder: where the positives go until another is picked to save them.
     fn out_dir(&self, cx: &App) -> String {
         self.status.read(cx).snap().settings.out_dir.clone()
     }
@@ -1213,15 +1167,21 @@ impl ConvertView {
             .update(cx, |shape, cx| shape.set_selected_index(free, window, cx));
     }
 
-    /// Saves a 16-bit TIFF of each negative, one after the other, said in the log.
-    fn save(&mut self, ids: Vec<u64>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Saves each negative in `folder` as `kind`, one after the other, said in the log.
+    fn save(
+        &mut self,
+        ids: Vec<u64>,
+        folder: PathBuf,
+        kind: FileType,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.room.busy || ids.is_empty() {
             return;
         }
         self.room.busy = true;
         self.changed(window, cx);
-        let out_dir = self.out_dir(cx);
-        let folder = crate::settings::expand_user(&out_dir);
+        let shown_folder = short_path(&folder.to_string_lossy());
         let count = ids.len();
         cx.spawn_in(window, async move |this, cx| {
             let mut failed = 0;
@@ -1238,7 +1198,7 @@ impl ConvertView {
                     let recipe = this.room.recipe_for(id);
                     let given = recipe.clone();
                     let job = this.backend.run(cx, move |backend| {
-                        Ok(backend.darkroom.save(id, &given, &folder)?)
+                        Ok(backend.darkroom.save(id, &given, &folder, kind)?)
                     });
                     Some((name, recipe, job))
                 }) else {
@@ -1276,17 +1236,13 @@ impl ConvertView {
                 let saved = count - failed;
                 if failed > 0 {
                     this.say(
-                        format!("{failed} of {count} not saved: see Roll, Saved in."),
+                        format!("{failed} of {count} not saved: see All negatives, Saved."),
                         Say::Error,
                         cx,
                     );
                 } else {
                     this.say(
-                        format!(
-                            "{} saved in {}.",
-                            plural(saved, "positive"),
-                            short_path(&out_dir)
-                        ),
+                        format!("{} saved in {}.", plural(saved, "positive"), shown_folder),
                         Say::Info,
                         cx,
                     );
@@ -1299,53 +1255,8 @@ impl ConvertView {
 
     fn save_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.room.current {
-            self.confirm_save(vec![id], window, cx);
+            self.open_save(vec![id], window, cx);
         }
-    }
-
-    /// Asks before saving `ids`: how many, where, and how many files there are replaced.
-    pub(super) fn confirm_save(
-        &mut self,
-        ids: Vec<u64>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.room.busy || ids.is_empty() {
-            return;
-        }
-        let out_dir = self.out_dir(cx);
-        let folder = crate::settings::expand_user(&out_dir);
-        let names: Vec<&str> = ids
-            .iter()
-            .filter_map(|id| self.room.negative(*id))
-            .map(|n| n.name.as_str())
-            .collect();
-        let replaced = names
-            .iter()
-            .filter(|name| positive_path(&folder, name).exists())
-            .count();
-        let title: SharedString = match names.as_slice() {
-            [name] => format!("Save the positive of {name}?"),
-            _ => format!("Save {}?", plural(names.len(), "positive")),
-        }
-        .into();
-        let description: SharedString =
-            save_question(names.len(), replaced, &short_path(&out_dir)).into();
-        let view = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let view = view.clone();
-            let ids = ids.clone();
-            alert
-                .title(title.clone())
-                .description(description.clone())
-                .ok_text("Save")
-                .show_cancel(true)
-                .on_ok(move |_, window, cx| {
-                    let ids = ids.clone();
-                    let _ = view.update(cx, |this, cx| this.save(ids, window, cx));
-                    true
-                })
-        });
     }
 
     /// What the right panel's buttons act on: the negatives selected, or the one shown.
@@ -1884,7 +1795,7 @@ fn raw_stem(name: &str) -> String {
 fn sent_line(sent: usize, tried: usize, left_over: usize, name: &str) -> String {
     let mut line = format!("{sent} sent to {name}.");
     if sent < tried {
-        line += &format!(" {} not sent: see Roll, Saved in.", tried - sent);
+        line += &format!(" {} not sent: see All negatives, Saved.", tried - sent);
     }
     if left_over > 0 {
         line += &format!(
@@ -2073,52 +1984,16 @@ fn adjusted_of(room: &Room) -> Adjusted {
     room.current.map(|id| room.adjusted(id)).unwrap_or_default()
 }
 
-/// What saving `count` positives in `folder` does, `replaced` of them over files there.
-fn save_question(count: usize, replaced: usize, folder: &str) -> String {
-    let each = if count == 1 {
-        "It is saved"
-    } else {
-        "Each is saved"
-    };
-    let over = match replaced {
-        0 => String::new(),
-        1 if count == 1 => " The file of that name there is replaced.".to_string(),
-        1 => " A file of the same name there is replaced.".to_string(),
-        n => format!(" {n} files of the same names there are replaced."),
-    };
-    format!("{each} as a 16-bit TIFF in {folder}, as shown on the screen.{over}")
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{mismatch_question, save_question, sent_line, short_path, typed};
-
-    #[test]
-    fn the_save_question_says_where_and_what_is_replaced() {
-        assert_eq!(
-            save_question(1, 0, "~/Scans"),
-            "It is saved as a 16-bit TIFF in ~/Scans, as shown on the screen."
-        );
-        assert_eq!(
-            save_question(1, 1, "~/Scans"),
-            "It is saved as a 16-bit TIFF in ~/Scans, as shown on the screen. The file of that name there is replaced."
-        );
-        assert!(
-            save_question(5, 1, "~/Scans").ends_with("A file of the same name there is replaced.")
-        );
-        assert!(save_question(5, 3, "~/Scans").starts_with("Each is saved"));
-        assert!(
-            save_question(5, 3, "~/Scans")
-                .ends_with(" 3 files of the same names there are replaced.")
-        );
-    }
+    use super::{mismatch_question, sent_line, short_path, typed};
 
     #[test]
     fn send_to_rollnote_says_what_found_no_frame() {
         assert_eq!(sent_line(3, 3, 0, "Paris"), "3 sent to Paris.");
         assert_eq!(
             sent_line(1, 2, 4, "Paris"),
-            "1 sent to Paris. 1 not sent: see Roll, Saved in. 4 not sent: every frame of \
+            "1 sent to Paris. 1 not sent: see All negatives, Saved. 4 not sent: every frame of \
              Paris has a picture. Add frames in RollNote to send them."
         );
     }

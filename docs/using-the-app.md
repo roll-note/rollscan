@@ -314,12 +314,12 @@ negatives in a strip under it, the negative's adjustments on the right.*
 | Left of the picture | What a click on it does: **Move**, **Film base**, **Frame**, **Greys**; then **Pick a grey**, **Pick the black point**, **Pick the white point**, the two turns and the crop |
 | Over the picture | A bar of its own, never covering the picture: the frame's shape at its left while drawing frames, "As shot", the zoom and **Picture alone** at its right |
 | Bottom | The negatives, as thumbnails marked converted, adjusted or saved, and which are selected |
-| Right | **This negative**: as shot or positive, the histogram, the warnings and the adjustments. **All negatives**: what is drawn, the colour layers, the clipping, where the files go. Under both, **Copy**, **Save**, and, with negatives selected, **Convert N** |
+| Right | **This negative**: as shot or positive, the histogram, the warnings and the adjustments. **All negatives**: what is drawn, the colour layers, the clipping, and what was saved or sent. Under both, **Copy**, **Save**, and, with negatives selected, **Convert N** |
 
 Point at any control for a moment to see what it does and its key. The latest scan's
 negatives come in by themselves; add others with **+** or by dropping them on the
-window. Draw the base and the frame, press **Convert**, adjust, and save a 16-bit TIFF in
-the scans' folder. Details in
+window. Draw the base and the frame, press **Convert**, adjust, and **Save**: it asks for
+the folder and the file type, TIFF or JPEG. Details in
 [Turning a negative into a positive](negative-conversion.md#in-the-app).
 
 **Picture alone** (or `F`) puts the window full screen with only the picture and the bar
@@ -335,7 +335,7 @@ They go in file order (`roll_07` before `roll_14`) to the shoot's frames without
 picture; when there are fewer such frames than negatives, the last ones aren't sent. No
 frame is added and no picture replaced. When a negative would land on a frame of another
 number (`roll_14` on frame 1), the app says which and asks before sending. What was
-sent, and to which frame, shows under **Saved in**.
+sent, and to which frame, shows under **All negatives**, **Saved**.
 
 ---
 

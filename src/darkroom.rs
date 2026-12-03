@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::negative::{self, Area, Linear, Options, Point, Positive, Report};
+use crate::negative::{self, Area, FileType, Linear, Options, Point, Positive, Report};
 use crate::operations::Rgb;
 use crate::{Error, Result};
 
@@ -248,9 +248,9 @@ impl Darkroom {
         Ok((positive, report))
     }
 
-    /// Converts the whole RAW file and saves the positive in `folder`, named after the
-    /// file. A positive saved before under that name is replaced.
-    pub fn save(&self, id: u64, recipe: &Recipe, folder: &Path) -> Result<Saved> {
+    /// Converts the whole RAW file and saves the positive in `folder` as `kind`, named
+    /// after the file. A positive saved before under that name is replaced.
+    pub fn save(&self, id: u64, recipe: &Recipe, folder: &Path, kind: FileType) -> Result<Saved> {
         let name = {
             let negatives = self.negatives.lock().unwrap();
             negatives
@@ -262,8 +262,8 @@ impl Darkroom {
         };
         let (positive, report) = self.positive(id, recipe)?;
         std::fs::create_dir_all(folder)?;
-        let path = positive_path(folder, &name);
-        positive.save(&path)?;
+        let path = positive_path(folder, &name, kind);
+        positive.save(&path, kind)?;
         Ok(Saved {
             path,
             w: positive.w,
@@ -273,13 +273,14 @@ impl Darkroom {
     }
 }
 
-/// Where the positive of the RAW file `name` is saved in `folder`: named after the file.
-pub fn positive_path(folder: &Path, name: &str) -> PathBuf {
+/// Where the positive of the RAW file `name` is saved in `folder` as `kind`: named after
+/// the file.
+pub fn positive_path(folder: &Path, name: &str, kind: FileType) -> PathBuf {
     let stem = Path::new(name)
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("negative");
-    folder.join(format!("{stem}_positive.tif"))
+    folder.join(format!("{stem}_positive.{}", kind.extension()))
 }
 
 #[cfg(test)]
@@ -372,7 +373,9 @@ mod tests {
         let (room, dir) = darkroom("same");
         add(&room, &dir, "a.RAF");
         let (_, shown) = room.preview(1, &recipe()).unwrap();
-        let saved = room.save(1, &recipe(), &dir.join("out")).unwrap();
+        let saved = room
+            .save(1, &recipe(), &dir.join("out"), FileType::Tiff16)
+            .unwrap();
         for (a, b) in [
             (shown.levels.lo, saved.report.levels.lo),
             (shown.levels.hi, saved.report.levels.hi),
@@ -381,6 +384,21 @@ mod tests {
                 assert!((a[c] - b[c]).abs() < 0.01, "{c}: {a:?} shown, {b:?} saved");
             }
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_jpeg_is_saved_as_jpg_beside_the_tiff_of_the_same_negative() {
+        let (room, dir) = darkroom("jpeg");
+        add(&room, &dir, "a.RAF");
+        let out = dir.join("out");
+        let tiff = room.save(1, &recipe(), &out, FileType::Tiff8).unwrap();
+        let jpeg = room.save(1, &recipe(), &out, FileType::Jpeg(80)).unwrap();
+        assert_eq!(tiff.path, out.join("a_positive.tif"));
+        assert_eq!(jpeg.path, out.join("a_positive.jpg"));
+        let luma = crate::image::jpeg_luma(&std::fs::read(&jpeg.path).unwrap(), None).unwrap();
+        assert_eq!((luma.w, luma.h), (jpeg.w, jpeg.h));
+        assert!(tiff.path.exists(), "saving a JPEG leaves the TIFF");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -397,7 +415,9 @@ mod tests {
             ..recipe()
         };
         let weight = |recipe: &Recipe| {
-            let saved = room.save(1, recipe, &dir.join("out")).unwrap();
+            let saved = room
+                .save(1, recipe, &dir.join("out"), FileType::Tiff16)
+                .unwrap();
             let tiff = std::fs::read(saved.path).unwrap();
             tiff.iter().map(|&b| b as u64).sum::<u64>()
         };
@@ -461,7 +481,9 @@ mod tests {
             ..recipe()
         };
         let size = |recipe: &Recipe| {
-            let saved = room.save(1, recipe, &dir.join("out")).unwrap();
+            let saved = room
+                .save(1, recipe, &dir.join("out"), FileType::Tiff16)
+                .unwrap();
             std::fs::metadata(saved.path).unwrap().len()
         };
         let colour = size(&recipe(Adjust::default()));
@@ -489,7 +511,9 @@ mod tests {
         let added = room.add_path(&raw).unwrap();
         assert_eq!(added.name, "DSCF0003.RAF");
         assert!(room.preview(1, &recipe()).is_ok());
-        let saved = room.save(1, &recipe(), &dir.join("out")).unwrap();
+        let saved = room
+            .save(1, &recipe(), &dir.join("out"), FileType::Tiff16)
+            .unwrap();
         assert_eq!(saved.path, dir.join("out/DSCF0003_positive.tif"));
 
         assert!(room.add_path(&pictures).is_err(), "a folder is no RAW file");
@@ -517,7 +541,7 @@ mod tests {
         let (room, dir) = darkroom("save");
         add(&room, &dir, "DSCF0002.RAF");
         let out = dir.join("out");
-        let saved = room.save(1, &recipe(), &out).unwrap();
+        let saved = room.save(1, &recipe(), &out, FileType::Tiff16).unwrap();
         assert_eq!(saved.path, out.join("DSCF0002_positive.tif"));
         assert_eq!((saved.w, saved.h), (4000, 2000));
         let whole = std::fs::metadata(out.join("DSCF0002_positive.tif"))
@@ -529,7 +553,7 @@ mod tests {
             crop: true,
             ..recipe()
         };
-        let saved = room.save(1, &cropped, &out).unwrap();
+        let saved = room.save(1, &cropped, &out, FileType::Tiff16).unwrap();
         assert_eq!((saved.w, saved.h), (3600, 2000));
         // the same levels as in the small copy looked at, to about a bin
         let (_, seen) = room.preview(1, &recipe()).unwrap();
@@ -543,7 +567,7 @@ mod tests {
             rotate: 1,
             ..recipe()
         };
-        let saved = room.save(1, &turned, &out).unwrap();
+        let saved = room.save(1, &turned, &out, FileType::Tiff16).unwrap();
         assert_eq!((saved.w, saved.h), (2000, 3600));
         let _ = std::fs::remove_dir_all(&dir);
     }
