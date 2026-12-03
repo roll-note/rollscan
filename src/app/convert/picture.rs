@@ -15,6 +15,7 @@ use super::{
     CONTEXT, ConvertView, CropView, DrawBase, DrawFrame, DrawGreys, Drawing, Kind, MoveTool,
     PickBlack, PickGrey, PickWhite, Say, TurnLeft, TurnRight, ZoomIn, ZoomOut, ZoomReset,
 };
+use crate::app::alert;
 use crate::app::picture::MAX_ZOOM;
 use crate::app::tips::Tip as _;
 
@@ -413,6 +414,7 @@ impl ConvertView {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme().colors;
         let radius = cx.theme().radius;
+        let radius_lg = cx.theme().radius_lg;
         let negative = self.room.current_negative().cloned();
         let as_shot = self.drawn_picture().is_some_and(|(_, _, shot)| shot);
         let mut stage = div()
@@ -457,24 +459,28 @@ impl ConvertView {
                     ),
             );
         }
-        // the tools beside the picture keep the window's height for it; the zoom, the
-        // frame's shape and what the app says float over it
+        // the tools beside the picture keep the window's height for it; what the app says
+        // floats over its bottom, the place and look of the window's alerts
         if let Some((text, kind)) = self.said.clone() {
-            let (icon, colour) = match kind {
+            let (icon, edge) = match kind {
                 Say::Info => (
-                    Icon::new(IconName::Info).into_any_element(),
-                    theme.foreground,
+                    Icon::new(IconName::Info)
+                        .text_color(theme.info)
+                        .into_any_element(),
+                    theme.info,
                 ),
-                Say::Busy => (Spinner::new().small().into_any_element(), theme.foreground),
+                Say::Busy => (Spinner::new().small().into_any_element(), theme.border),
                 Say::Error => (
-                    Icon::new(IconName::CircleAlert).into_any_element(),
+                    Icon::new(IconName::CircleX)
+                        .text_color(theme.danger)
+                        .into_any_element(),
                     theme.danger,
                 ),
             };
             stage = stage.child(
                 h_flex()
                     .absolute()
-                    .bottom_3()
+                    .bottom_6()
                     .left_0()
                     .right_0()
                     .justify_center()
@@ -482,14 +488,15 @@ impl ConvertView {
                         h_flex()
                             .gap_3()
                             .px_4()
-                            .py_3()
-                            .max_w(px(640.))
-                            .rounded(radius)
-                            .border_1()
-                            .border_color(theme.border)
+                            .py_3p5()
+                            .w(px(alert::WIDTH))
+                            .max_w(relative(0.9))
+                            .rounded(radius_lg)
+                            .border_2()
+                            .border_color(edge)
                             .bg(theme.popover)
+                            .shadow_lg()
                             .text_sm()
-                            .text_color(colour)
                             .child(icon)
                             .child(SelectableText::new("said", text)),
                     ),

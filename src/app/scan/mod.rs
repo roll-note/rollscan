@@ -13,8 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use crate::app::alert;
 use gpui_kit::component::input::{InputEvent, InputState, NumberInputEvent, StepAction};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{SelectEvent, SelectItem, SelectState};
 use gpui_kit::component::{ActiveTheme as _, IndexPath, WindowExt as _, h_flex};
 use gpui_kit::*;
@@ -504,7 +504,7 @@ impl ScanView {
                 let answer = match done {
                     Ok(answer) => Some(answer),
                     Err(e) => {
-                        window.push_notification(Notification::error(e), cx);
+                        alert::error(e, window, cx);
                         None
                     }
                 };
@@ -700,10 +700,9 @@ impl ScanView {
                         this.save(json!({ "out_dir": folder }), window, cx);
                     }
                 }
-                Ok(Err(e)) => window.push_notification(
-                    Notification::error(format!(
-                        "Can't open the folder picker: {e}. Type the folder's path instead."
-                    )),
+                Ok(Err(e)) => alert::error(
+                    format!("Can't open the folder picker: {e}. Type the folder's path instead."),
+                    window,
                     cx,
                 ),
                 Ok(Ok(None)) | Err(_) => {} // put away without a folder

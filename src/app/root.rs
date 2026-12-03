@@ -2,10 +2,10 @@
 //! Quit), and the side of the app chosen under it.
 use std::net::TcpListener;
 
+use crate::app::alert;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{Select, SelectEvent, SelectState};
 use gpui_kit::component::tab::{Tab, TabBar};
 use gpui_kit::component::{
@@ -133,7 +133,7 @@ impl Rollscan {
         window.on_window_should_close(cx, move |window, cx| {
             let allowed = session.quit_allowed();
             if !allowed {
-                window.push_notification(Notification::warning("Stop the scan first"), cx);
+                alert::warning("Stop the scan first", window, cx);
             }
             allowed
         });
@@ -236,7 +236,7 @@ impl Rollscan {
             let done = task.await;
             let _ = cx.update(|window, cx| {
                 if let Err(e) = done {
-                    window.push_notification(Notification::error(e), cx);
+                    alert::error(e, window, cx);
                 }
                 status.update(cx, |status, cx| status.reload(cx));
             });
@@ -272,7 +272,7 @@ impl Rollscan {
                     if session.quit_allowed() {
                         cx.quit();
                     } else {
-                        window.push_notification(Notification::warning("Stop the scan first"), cx);
+                        alert::warning("Stop the scan first", window, cx);
                     }
                     true
                 })

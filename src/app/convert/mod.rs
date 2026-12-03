@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::app::alert;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{IndexPath, WindowExt as _};
@@ -518,7 +518,7 @@ impl ConvertView {
                         } else {
                             format!("{name}: {e}")
                         };
-                        window.push_notification(Notification::error(said), cx);
+                        alert::error(said, window, cx);
                     }
                 }
                 this.changed(window, cx);
@@ -544,10 +544,7 @@ impl ConvertView {
             let _ = this.update_in(cx, |this, window, cx| match picked {
                 Ok(Ok(Some(paths))) => this.add_paths(paths, window, cx),
                 Ok(Ok(None)) | Err(_) => {}
-                Ok(Err(e)) => window.push_notification(
-                    Notification::error(format!("Can't open the file picker: {e}")),
-                    cx,
-                ),
+                Ok(Err(e)) => alert::error(format!("Can't open the file picker: {e}"), window, cx),
             });
         })
         .detach();
@@ -569,10 +566,7 @@ impl ConvertView {
                 Ok(Ok(None)) | Err(_) => None,
                 Ok(Err(e)) => {
                     let _ = cx.update(|window, cx| {
-                        window.push_notification(
-                            Notification::error(format!("Can't open the folder picker: {e}")),
-                            cx,
-                        )
+                        alert::error(format!("Can't open the folder picker: {e}"), window, cx)
                     });
                     None
                 }
@@ -595,7 +589,7 @@ impl ConvertView {
             let done = set.await;
             let _ = cx.update(|window, cx| {
                 if let Err(e) = done {
-                    window.push_notification(Notification::error(e), cx);
+                    alert::error(e, window, cx);
                 }
                 status.update(cx, |status, cx| status.reload(cx));
             });
@@ -834,7 +828,7 @@ impl ConvertView {
                             base.rgb = Some(rgb);
                         }
                     }
-                    Err(e) => window.push_notification(Notification::error(e), cx),
+                    Err(e) => alert::error(e, window, cx),
                 }
                 this.changed(window, cx);
             });
@@ -866,7 +860,7 @@ impl ConvertView {
                     }
                     Err(e) => {
                         this.room.grey_refused();
-                        window.push_notification(Notification::error(e), cx);
+                        alert::error(e, window, cx);
                     }
                 }
                 this.changed(window, cx);
@@ -893,7 +887,7 @@ impl ConvertView {
                         mine.set(Slider::Tint, (tint * 100.0).round() as i32);
                         this.room.set_adjusted(id, mine);
                     }
-                    Err(e) => window.push_notification(Notification::error(e), cx),
+                    Err(e) => alert::error(e, window, cx),
                 }
                 this.changed(window, cx);
                 this.develop_if_converted(window, cx);
@@ -930,7 +924,7 @@ impl ConvertView {
                         }
                         this.room.set_adjusted(id, mine);
                     }
-                    Err(e) => window.push_notification(Notification::error(e), cx),
+                    Err(e) => alert::error(e, window, cx),
                 }
                 this.changed(window, cx);
                 this.develop_if_converted(window, cx);
@@ -1120,7 +1114,7 @@ impl ConvertView {
                         this.shot_key = Some((id, turns));
                     }
                     Ok(_) => {}
-                    Err(e) => window.push_notification(Notification::error(e), cx),
+                    Err(e) => alert::error(e, window, cx),
                 }
                 cx.notify();
             });
@@ -1163,7 +1157,7 @@ impl ConvertView {
             let done = job.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(e) = done {
-                    window.push_notification(Notification::error(e), cx);
+                    alert::error(e, window, cx);
                     return;
                 }
                 if let Some((_, Some(picture))) = this.thumbs.remove(&id) {
