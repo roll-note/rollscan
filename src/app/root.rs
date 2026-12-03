@@ -495,6 +495,7 @@ impl Render for Rollscan {
             Mode::Scan => self.scan.clone().into(),
             Mode::Convert => self.convert.clone().into(),
         };
+        let bare = mode == Mode::Convert && self.convert.read(cx).picture_only();
         v_flex()
             .id("rollscan")
             .key_context(CONTEXT)
@@ -516,7 +517,8 @@ impl Render for Rollscan {
                 this.convert
                     .update(cx, |convert, cx| convert.add_paths(paths, window, cx));
             }))
-            .child(bar)
+            // the picture alone in Convert takes the whole window
+            .when(!bare, |root| root.child(bar))
             .child(div().flex_1().min_h_0().child(shown))
     }
 }

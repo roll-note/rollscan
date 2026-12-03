@@ -13,7 +13,8 @@ use super::geometry::{self, Grip};
 use super::room::{Pick, Tool};
 use super::{
     CONTEXT, ConvertView, CropView, DrawBase, DrawFrame, DrawGreys, Drawing, Kind, MoveTool,
-    PickBlack, PickGrey, PickWhite, Say, TurnLeft, TurnRight, ZoomIn, ZoomOut, ZoomReset,
+    PickBlack, PickGrey, PickWhite, PictureOnly, Say, TurnLeft, TurnRight, ZoomIn, ZoomOut,
+    ZoomReset,
 };
 use crate::app::alert;
 use crate::app::picture::MAX_ZOOM;
@@ -542,12 +543,42 @@ impl ConvertView {
                         .child("As shot"),
                 )
             })
-            .child(self.render_zoom(cx));
+            .child(self.render_zoom(cx))
+            .child(
+                Button::new("picture-only")
+                    .ghost()
+                    .small()
+                    .icon(if self.picture_only {
+                        IconName::Minimize
+                    } else {
+                        IconName::Maximize
+                    })
+                    .accessibility_label(if self.picture_only {
+                        "Show the panels again"
+                    } else {
+                        "Show the picture alone"
+                    })
+                    .selected(self.picture_only)
+                    .tip_keys(
+                        if self.picture_only {
+                            "Show the panels again (Esc too)"
+                        } else {
+                            "Show the picture alone, full screen: no panels, no strip, no tools"
+                        },
+                        &PictureOnly,
+                        CONTEXT,
+                    )
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.toggle_picture_only(window, cx)),
+                    ),
+            );
+        // the picture alone: the tools beside it go, their keys still work
+        let rail = (!self.picture_only).then(|| self.render_rail(cx));
         h_flex()
             .flex_1()
             .min_h_0()
             .items_stretch()
-            .child(self.render_rail(cx))
+            .children(rail)
             .child(
                 v_flex()
                     .flex_1()

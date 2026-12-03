@@ -262,11 +262,7 @@ impl Darkroom {
         };
         let (positive, report) = self.positive(id, recipe)?;
         std::fs::create_dir_all(folder)?;
-        let stem = Path::new(&name)
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("negative");
-        let path = folder.join(format!("{stem}_positive.tif"));
+        let path = positive_path(folder, &name);
         positive.save(&path)?;
         Ok(Saved {
             path,
@@ -275,6 +271,15 @@ impl Darkroom {
             report,
         })
     }
+}
+
+/// Where the positive of the RAW file `name` is saved in `folder`: named after the file.
+pub fn positive_path(folder: &Path, name: &str) -> PathBuf {
+    let stem = Path::new(name)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("negative");
+    folder.join(format!("{stem}_positive.tif"))
 }
 
 #[cfg(test)]

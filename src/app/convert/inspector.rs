@@ -171,7 +171,7 @@ impl ConvertView {
                             .on_click(cx.listener(|this, _, window, cx| this.open_copy(window, cx))),
                     )
                     .child(save.on_click(cx.listener(|this, _, window, cx| {
-                        this.save(this.chosen(), window, cx)
+                        this.confirm_save(this.chosen(), window, cx)
                     })))
                     .when(sends, |row| {
                         row.child(

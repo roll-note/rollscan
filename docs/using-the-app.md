@@ -312,7 +312,7 @@ negatives in a strip under it, the negative's adjustments on the right.*
 | Where | What is there |
 |---|---|
 | Left of the picture | What a click on it does: **Move**, **Film base**, **Frame**, **Greys**; then **Pick a grey**, **Pick the black point**, **Pick the white point**, the two turns and the crop |
-| Over the picture | A bar of its own, never covering the picture: the frame's shape at its left while drawing frames, "As shot" and the zoom at its right |
+| Over the picture | A bar of its own, never covering the picture: the frame's shape at its left while drawing frames, "As shot", the zoom and **Picture alone** at its right |
 | Bottom | The negatives, as thumbnails marked converted, adjusted or saved, and which are selected |
 | Right | **This negative**: as shot or positive, the histogram, the warnings and the adjustments. **All negatives**: what is drawn, the colour layers, the clipping, where the files go. Under both, **Copy**, **Save**, and, with negatives selected, **Convert N** |
 
@@ -322,10 +322,15 @@ window. Draw the base and the frame, press **Convert**, adjust, and save a 16-bi
 the scans' folder. Details in
 [Turning a negative into a positive](negative-conversion.md#in-the-app).
 
+**Picture alone** (or `F`) puts the window full screen with only the picture and the bar
+over it: no panels, strip or tools. Their keys still work. `F`, `Esc` or the same button
+brings everything back.
+
 When **RollNote** sends **Positives** ([Send to RollNote](#send-to-rollnote)), **Send to
 RollNote**, next to **Save** in the right panel, sends the negatives selected, or the one
 shown when none is. Each is converted as it is set on the screen, without being saved,
-so there's no need to press **Save** first.
+so there's no need to press **Save** first. The app asks before sending, saying how many
+and to which shoot.
 They go in file order (`roll_07` before `roll_14`) to the shoot's frames without a
 picture; when there are fewer such frames than negatives, the last ones aren't sent. No
 frame is added and no picture replaced. When a negative would land on a frame of another
@@ -367,6 +372,7 @@ In **Convert**:
 | `Y` | Convert the negative shown, or show it as shot again |
 | Shift + `Y` | Convert the negatives selected, or show them all as shot again |
 | `C` | Show only the frame, or the whole picture again |
+| `F` | Show the picture alone, full screen; `F` or Esc brings the panels back |
 | `B`, held | Show the negative as shot, to compare |
 | `S` | Save the positive shown |
 | `H` | Move: a click draws nothing, a drag moves the picture once zoomed in |

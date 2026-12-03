@@ -117,7 +117,8 @@ serves every one). Point at any control for a moment to see what it does and its
    the negatives selected, or every other one. What was ticked is kept for next time.
 9. **Save** (or `S`) the negative shown, or, with negatives selected, **Save N** saves
    them all, converted on the screen or not. Files go to the scans' folder, named after
-   the RAW file: `DSCF0012_positive.tif`. Saving again replaces the file.
+   the RAW file: `DSCF0012_positive.tif`. The app asks first, saying where they go and
+   how many files of the same name there are replaced.
 
 Under **This negative**, the warnings say when a channel was clipped in the scan, a scan
 was shot far too dark, a negative is thin, or film holder shows inside the frame area.
