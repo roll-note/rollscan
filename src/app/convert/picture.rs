@@ -499,57 +499,56 @@ impl ConvertView {
             return v_flex().flex_1().min_h_0().child(stage);
         }
         let shape_shown = self.room.tool == Tool::Frame && !self.room.shows_crop();
-        let stage = stage
-            .child(
-                v_flex()
-                    .absolute()
-                    .top_3()
-                    .right_3()
-                    .items_end()
-                    .gap_3()
-                    .child(self.render_zoom(cx))
-                    .when(as_shot, |corner| {
-                        corner.child(
-                            div()
-                                .px_2()
-                                .py_1()
-                                .rounded(radius)
-                                .bg(theme.background.opacity(0.8))
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                // a label on the picture: drawing goes on through it
-                                .child("As shot"),
-                        )
-                    }),
-            )
-            .when(shape_shown, |stage| {
-                stage.child(
+        // the zoom, the frame's shape and the label sit in a bar of their own over the
+        // picture, never on it: the picture's edges stay in view and can be drawn on
+        let bar = h_flex()
+            .id("picture-bar")
+            .flex_none()
+            .h(px(44.))
+            .px_3()
+            .gap_3()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .text_sm()
+            .when(shape_shown, |bar| {
+                bar.child(
                     h_flex()
                         .id("frame-shape")
-                        .absolute()
-                        .top_3()
-                        .left_3()
                         .gap_3()
-                        .pl_3()
-                        .pr_1()
-                        .py_1()
-                        .rounded(radius)
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.background.opacity(0.85))
-                        .occlude()
-                        .text_sm()
+                        .items_center()
                         .tip("The frame's shape: a film format's, either way round, or free. A frame already drawn takes it, kept inside and centred.")
                         .child(SelectableText::new("label", "Shape"))
                         .child(div().w(px(200.)).child(Select::new(&self.shape).small())),
                 )
-            });
+            })
+            .child(div().flex_1())
+            .when(as_shot, |bar| {
+                bar.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded(radius)
+                        .bg(theme.muted)
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("As shot"),
+                )
+            })
+            .child(self.render_zoom(cx));
         h_flex()
             .flex_1()
             .min_h_0()
             .items_stretch()
             .child(self.render_rail(cx))
-            .child(stage)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(bar)
+                    .child(stage),
+            )
     }
 
     /// Beside the picture: what a click on it does, and the negative's turn.
@@ -685,8 +684,8 @@ impl ConvertView {
             )
     }
 
-    /// Over the picture's corner: zoom out, the zoom (a click shows the whole picture),
-    /// zoom in.
+    /// In the bar over the picture, at its right: zoom out, the zoom (a click shows the
+    /// whole picture), zoom in.
     fn render_zoom(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let shown = self.picture_shown();
@@ -696,8 +695,6 @@ impl ConvertView {
             .rounded(theme.radius)
             .border_1()
             .border_color(theme.border)
-            .bg(theme.background.opacity(0.85))
-            .occlude()
             .child(
                 Button::new("zoom-out")
                     .ghost()

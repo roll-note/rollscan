@@ -312,7 +312,7 @@ negatives in a strip under it, the negative's adjustments on the right.*
 | Where | What is there |
 |---|---|
 | Left of the picture | What a click on it does: **Move**, **Film base**, **Frame**, **Greys**; then **Pick a grey**, **Pick the black point**, **Pick the white point**, the two turns and the crop |
-| Over the picture | The zoom, top right; the frame's shape, top left, while drawing frames |
+| Over the picture | A bar of its own, never covering the picture: the frame's shape at its left while drawing frames, "As shot" and the zoom at its right |
 | Bottom | The negatives, as thumbnails marked converted, adjusted or saved, and which are selected |
 | Right | **This negative**: as shot or positive, the histogram, the warnings and the adjustments. **All negatives**: what is drawn, the colour layers, the clipping, where the files go. Under both, **Copy**, **Save**, and, with negatives selected, **Convert N** |
 

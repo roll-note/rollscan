@@ -31,7 +31,7 @@ serves every one). Point at any control for a moment to see what it does and its
 3. **Frame.** Pick the green tool (`2`) and drag a rectangle just inside the frame,
    without rebate, gaps or film holder. The black and white points are measured there,
    and it is what the crop keeps.
-   - **Shape**, top left of the picture while drawing frames, keeps the frame to a
+   - **Shape**, in the bar over the picture while drawing frames, keeps the frame to a
      format's shape whichever way round it is drawn: 3:2 (35mm and 6 × 9), 1:1 (6 × 6),
      4:3 (6 × 4.5), 5:4 (6 × 7), 35mm panoramic, or free. A frame already drawn takes the
      new shape, the largest inside it, centred.
