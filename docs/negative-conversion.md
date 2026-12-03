@@ -56,7 +56,7 @@ serves every one). Point at any control for a moment to see what it does and its
    the negative shown; it then follows the clipping and what is drawn on it. Until then
    its adjustments are greyed out. **As shot** goes back, and holding `B` shows it as
    shot for as long as the key is down. With negatives selected, **Convert N** under the
-   right panel turns them all into positives, or all back.
+   right panel (or Shift + `Y`) turns them all into positives, or all back.
 5. **Colour layers**, under **All negatives**: how much contrast the film's red and blue
    layers have, as a share of green's (see [step 2](#2-the-colour-layers) below). They are
    measured on each negative, and shown in grey in the two fields. To set them for every

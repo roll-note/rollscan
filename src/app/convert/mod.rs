@@ -48,6 +48,7 @@ actions!(
         Next,
         SelectAll,
         ToggleConverted,
+        ConvertSelected,
         CropView,
         HoldShot,
         SaveShown,
@@ -89,6 +90,7 @@ pub fn init(cx: &mut App) {
             keys,
         ),
         KeyBinding::new("y", ToggleConverted, keys),
+        KeyBinding::new("shift-y", ConvertSelected, keys),
         KeyBinding::new("c", CropView, keys),
         KeyBinding::new("b", HoldShot, keys),
         KeyBinding::new("s", SaveShown, keys),
@@ -127,6 +129,10 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ),
     ("Ctrl + A", "Select every negative; Esc selects none"),
     ("Y", "Convert the negative shown, or show it as shot again"),
+    (
+        "Shift + Y",
+        "Convert the negatives selected, or show them all as shot again",
+    ),
     ("C", "Show only the frame, or the whole picture again"),
     ("B, held", "Show the negative as shot, to compare"),
     ("S", "Save the positive shown"),
@@ -1850,6 +1856,20 @@ impl Render for ConvertView {
             .on_action(cx.listener(|this, _: &ToggleConverted, window, cx| {
                 let on = !this.room.is_converted(this.room.current);
                 this.show_converted(on, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ConvertSelected, window, cx| {
+                if this.room.busy {
+                    return;
+                }
+                if this.room.picked_ids().is_empty() {
+                    this.say(
+                        "Select the negatives to convert first: Ctrl + click them in the strip, or Ctrl + A for all",
+                        Say::Info,
+                        cx,
+                    );
+                    return;
+                }
+                this.convert_many(window, cx);
             }))
             .on_action(
                 cx.listener(|this, _: &CropView, window, cx| this.toggle_crop_view(window, cx)),

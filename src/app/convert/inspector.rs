@@ -18,8 +18,8 @@ use super::histogram::{self, share};
 use super::picture::key_square;
 use super::room::{Pick, Slider};
 use super::{
-    AdjustWidgets, CONTEXT, ConvertView, Kind, PickBlack, PickWhite, SaveShown, Tab,
-    ToggleConverted, adjusted_of, short_path,
+    AdjustWidgets, CONTEXT, ConvertSelected, ConvertView, Kind, PickBlack, PickWhite, SaveShown,
+    Tab, ToggleConverted, adjusted_of, short_path,
 };
 use crate::app::tips::Tip as _;
 
@@ -150,7 +150,11 @@ impl ConvertView {
                             format!("Convert {n}")
                         })
                         .disabled(busy)
-                        .tip("Turn the negatives selected into positives, or all back as shot")
+                        .tip_keys(
+                            "Turn the negatives selected into positives, or all back as shot",
+                            &ConvertSelected,
+                            CONTEXT,
+                        )
                         .on_click(cx.listener(|this, _, window, cx| this.convert_many(window, cx))),
                 )
             })

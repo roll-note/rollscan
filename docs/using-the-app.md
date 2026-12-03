@@ -365,6 +365,7 @@ In **Convert**:
 | Ctrl + click, Shift + click | Select a negative in the strip, or the ones between |
 | Ctrl + A, Esc | Select every negative, or none |
 | `Y` | Convert the negative shown, or show it as shot again |
+| Shift + `Y` | Convert the negatives selected, or show them all as shot again |
 | `C` | Show only the frame, or the whole picture again |
 | `B`, held | Show the negative as shot, to compare |
 | `S` | Save the positive shown |
