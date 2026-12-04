@@ -20,6 +20,9 @@ const short: [RegExp, string][] = [
 	[/^Windows installer/, 'the Windows installer'],
 	[/^120 parts/, 'the 120 kit'],
 	[/^macOS app/, 'the macOS app'],
+	[/^Install command on Linux/, 'the install command on Linux'],
+	[/^Install command on macOS/, 'the install command on macOS'],
+	[/^Install command on Windows/, 'the install command on Windows'],
 ];
 const rows = status();
 const named = (proof: string) => [
@@ -80,7 +83,7 @@ const stages = [
 	},
 	{
 		title: 'Install the app',
-		text: 'One window to set up, calibrate, scan and convert. It drives your camera over USB and shows its live view.',
+		text: 'One command installs it on Linux, macOS or Windows. One window then sets up, calibrates, scans and converts, with your camera’s live view.',
 		links: [
 			{ label: `Download ${v}`, href: '/download/' },
 			{ label: 'Installation', href: '/docs/installation/' },
@@ -101,8 +104,11 @@ const stages = [
 	},
 	{
 		title: 'Scan the roll',
-		text: 'Set the number of frames and press Start scan. If a frame can’t be found, the scan pauses and asks you.',
-		links: [{ label: 'Using the app', href: '/docs/using-the-app/' }],
+		text: 'Set the number of frames and press Start scan. If a frame can’t be found, the scan pauses and asks you. With a RollNote key, each picture goes to its frame of your shoot.',
+		links: [
+			{ label: 'Using the app', href: '/docs/using-the-app/' },
+			{ label: 'Sending to RollNote', href: '/docs/using-the-app/#send-to-rollnote' },
+		],
 		image: {
 			src: 'docs/images/app-scan.png',
 			alt: 'A scan in progress: the frame counter on the right, each saved frame in the activity log.',
@@ -110,11 +116,11 @@ const stages = [
 	},
 	{
 		title: 'Turn negatives into positives',
-		text: 'The Convert tab turns each RAW file into a 16‑bit TIFF positive, colour or black and white. It is a beta.',
+		text: 'Draw the film’s base and the frame, and Convert turns each RAW file into a positive, colour or black and white. Pick the black and white points on the picture or adjust by hand, then save TIFF or JPEG, or send them to RollNote. It is a beta.',
 		links: [{ label: 'Negative conversion', href: '/docs/negative-conversion/' }],
 		image: {
 			src: 'docs/images/app-convert-adjust.png',
-			alt: 'A black and white negative of stone vaults, converted to a positive and adjusted in the Convert tab.',
+			alt: 'A black and white negative of a radio telescope, converted to a positive in the Convert tab: its white point picked on the picture, warmer mid-tones, cropped to the frame.',
 		},
 	},
 ];

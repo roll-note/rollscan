@@ -589,9 +589,9 @@ the Python the app was ported from, kept in [`reference/`](../reference/README.m
 synthetic strips from [`reference/tests/synth.py`](../reference/tests/synth.py).
 
 The code on this page is that Python too: it reads more easily than the loops of
-[`detect.rs`](../src/detect.rs), and [`tools/parity.py`](../tools/parity.py) checks the two
-find the same thing. (The Python has no measured base: it guesses the base from each
-picture, and that is what the check compares.)
+[`detect.rs`](../src/detect.rs). It is the detection as it was when the app was ported to
+Rust; where the two differ now, `detect.rs` is what the app runs. (The Python has no
+measured base: it guesses the base from each picture.)
 
 The script needs Python; [uv](https://docs.astral.sh/uv/) fetches what it imports:
 

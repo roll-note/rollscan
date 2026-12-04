@@ -31,14 +31,10 @@ The tests need no hardware: they run against a simulated scanner
 ([`src/testing/rig.rs`](src/testing/rig.rs)). New behavior comes with a test, ideally
 written first and seen failing.
 
-After changing how frames are found or pictures are read (`src/detect.rs`,
-`src/centering.rs`, `src/image.rs`), also run the comparison with the
-[Python it was ported from](reference/README.md).
-
 Every pull request into `main` is checked on Forgejo
 ([`.forgejo/workflows/`](.forgejo/workflows/)): formatting, Clippy and tests on Linux,
-Clippy on the Windows-only code and, when what they cover changed, the comparison with the
-Python, the firmware's compilation and the website's build.
+Clippy on the Windows-only code and, when what they cover changed, the firmware's
+compilation and the website's build.
 
 ## Changing the printed parts
 

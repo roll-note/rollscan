@@ -8,7 +8,6 @@ on:
     branches: [main]
     paths:
       - 'src/**'
-      - 'examples/**'
       - 'icons/**'
       - 'build.rs'
       - 'Cargo.toml'

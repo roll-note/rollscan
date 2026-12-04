@@ -5,7 +5,8 @@ wired and flashed ([build guide](build-guide.md), steps 1 to 6) and the app inst
 ([installation](installation.md)).
 
 The pictures come from the tests' simulated scanner (`rollscan --simulated`, in a build
-made with the `simulated` feature): grey squares for film, and a stand-in camera.
+made with the `simulated` feature): grey squares for film, and a stand-in camera. Those of
+Convert show RAW files of a black-and-white roll shot with an X-T5 on the scanner.
 
 1. [The window](#1-the-window)
 2. [Connect the camera and the scanner](#2-connect-the-camera-and-the-scanner)
@@ -178,6 +179,11 @@ the frames in RollNote first.
   **Positives** sends nothing during the scan, and the positives go from Convert instead
   ([step 12](#12-convert-negatives)). Slides always send the camera's pictures.
 
+![The RollNote group at the bottom of the left side, with a key kept and a shoot picked](images/app-rollnote.png)
+
+*A key kept and the shoot **Lisieux in red** picked: its 36 frames and its film show
+under it, and the checklist says which frames the scan's pictures will go to.*
+
 Each picture is sent at 1600 px on its long edge. The checklist over **Start scan** says
 which frames the scan's pictures will go to, warns when those frames' numbers aren't the
 pictures' own (picture 1 going to frame 3), says how many won't fit when the shoot has
@@ -236,7 +242,7 @@ Each frame is found, nudged to the center, shot, and the film advances. With a l
 that costs one photo per frame. Without one, an off-center shot is deleted and retaken:
 about 12 seconds per frame on an X-T5.
 
-![A scan in progress: 15 frames of 36 saved, Stop scan in place of Start scan](images/app-scan.png)
+![A scan in progress: 16 frames of 36 saved, Stop scan in place of Start scan](images/app-scan.png)
 
 *The counter and **Activity** log follow each saved frame; the left side is locked.
 Frame 7 was lined up by hand.*
@@ -326,11 +332,18 @@ the folder and the file type, TIFF or JPEG. Details in
 over it: no panels, strip or tools. Their keys still work. `F`, `Esc` or the same button
 brings everything back.
 
+![The positive alone, full screen, with only the zoom and the button that brings the panels back](images/app-convert-alone.png)
+
 When **RollNote** sends **Positives** ([Send to RollNote](#send-to-rollnote)), **Send to
 RollNote**, next to **Save** in the right panel, sends the negatives selected, or the one
 shown when none is. Each is converted as it is set on the screen, without being saved,
 so there's no need to press **Save** first. The app asks before sending, saying how many
 and to which shoot.
+
+![Convert asking before it sends four positives to the RollNote shoot Lisieux in red](images/app-convert-rollnote.png)
+
+*Four negatives selected and converted: **Send 4 to RollNote** asks first.*
+
 They go in file order (`roll_07` before `roll_14`) to the shoot's frames without a
 picture; when there are fewer such frames than negatives, the last ones aren't sent. No
 frame is added and no picture replaced. When a negative would land on a frame of another
