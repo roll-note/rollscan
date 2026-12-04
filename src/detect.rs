@@ -6,7 +6,7 @@
 //! a thin shadow inside a picture is not, which is how the two are told apart.
 //!
 //! The thresholds are tuned to pixel values, so the arithmetic is kept in f32 and in
-//! the same order as the numpy code this was ported from (tools/parity.py checks it).
+//! the same order as the numpy code this was ported from.
 use serde::{Deserialize, Serialize};
 
 use crate::Gray;

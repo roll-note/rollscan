@@ -2,8 +2,8 @@
 //!
 //! The detection thresholds are tuned to pixel values, so the picture handed to the
 //! detector has to be the one Pillow produced: the JPEG decoded at reduced size (Pillow's
-//! `draft`), luma only, then resized with Pillow's bicubic filter. tools/parity.py compares
-//! the two: the resize gives the same bytes as Pillow, the decode is within one level (1/255).
+//! `draft`), luma only, then resized with Pillow's bicubic filter. When it was ported, the
+//! resize gave the same bytes as Pillow and the decode was within one level (1/255).
 use std::path::Path;
 
 use zune_jpeg::JpegDecoder;

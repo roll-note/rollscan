@@ -4,8 +4,7 @@
         python docs/images/frame-detection/make_figures.py
 
 The plots run the Python detector kept in reference/ (the one the app's Rust was ported
-from, and is checked against by tools/parity.py) on synthetic shots from
-reference/tests/synth.py.
+from) on synthetic shots from reference/tests/synth.py.
 """
 import sys
 from pathlib import Path

@@ -164,7 +164,7 @@ Something not working? See [troubleshooting](docs/troubleshooting.md).
 | [`src/`](src/) | The app (Rust), with its tests, run against a simulated scanner |
 | [`packaging/`](packaging/), [`icons/`](icons/) | What goes into the installable packages |
 | [`brand/`](brand/) | The logo (the mark, the wordmark and the lockup, for light and dark backgrounds), and the colours and fonts the website uses (`tokens.css`, `fonts/`) |
-| [`reference/`](reference/), [`tools/`](tools/) | The Python the app was ported from, and the check that both find the same frames |
+| [`reference/`](reference/) | The Python the app was ported from, which draws the figures of the frame detection doc |
 | [`docs/`](docs/) | Build guide, installation, using the app, how it works, negative conversion, troubleshooting |
 | [`site/`](site/) | The website, built from the docs and the hardware files |
 
