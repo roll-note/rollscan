@@ -311,7 +311,7 @@ negatives in a strip under it, the negative's adjustments on the right.*
 
 | Where | What is there |
 |---|---|
-| Left of the picture | What a click on it does: **Move**, **Film base**, **Frame**, **Greys**; then **Pick a grey**, the two turns and the crop |
+| Left of the picture | What a click on it does: **Move**, **Film base**, **Frame**, **Greys**; then **Pick a grey**, **Pick the black point**, **Pick the white point**, the two turns and the crop |
 | Over the picture | The zoom, top right; the frame's shape, top left, while drawing frames |
 | Bottom | The negatives, as thumbnails marked converted, adjusted or saved, and which are selected |
 | Right | **This negative**: as shot or positive, the histogram, the warnings and the adjustments. **All negatives**: what is drawn, the colour layers, the clipping, where the files go. Under both, **Copy**, **Save**, and, with negatives selected, **Convert N** |
@@ -371,6 +371,7 @@ In **Convert**:
 | `H` | Move: a click draws nothing, a drag moves the picture once zoomed in |
 | `1`, `2`, `3` | Draw the film base, the frame or greys; Esc goes back to Move |
 | `G` | Pick a grey; Esc stops |
+| `K`, `W` | Pick the black or the white point of each channel; Esc stops |
 | `[`, `]` | Turn the negative shown a quarter left or right |
 | `+`, `-`, `0` | Zoom in, out, or show the whole picture |
 | `?` | Show the list |

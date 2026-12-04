@@ -165,10 +165,10 @@ enum Command {
         /// turn the saved positive clockwise, in degrees: 90, 180 or 270
         #[arg(long, value_parser = quarter_turns, default_value = "0")]
         rotate: u8,
-        /// an area of the negative to show as black: x0,x1,y0,y1
+        /// an area of the negative to show as black, each channel its own: x0,x1,y0,y1
         #[arg(long, value_parser = area)]
         black_at: Option<negative::Area>,
-        /// an area of the negative to show as white: x0,x1,y0,y1
+        /// an area of the negative to show as white, each channel its own: x0,x1,y0,y1
         #[arg(long, value_parser = area)]
         white_at: Option<negative::Area>,
     },
@@ -564,8 +564,8 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         frame: *frame,
         clip_shadows: *clip_shadows,
         clip_highlights: *clip_highlights,
-        black: *black,
-        white: *white,
+        black: black.map(negative::Point::Encoded),
+        white: white.map(negative::Point::Encoded),
         shrink: negative::levels_shrink(img.w, img.h),
         adjust: negative::Adjust {
             black: *black_point,
@@ -598,21 +598,15 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         };
         options.layers = Some(negative::layers_from_greys(&img, film_base, layers_from)?);
     }
-    if black_at.is_some() || white_at.is_some() {
-        // A point picked on the negative goes through the same sums as the picture: the
-        // base and the layers settled first, then kept for the conversion.
-        let film = negative::film(&img, &options)?;
-        options.base = Some(film.base);
-        options.layers = Some(film.layers);
-        let picked = |area: negative::Area| -> Result<[f32; 3]> {
-            Ok(film.encoded(negative::measure_base(&img, area)?))
-        };
-        if let Some(area) = black_at {
-            options.black = Some(picked(*area)?);
-        }
-        if let Some(area) = white_at {
-            options.white = Some(picked(*area)?);
-        }
+    // a point picked on the negative is checked against the other one, and encoded with
+    // the film the conversion uses
+    if let Some(area) = black_at {
+        let colour = negative::picked_point(&img, &options, *area, false)?;
+        options.black = Some(negative::Point::OnNegative(colour));
+    }
+    if let Some(area) = white_at {
+        let colour = negative::picked_point(&img, &options, *area, true)?;
+        options.white = Some(negative::Point::OnNegative(colour));
     }
     if let Some(area) = grey_at {
         let (warmth, tint) = negative::neutral(&img, &options, *area)?;

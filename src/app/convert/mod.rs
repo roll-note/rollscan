@@ -27,7 +27,9 @@ use serde_json::{Value, json};
 use self::curves::Channel;
 use self::geometry::{Area, SHAPES, Shown, area_in_picture, turned};
 use self::histogram::Histogram;
-use self::room::{Adjusted, CopyPart, Layers, LayersHow, Room, Slider, ThumbKey, Tool, plural};
+use self::room::{
+    Adjusted, CopyPart, Layers, LayersHow, Pick, Room, Slider, ThumbKey, Tool, plural,
+};
 use super::Backend;
 use super::picture::Zoom;
 use super::pixels::{self, Picture};
@@ -50,6 +52,8 @@ actions!(
         HoldShot,
         SaveShown,
         PickGrey,
+        PickBlack,
+        PickWhite,
         TurnLeft,
         TurnRight,
         ZoomIn,
@@ -89,6 +93,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("b", HoldShot, keys),
         KeyBinding::new("s", SaveShown, keys),
         KeyBinding::new("g", PickGrey, keys),
+        KeyBinding::new("k", PickBlack, keys),
+        KeyBinding::new("w", PickWhite, keys),
         KeyBinding::new("[", TurnLeft, keys),
         KeyBinding::new("]", TurnRight, keys),
         KeyBinding::new("+", ZoomIn, keys),
@@ -133,6 +139,10 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
         "Draw the film base, the frame or greys; Esc goes back to Move",
     ),
     ("G", "Pick a grey; Esc stops"),
+    (
+        "K W",
+        "Pick the black or the white point of each channel; Esc stops",
+    ),
     ("[ ]", "Turn the negative shown a quarter left or right"),
     ("+ -", "Zoom in or out of the picture"),
     ("0", "Show the whole picture"),
@@ -184,8 +194,9 @@ enum Kind {
     Base,
     Frame,
     Greys,
-    /// A grey for the mid-tones: warmth and tint are set from it.
-    Neutral,
+    /// Something picked on a positive: a grey for the mid-tones, or a black or a white
+    /// point.
+    Picked(Pick),
 }
 
 /// A rectangle being drawn, or one taken hold of.
@@ -867,7 +878,7 @@ impl ConvertView {
 
     /// The grey picker: what is under the click comes out grey, warmth and tint set so.
     fn pick_neutral(&mut self, id: u64, area: Area, window: &mut Window, cx: &mut Context<Self>) {
-        self.room.picking = false;
+        self.room.picking = None;
         let recipe = self.room.recipe_for(id);
         let job = self.backend.run(cx, move |backend| {
             Ok(backend.darkroom.neutral(id, &recipe, area)?)
@@ -889,6 +900,59 @@ impl ConvertView {
             });
         })
         .detach();
+    }
+
+    /// The black or the white point picked: what is under the click becomes black, or
+    /// white, in each channel. A pick that would leave black above white is refused.
+    fn pick_point(
+        &mut self,
+        id: u64,
+        area: Area,
+        white: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.room.picking = None;
+        let recipe = self.room.recipe_for(id);
+        let job = self.backend.run(cx, move |backend| {
+            Ok(backend.darkroom.point_at(id, &recipe, area, white)?)
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = job.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match done {
+                    Ok(colour) => {
+                        let mut mine = this.room.adjusted(id);
+                        if white {
+                            mine.white_point = Some(colour);
+                        } else {
+                            mine.black_point = Some(colour);
+                        }
+                        this.room.set_adjusted(id, mine);
+                    }
+                    Err(e) => window.push_notification(Notification::error(e), cx),
+                }
+                this.changed(window, cx);
+                this.develop_if_converted(window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The black or the white point of the negative shown measured again.
+    fn clear_point(&mut self, white: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.room.current else {
+            return;
+        };
+        let mut mine = self.room.adjusted(id);
+        if white {
+            mine.white_point = None;
+        } else {
+            mine.black_point = None;
+        }
+        self.room.set_adjusted(id, mine);
+        self.changed(window, cx);
+        self.develop_if_converted(window, cx);
     }
 
     // ---- what is set on the negative shown
@@ -996,17 +1060,27 @@ impl ConvertView {
         self.changed(window, cx);
     }
 
-    fn pick_grey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The next click on the positive picks `pick`; picking it again stops.
+    fn start_pick(&mut self, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
         if !self.room.is_converted(self.room.current) || self.room.busy {
             return;
         }
-        self.room.picking = !self.room.picking;
-        if self.room.picking {
-            self.say(
-                "Click on something that was grey in the scene: warmth and tint are set to make it grey. Esc stops.",
-                Say::Info,
-                cx,
-            );
+        if self.room.picking == Some(pick) {
+            self.room.picking = None;
+        } else {
+            self.room.picking = Some(pick);
+            let what = match pick {
+                Pick::Grey => {
+                    "Click on something that was grey in the scene: warmth and tint are set to make it grey. Esc stops."
+                }
+                Pick::Black => {
+                    "Click on the darkest part of the picture, which should be black: each channel's black point is set from it. Esc stops."
+                }
+                Pick::White => {
+                    "Click on the brightest part of the picture, which should be white: each channel's white point is set from it. Esc stops."
+                }
+            };
+            self.say(what, Say::Info, cx);
         }
         self.changed(window, cx);
     }
@@ -1386,7 +1460,7 @@ impl ConvertView {
     fn changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let converted = self.room.is_converted(self.room.current);
         if !converted || self.room.busy {
-            self.room.picking = false;
+            self.room.picking = None;
         }
         // in black and white, only the curve of all three channels is left
         if let Some(id) = self.room.current
@@ -1560,10 +1634,10 @@ impl ConvertView {
     // ---- the keyboard
 
     fn on_escape(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
-        // a grey being picked stops; a tool that draws gives way to Move; then the
+        // a pick on the picture stops; a tool that draws gives way to Move; then the
         // selection goes
-        if self.room.picking {
-            self.room.picking = false;
+        if self.room.picking.is_some() {
+            self.room.picking = None;
         } else if self.room.tool != Tool::Hand {
             self.room.tool = Tool::Hand;
         } else if !self.room.selected.is_empty() {
@@ -1770,7 +1844,17 @@ impl Render for ConvertView {
                 }
             }))
             .on_action(cx.listener(|this, _: &SaveShown, window, cx| this.save_shown(window, cx)))
-            .on_action(cx.listener(|this, _: &PickGrey, window, cx| this.pick_grey(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &PickGrey, window, cx| {
+                    this.start_pick(Pick::Grey, window, cx)
+                }),
+            )
+            .on_action(cx.listener(|this, _: &PickBlack, window, cx| {
+                this.start_pick(Pick::Black, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &PickWhite, window, cx| {
+                this.start_pick(Pick::White, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &TurnLeft, window, cx| this.turn(-1, window, cx)))
             .on_action(cx.listener(|this, _: &TurnRight, window, cx| this.turn(1, window, cx)))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {

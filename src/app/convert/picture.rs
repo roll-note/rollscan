@@ -10,10 +10,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::geometry::{self, Grip};
-use super::room::Tool;
+use super::room::{Pick, Tool};
 use super::{
     CONTEXT, ConvertView, CropView, DrawBase, DrawFrame, DrawGreys, Drawing, Kind, MoveTool,
-    PickGrey, Say, TurnLeft, TurnRight, ZoomIn, ZoomOut, ZoomReset,
+    PickBlack, PickGrey, PickWhite, Say, TurnLeft, TurnRight, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::app::picture::MAX_ZOOM;
 use crate::app::tips::Tip as _;
@@ -23,7 +23,7 @@ pub fn drawn_colour(kind: Kind) -> Hsla {
     match kind {
         Kind::Base => rgb(0xffd60a).into(),
         Kind::Frame => rgb(0x30d158).into(),
-        Kind::Greys | Kind::Neutral => rgb(0x64d2ff).into(),
+        Kind::Greys | Kind::Picked(_) => rgb(0x64d2ff).into(),
     }
 }
 
@@ -118,7 +118,7 @@ impl ConvertView {
                 CursorStyle::Arrow
             };
         }
-        if self.room.picking {
+        if self.room.picking.is_some() {
             return CursorStyle::Crosshair;
         }
         if self.room.busy || self.room.shows_crop() {
@@ -157,24 +157,23 @@ impl ConvertView {
         if !left
             || self.room.current.is_none()
             || self.room.busy
-            || (self.room.shows_crop() && !self.room.picking)
+            || (self.room.shows_crop() && self.room.picking.is_none())
         {
             return;
         }
         let Some(from) = self.negative_at(place, at) else {
             return;
         };
-        let kind = if self.room.picking {
-            Kind::Neutral
-        } else {
-            match self.room.tool {
+        let kind = match self.room.picking {
+            Some(pick) => Kind::Picked(pick),
+            None => match self.room.tool {
                 Tool::Base => Kind::Base,
                 Tool::Frame => Kind::Frame,
                 Tool::Greys => Kind::Greys,
                 Tool::Hand => return,
-            }
+            },
         };
-        let grip = if self.room.picking {
+        let grip = if self.room.picking.is_some() {
             None
         } else {
             self.grip_at(place, at)
@@ -285,7 +284,9 @@ impl ConvertView {
         }
         let id = negative.id;
         match kind {
-            Kind::Neutral => self.pick_neutral(id, picked, window, cx),
+            Kind::Picked(Pick::Grey) => self.pick_neutral(id, picked, window, cx),
+            Kind::Picked(Pick::Black) => self.pick_point(id, picked, false, window, cx),
+            Kind::Picked(Pick::White) => self.pick_point(id, picked, true, window, cx),
             Kind::Greys => {
                 self.room.drawn(Tool::Greys, picked);
                 self.changed(window, cx);
@@ -624,10 +625,32 @@ impl ConvertView {
                     .small()
                     .size_8()
                     .icon(IconName::Target)
-                    .selected(room.picking)
+                    .selected(room.picking == Some(Pick::Grey))
                     .disabled(locked)
                     .accessibility_label("Pick a grey").tip_keys("Pick a grey: then click on something that was grey in the scene, and warmth and tint are set to make it grey. Esc stops.", &PickGrey, CONTEXT)
-                    .on_click(cx.listener(|this, _, window, cx| this.pick_grey(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.start_pick(Pick::Grey, window, cx))),
+            )
+            .child(
+                Button::new("pick-black")
+                    .ghost()
+                    .small()
+                    .size_8()
+                    .icon(IconName::Moon)
+                    .selected(room.picking == Some(Pick::Black))
+                    .disabled(locked)
+                    .accessibility_label("Pick the black point").tip_keys("Pick the black point: then click on the darkest part of the picture, which should be black. Each channel's black point is set from it, so it comes out neutral. Esc stops.", &PickBlack, CONTEXT)
+                    .on_click(cx.listener(|this, _, window, cx| this.start_pick(Pick::Black, window, cx))),
+            )
+            .child(
+                Button::new("pick-white")
+                    .ghost()
+                    .small()
+                    .size_8()
+                    .icon(IconName::Sun)
+                    .selected(room.picking == Some(Pick::White))
+                    .disabled(locked)
+                    .accessibility_label("Pick the white point").tip_keys("Pick the white point: then click on the brightest part of the picture, which should be white. Each channel's white point is set from it, so it comes out neutral. Esc stops.", &PickWhite, CONTEXT)
+                    .on_click(cx.listener(|this, _, window, cx| this.start_pick(Pick::White, window, cx))),
             )
             .child(
                 Button::new("turn-left")

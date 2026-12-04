@@ -15,9 +15,12 @@
 //!    before the levels.
 //! 4. `lin` is encoded with a square root, `e = 1.075 * sqrt(lin) - 0.075`, which spreads
 //!    the tones the way the eye tells them apart.
-//! 5. Each channel is stretched between two of its own values, the ones a small share of
-//!    the frame lies below and above, onto `TARGET`. Done channel by channel, this makes
-//!    the darkest and the brightest tones neutral.
+//! 5. Each channel is stretched between two of its own values onto `TARGET`. Its black
+//!    point is the value a small share of the frame lies below. The white points come
+//!    from a sure highlight, the one 1 % of the frame lies above in each channel, pushed
+//!    up by the same share of each channel's span until one of them reaches the value a
+//!    small share of the frame lies above. The darkest tones and the sure highlights come
+//!    out neutral; a speck that is bright in one channel alone casts no colour.
 //! 6. The adjustments, in the order `Adjust` gives, then the curves.
 //! 7. The result is decoded to light, `w ^ 1.8`, the sRGB curve applied last, and kept on
 //!    16 bits.
@@ -63,6 +66,9 @@ const HOLDER_SHARE: f64 = 0.005;
 /// the last bin.
 const BIN: f32 = 0.0005;
 const E_MAX: f32 = 16.0;
+/// The share of the frame, in percent, that lies above a channel's sure highlight: what
+/// the white points are widened from, all channels alike.
+pub const SURE_HIGHLIGHTS: f32 = 1.0;
 /// A layer's contrast, as a share of green's, is held between these.
 pub const LAYER_RANGE: (f32, f32) = (0.5, 2.0);
 /// The layers are measured on a frame only when its green densities spread at least this
@@ -138,6 +144,43 @@ impl Linear {
 pub struct Levels {
     pub lo: [f32; 3],
     pub hi: [f32; 3],
+}
+
+/// A black or a white point given instead of the measured one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Point {
+    /// Encoded values, from 0, as a conversion's report gives them.
+    Encoded([f32; 3]),
+    /// A colour of the negative as the sensor read it, encoded with the film the
+    /// conversion uses: it stays right when the base or the layers change, and means the
+    /// same on any negative of that film.
+    OnNegative([f32; 3]),
+}
+
+/// The white points of the three channels from their black points `lo`, their sure
+/// highlights `sure` and the values a small share of the frame lies above, `top`. Each
+/// channel's span from black to sure highlight is widened by one share for all, the
+/// largest one that takes a channel to its `top`, short of the last value counted. The
+/// sure highlights then come out with the same value in every channel: a highlight
+/// bright in one channel alone, from dust or a scratch, widens all three alike instead
+/// of tinting the picture.
+fn widened_highlights(lo: [f32; 3], sure: [f32; 3], top: [f32; 3]) -> [f32; 3] {
+    let span: [f32; 3] = std::array::from_fn(|c| (sure[c] - lo[c]).max(0.0));
+    let spread = (0..3).filter(|&c| span[c] > 0.0);
+    let needed = spread
+        .clone()
+        .map(|c| (top[c] - sure[c]) / span[c])
+        .fold(f32::NEG_INFINITY, f32::max);
+    let room = spread
+        .map(|c| (E_MAX - sure[c]) / span[c])
+        .fold(f32::INFINITY, f32::min);
+    // none spread: nothing to widen, as when none needs it
+    let share = if needed.is_finite() {
+        needed.min(room).max(0.0)
+    } else {
+        0.0
+    };
+    std::array::from_fn(|c| (sure[c] + share * span[c]).clamp(0.0, E_MAX))
 }
 
 /// The film a negative is on: its bare base and the contrast of its dye layers, which
@@ -534,9 +577,9 @@ pub struct Options {
     /// `levels_shrink` gives for a RAW file as it is, 1 for a copy already that much
     /// smaller, so that both get the same.
     pub shrink: usize,
-    /// Encoded values, from 0, to use as black and white instead of the measured ones.
-    pub black: Option<[f32; 3]>,
-    pub white: Option<[f32; 3]>,
+    /// Black and white points to use instead of the measured ones.
+    pub black: Option<Point>,
+    pub white: Option<Point>,
     /// What is changed on the positive after that.
     pub adjust: Adjust,
 }
@@ -838,9 +881,13 @@ fn measure(
         .unwrap_or(0) as f32
             * BIN
     };
+    let lo = std::array::from_fn(|c| at(c, clip_shadows, false));
+    // the sure highlights never clip less than the white points asked for
+    let sure = std::array::from_fn(|c| at(c, SURE_HIGHLIGHTS.max(clip_highlights), true) + BIN);
+    let top = std::array::from_fn(|c| at(c, clip_highlights, true) + BIN);
     let levels = Levels {
-        lo: std::array::from_fn(|c| at(c, clip_shadows, false)),
-        hi: std::array::from_fn(|c| at(c, clip_highlights, true) + BIN),
+        lo,
+        hi: widened_highlights(lo, sure, top),
     };
     let share = |n: u64, of: u64| n as f64 / of as f64;
     Ok(Measured {
@@ -851,11 +898,13 @@ fn measure(
     })
 }
 
-/// The encoded values each channel of the frame lies between, measured on the frame
-/// shrunk `shrink` times: `clip_shadows` percent of it left out below, `clip_highlights`
-/// percent above, and the film holder left out altogether. Specks of dust (opaque, so
-/// white in the positive) and scratches fall in what is left out, as long as they cover
-/// less than that. The layers' contrasts are measured there too when not given.
+/// The encoded values each channel of the frame is stretched between, measured on the
+/// frame shrunk `shrink` times, the film holder left out altogether. The black points
+/// leave `clip_shadows` percent of it out below. The white points are widened from the
+/// sure highlights alike, until one of them leaves `clip_highlights` percent out above
+/// (`widened_highlights`). Specks of dust (opaque, so white in the positive) and
+/// scratches fall in what is left out, as long as they cover less than that. The layers'
+/// contrasts are measured there too when not given.
 pub fn auto_levels(
     img: &Linear,
     base: [f32; 3],
@@ -1057,11 +1106,16 @@ fn prepare(img: &Linear, options: &Options) -> Result<Prepared> {
                 .into(),
         );
     }
+    let film = Film::new(base, measured.layers);
+    let encoded = |point: Point| match point {
+        Point::Encoded(values) => values,
+        Point::OnNegative(rgb) => film.encoded(rgb),
+    };
     if let Some(black) = options.black {
-        levels.lo = black;
+        levels.lo = encoded(black);
     }
     if let Some(white) = options.white {
-        levels.hi = white;
+        levels.hi = encoded(white);
     }
     let by_hand = options.black.is_some() && options.white.is_some();
     if !by_hand && (0..3).any(|c| levels.hi[c] - levels.lo[c] < MIN_SPAN) {
@@ -1094,7 +1148,6 @@ fn prepare(img: &Linear, options: &Options) -> Result<Prepared> {
             }
         }
     }
-    let film = Film::new(base, measured.layers);
     Ok(Prepared {
         film,
         used: options.adjust.levels(levels),
@@ -1139,6 +1192,38 @@ pub fn neutral(img: &Linear, options: &Options, area: Area) -> Result<(f32, f32)
     let tint = x[1] / COLOUR_REACH;
     let warmth = (x[2] - x[0]) / (2.0 * COLOUR_REACH);
     Ok((warmth.clamp(-1.0, 1.0), tint.clamp(-1.0, 1.0)))
+}
+
+/// The colour of an area of the negative, as the sensor read it, to be its black point
+/// (`white` false) or its white point: what the level pickers set, channel by channel.
+/// Refused when, with everything else as asked, it would not leave black below white in
+/// every channel.
+pub fn picked_point(img: &Linear, options: &Options, area: Area, white: bool) -> Result<[f32; 3]> {
+    let colour = median_of(img, area, if white { "white point" } else { "black point" })?;
+    let mut others = options.clone();
+    if white {
+        others.white = None;
+    } else {
+        others.black = None;
+    }
+    let Prepared { film, report, .. } = prepare(img, &others)?;
+    let e = film.encoded(colour);
+    let names = ["red", "green", "blue"];
+    for (c, name) in names.iter().enumerate() {
+        if white && e[c] <= report.levels.lo[c] {
+            return Err(Error::Invalid(format!(
+                "That is no brighter than black in the {name} channel: pick the brightest \
+                 part of the positive, which should come out white."
+            )));
+        }
+        if !white && e[c] >= report.levels.hi[c] {
+            return Err(Error::Invalid(format!(
+                "That is no darker than white in the {name} channel: pick the darkest part \
+                 of the positive, which should come out black."
+            )));
+        }
+    }
+    Ok(colour)
 }
 
 /// The positive of a negative, and what was found on the way.
@@ -1455,7 +1540,7 @@ mod tests {
     #[test]
     fn a_point_given_by_hand_is_never_moved() {
         let flat = Options {
-            black: Some([0.5; 3]),
+            black: Some(Point::Encoded([0.5; 3])),
             white: None,
             base: Some(BASE),
             frame: Some((0, 8, 0, 8)),
@@ -1615,18 +1700,102 @@ mod tests {
     #[test]
     fn black_and_white_points_given_by_hand_replace_the_measured_ones() {
         let by_hand = Options {
-            black: Some([0.2, 0.2, 0.2]),
-            white: Some([0.6, 0.7, 0.8]),
+            black: Some(Point::Encoded([0.2, 0.2, 0.2])),
+            white: Some(Point::Encoded([0.6, 0.7, 0.8])),
             ..options()
         };
         let (_, report) = convert(&wedge(), &by_hand).unwrap();
         assert_eq!(report.levels.lo, [0.2, 0.2, 0.2]);
         assert_eq!(report.levels.hi, [0.6, 0.7, 0.8]);
         let upside_down = Options {
-            white: Some([0.1, 0.7, 0.8]),
+            white: Some(Point::Encoded([0.1, 0.7, 0.8])),
             ..by_hand
         };
         assert!(convert(&wedge(), &upside_down).is_err());
+    }
+
+    #[test]
+    fn the_white_points_widen_alike_from_the_sure_highlights() {
+        let lo = [0.2; 3];
+        // red needs a quarter more of its span to reach its top: all three get it, so the
+        // sure highlights land together, and no channel's top is cut
+        let hi = widened_highlights(lo, [0.6, 0.7, 0.8], [0.7, 0.7, 0.9]);
+        for (c, want) in [0.7, 0.825, 0.95].into_iter().enumerate() {
+            assert!((hi[c] - want).abs() < 1e-6, "{hi:?}");
+        }
+        // tops no higher than the sure highlights: those are the white points
+        assert_eq!(widened_highlights(lo, [0.6; 3], [0.5; 3]), [0.6; 3]);
+        // never past the last value counted, whichever channel gets there first
+        let hi = widened_highlights([0.0; 3], [15.0, 1.0, 1.0], [15.0, 3.0, 1.0]);
+        assert_eq!(hi[0], E_MAX);
+        assert!((hi[1] - 16.0 / 15.0).abs() < 1e-5, "{hi:?}");
+        // a channel with no span is left where its sure highlight is
+        assert_eq!(widened_highlights([0.5; 3], [0.5; 3], [0.9; 3]), [0.5; 3]);
+    }
+
+    #[test]
+    fn a_highlight_bright_in_one_channel_alone_casts_no_colour() {
+        let mut img = grey_wedge();
+        // a few specks denser in blue alone than anything else on the film: the brightest
+        // blue of the positive, a hundredth of a percent of the frame
+        for x in 100..103 {
+            for y in [20, 21] {
+                let [r, g, _] = exposed(2.2, [0.6; 3]);
+                img.px[y * img.w + x] = [r, g, exposed(2.8, [0.6; 3])[2]];
+            }
+        }
+        let (positive, report) = convert(&img, &options()).unwrap();
+        let hi = report.levels.hi;
+        assert!(
+            (hi[0] - hi[2]).abs() < 0.01 && (hi[1] - hi[2]).abs() < 0.01,
+            "{hi:?}"
+        );
+        // blue's speck reached its white point, the others widened the same way with it
+        let densest = Film::new(BASE, [1.0; 3]).encoded(exposed(2.2, [0.6; 3]));
+        assert!(
+            hi.iter().zip(densest).all(|(h, d)| h > &(d + 0.01)),
+            "{hi:?}"
+        );
+        for step in 1..22 {
+            let [r, g, b] = at(&positive, step * 10 + 5);
+            let spread = r.max(g).max(b) - r.min(g).min(b);
+            assert!(spread < 600, "step {step} is not neutral: {r} {g} {b}");
+        }
+    }
+
+    #[test]
+    fn a_point_picked_on_the_negative_is_black_or_white_in_each_channel() {
+        let img = wedge();
+        // the third step as black, the next to last as white
+        let black = picked_point(&img, &options(), (30, 40, 0, 40), false).unwrap();
+        let picked = Options {
+            black: Some(Point::OnNegative(black)),
+            ..options()
+        };
+        let white = picked_point(&img, &picked, (200, 210, 0, 40), true).unwrap();
+        let picked = Options {
+            white: Some(Point::OnNegative(white)),
+            ..picked
+        };
+        let (positive, _) = convert(&img, &picked).unwrap();
+        let (black_out, white_out) = (at(&positive, 35), at(&positive, 205));
+        for c in 0..3 {
+            assert!(
+                (black_out[c] as f32 - written(TARGET.0)).abs() < 300.0,
+                "{black_out:?}"
+            );
+            assert!(
+                (white_out[c] as f32 - written(TARGET.1)).abs() < 300.0,
+                "{white_out:?}"
+            );
+        }
+        // what lies beyond them is clipped
+        assert_eq!(at(&positive, 15), [at(&positive, 15)[0]; 3]);
+        assert!(at(&positive, 15).iter().all(|&v| v < black_out[1]));
+        // white picked on the bare base, below black, or black on the densest film, above
+        // the white point picked: refused
+        assert!(picked_point(&img, &options(), GAP, true).is_err());
+        assert!(picked_point(&img, &picked, (210, 220, 0, 40), false).is_err());
     }
 
     #[test]
