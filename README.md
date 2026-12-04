@@ -44,10 +44,10 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | A full roll scanned end to end | Run end to end on a full roll (X-T5, 35mm negatives) |
 | 120 parts (film bed, frames, O-ring roller and its leaf springs) | Printed and tested: with 10×2 mm O-rings and their leaf springs the film advances and scans correctly. The first version did not work: the film ran into the locking pins, the roller slipped on it, and the windows hid the gaps between frames. The leaf springs for 2.5 mm O-rings are **not printed** |
 | The app | Drawn with GPUI since #62. Run against the simulated scanner on Arch Linux (Wayland): calibration, scans with a pause, Check framing, and conversion of X-T5 RAW files. **Not yet run with the real camera and Arduino**; the window before it was, on Arch Linux and Windows 11 |
-| Linux packages (`.deb`, AppImage) | Built with cargo-packager on Debian 13: the `.deb` installs in a clean Debian 13 container, the AppImage opens on Arch Linux. Not yet run with the scanner |
+| Linux packages (`.deb`, AppImage) | Built with cargo-packager on Debian 13. Tested: the `.deb` and the AppImage install and run the app |
 | macOS app | Written, **never run** |
-| Windows installer (gphoto2 included, the camera set up from the app) | Now made by cargo-packager: **never built or run**. The Tauri installer before it ran on Windows 11 with the scanner |
-| Install command on Linux (`install.sh`) | Run in containers (Debian 13, Arch Linux, Fedora): installs the `.deb`, or the AppImage with gphoto2, a menu entry and the serial port rule. Not yet run on a desktop with the scanner |
+| Windows installer (gphoto2 included, the camera set up from the app) | Made by cargo-packager. Tested: installs and runs the app on Windows, gphoto2 included |
+| Install command on Linux (`install.sh`) | Tested: installs the `.deb`, or the AppImage with gphoto2, a menu entry and the serial port rule. Also run in Debian 13, Arch Linux and Fedora containers |
 | Install command on macOS (`install.sh`, building the app on the Mac) | Written, **never run** on a Mac (its steps run on Linux with stand-ins for the Mac's commands) |
 | Install command on Windows (`install.ps1`) | Written, **never run** on Windows (its download and release lookup run in PowerShell on Linux) |
 
