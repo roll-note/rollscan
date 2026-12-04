@@ -1,7 +1,7 @@
 # Turning a negative into a positive
 
 The app turns the RAW file of a frame shot on the scanner into a positive, saved as a
-16-bit TIFF. Colour or black-and-white; no camera or Arduino needed.
+TIFF (16 or 8 bits) or a JPEG. Colour or black-and-white; no camera or Arduino needed.
 
 ## In the app
 
@@ -27,11 +27,11 @@ serves every one). Point at any control for a moment to see what it does and its
 2. **Film base.** Pick the yellow tool beside the picture (or press `1`) and click on bare
    film (a gap or the rebate), or drag a rectangle over bare film only. A click measures a
    small square around it. The base serves every negative in the list, so they must be
-   the same film; it is kept until the app is quit.
+   the same film; it is kept until the app is quit or the last negative is taken out.
 3. **Frame.** Pick the green tool (`2`) and drag a rectangle just inside the frame,
    without rebate, gaps or film holder. The black and white points are measured there,
    and it is what the crop keeps.
-   - **Shape**, top left of the picture while drawing frames, keeps the frame to a
+   - **Shape**, in the bar over the picture while drawing frames, keeps the frame to a
      format's shape whichever way round it is drawn: 3:2 (35mm and 6 × 9), 1:1 (6 × 6),
      4:3 (6 × 4.5), 5:4 (6 × 7), 35mm panoramic, or free. A frame already drawn takes the
      new shape, the largest inside it, centred.
@@ -56,7 +56,7 @@ serves every one). Point at any control for a moment to see what it does and its
    the negative shown; it then follows the clipping and what is drawn on it. Until then
    its adjustments are greyed out. **As shot** goes back, and holding `B` shows it as
    shot for as long as the key is down. With negatives selected, **Convert N** under the
-   right panel turns them all into positives, or all back.
+   right panel (or Shift + `Y`) turns them all into positives, or all back.
 5. **Colour layers**, under **All negatives**: how much contrast the film's red and blue
    layers have, as a share of green's (see [step 2](#2-the-colour-layers) below). They are
    measured on each negative, and shown in grey in the two fields. To set them for every
@@ -116,8 +116,16 @@ serves every one). Point at any control for a moment to see what it does and its
    each shown with its value; a part with nothing set puts theirs back to none. Then pick
    the negatives selected, or every other one. What was ticked is kept for next time.
 9. **Save** (or `S`) the negative shown, or, with negatives selected, **Save N** saves
-   them all, converted on the screen or not. Files go to the scans' folder, named after
-   the RAW file: `DSCF0012_positive.tif`. Saving again replaces the file.
+   them all, converted on the screen or not. A dialog asks first:
+   - **Folder**: the scans' folder at first; **Choose…** picks another. The scans' own
+     folder, set in Scan, stays as it is.
+   - **File type**: **TIFF, 16 bits** keeps every tone, to edit further; **TIFF, 8 bits**
+     is half the size; **JPEG** is small, to share, at the **Quality** set with its
+     slider (1 to 100, 90 at first).
+
+   Files are named after the RAW file: `DSCF0012_positive.tif`, or `.jpg`. The dialog
+   says when files of those names are already there, which saving replaces. The folder,
+   the type and the quality are kept for next time.
 
 Under **This negative**, the warnings say when a channel was clipped in the scan, a scan
 was shot far too dark, a negative is thin, or film holder shows inside the frame area.
@@ -311,7 +319,9 @@ saturated than they were.
 
 In the app, adjustments, the black and white points picked, rotation and the frames of
 their own are per negative and forgotten on quit, like the list. The base, the shared
-frame, the layers and the clipping serve the whole list.
+frame, the greys, the layers, the clipping, the frame's shape and the crop serve the
+whole list. Taking out its last negative puts them all back as when the app opens, so
+the next film starts afresh.
 
 ## What goes wrong, and what happens then
 

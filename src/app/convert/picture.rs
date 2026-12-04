@@ -13,8 +13,10 @@ use super::geometry::{self, Grip};
 use super::room::{Pick, Tool};
 use super::{
     CONTEXT, ConvertView, CropView, DrawBase, DrawFrame, DrawGreys, Drawing, Kind, MoveTool,
-    PickBlack, PickGrey, PickWhite, Say, TurnLeft, TurnRight, ZoomIn, ZoomOut, ZoomReset,
+    PickBlack, PickGrey, PickWhite, PictureOnly, Say, TurnLeft, TurnRight, ZoomIn, ZoomOut,
+    ZoomReset,
 };
+use crate::app::alert;
 use crate::app::picture::MAX_ZOOM;
 use crate::app::tips::Tip as _;
 
@@ -413,6 +415,7 @@ impl ConvertView {
     ) -> impl IntoElement + use<> {
         let theme = cx.theme().colors;
         let radius = cx.theme().radius;
+        let radius_lg = cx.theme().radius_lg;
         let negative = self.room.current_negative().cloned();
         let as_shot = self.drawn_picture().is_some_and(|(_, _, shot)| shot);
         let mut stage = div()
@@ -457,24 +460,28 @@ impl ConvertView {
                     ),
             );
         }
-        // the tools beside the picture keep the window's height for it; the zoom, the
-        // frame's shape and what the app says float over it
+        // the tools beside the picture keep the window's height for it; what the app says
+        // floats over its bottom, the place and look of the window's alerts
         if let Some((text, kind)) = self.said.clone() {
-            let (icon, colour) = match kind {
+            let (icon, edge) = match kind {
                 Say::Info => (
-                    Icon::new(IconName::Info).into_any_element(),
-                    theme.foreground,
+                    Icon::new(IconName::Info)
+                        .text_color(theme.info)
+                        .into_any_element(),
+                    theme.info,
                 ),
-                Say::Busy => (Spinner::new().small().into_any_element(), theme.foreground),
+                Say::Busy => (Spinner::new().small().into_any_element(), theme.border),
                 Say::Error => (
-                    Icon::new(IconName::CircleAlert).into_any_element(),
+                    Icon::new(IconName::CircleX)
+                        .text_color(theme.danger)
+                        .into_any_element(),
                     theme.danger,
                 ),
             };
             stage = stage.child(
                 h_flex()
                     .absolute()
-                    .bottom_3()
+                    .bottom_6()
                     .left_0()
                     .right_0()
                     .justify_center()
@@ -482,14 +489,15 @@ impl ConvertView {
                         h_flex()
                             .gap_3()
                             .px_4()
-                            .py_3()
-                            .max_w(px(640.))
-                            .rounded(radius)
-                            .border_1()
-                            .border_color(theme.border)
+                            .py_3p5()
+                            .w(px(alert::WIDTH))
+                            .max_w(relative(0.9))
+                            .rounded(radius_lg)
+                            .border_2()
+                            .border_color(edge)
                             .bg(theme.popover)
+                            .shadow_lg()
                             .text_sm()
-                            .text_color(colour)
                             .child(icon)
                             .child(SelectableText::new("said", text)),
                     ),
@@ -499,57 +507,86 @@ impl ConvertView {
             return v_flex().flex_1().min_h_0().child(stage);
         }
         let shape_shown = self.room.tool == Tool::Frame && !self.room.shows_crop();
-        let stage = stage
-            .child(
-                v_flex()
-                    .absolute()
-                    .top_3()
-                    .right_3()
-                    .items_end()
-                    .gap_3()
-                    .child(self.render_zoom(cx))
-                    .when(as_shot, |corner| {
-                        corner.child(
-                            div()
-                                .px_2()
-                                .py_1()
-                                .rounded(radius)
-                                .bg(theme.background.opacity(0.8))
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                // a label on the picture: drawing goes on through it
-                                .child("As shot"),
-                        )
-                    }),
-            )
-            .when(shape_shown, |stage| {
-                stage.child(
+        // the zoom, the frame's shape and the label sit in a bar of their own over the
+        // picture, never on it: the picture's edges stay in view and can be drawn on
+        let bar = h_flex()
+            .id("picture-bar")
+            .flex_none()
+            .h(px(44.))
+            .px_3()
+            .gap_3()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            .text_sm()
+            .when(shape_shown, |bar| {
+                bar.child(
                     h_flex()
                         .id("frame-shape")
-                        .absolute()
-                        .top_3()
-                        .left_3()
                         .gap_3()
-                        .pl_3()
-                        .pr_1()
-                        .py_1()
-                        .rounded(radius)
-                        .border_1()
-                        .border_color(theme.border)
-                        .bg(theme.background.opacity(0.85))
-                        .occlude()
-                        .text_sm()
+                        .items_center()
                         .tip("The frame's shape: a film format's, either way round, or free. A frame already drawn takes it, kept inside and centred.")
                         .child(SelectableText::new("label", "Shape"))
                         .child(div().w(px(200.)).child(Select::new(&self.shape).small())),
                 )
-            });
+            })
+            .child(div().flex_1())
+            .when(as_shot, |bar| {
+                bar.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded(radius)
+                        .bg(theme.muted)
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("As shot"),
+                )
+            })
+            .child(self.render_zoom(cx))
+            .child(
+                Button::new("picture-only")
+                    .ghost()
+                    .small()
+                    .icon(if self.picture_only {
+                        IconName::Minimize
+                    } else {
+                        IconName::Maximize
+                    })
+                    .accessibility_label(if self.picture_only {
+                        "Show the panels again"
+                    } else {
+                        "Show the picture alone"
+                    })
+                    .selected(self.picture_only)
+                    .tip_keys(
+                        if self.picture_only {
+                            "Show the panels again (Esc too)"
+                        } else {
+                            "Show the picture alone, full screen: no panels, no strip, no tools"
+                        },
+                        &PictureOnly,
+                        CONTEXT,
+                    )
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.toggle_picture_only(window, cx)),
+                    ),
+            );
+        // the picture alone: the tools beside it go, their keys still work
+        let rail = (!self.picture_only).then(|| self.render_rail(cx));
         h_flex()
             .flex_1()
             .min_h_0()
             .items_stretch()
-            .child(self.render_rail(cx))
-            .child(stage)
+            .children(rail)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(bar)
+                    .child(stage),
+            )
     }
 
     /// Beside the picture: what a click on it does, and the negative's turn.
@@ -685,8 +722,8 @@ impl ConvertView {
             )
     }
 
-    /// Over the picture's corner: zoom out, the zoom (a click shows the whole picture),
-    /// zoom in.
+    /// In the bar over the picture, at its right: zoom out, the zoom (a click shows the
+    /// whole picture), zoom in.
     fn render_zoom(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme();
         let shown = self.picture_shown();
@@ -696,8 +733,6 @@ impl ConvertView {
             .rounded(theme.radius)
             .border_1()
             .border_color(theme.border)
-            .bg(theme.background.opacity(0.85))
-            .occlude()
             .child(
                 Button::new("zoom-out")
                     .ghost()

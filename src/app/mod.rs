@@ -4,6 +4,7 @@
 //! What may take a while (the hardware, a conversion) runs off the window's thread
 //! (`Backend::run`); what goes on without end (the session's events, the live view) runs
 //! on a thread of its own and hands each result to the window (`pump`).
+mod alert;
 mod assets;
 mod convert;
 mod instance;
@@ -176,6 +177,7 @@ pub fn run(port: u16, log_path: Option<&Path>, make_session: fn() -> Arc<Session
         .run(move |cx| {
             gpui_kit::init(cx);
             Theme::change(ThemeMode::Dark, None, cx);
+            alert::init(cx);
             root::init(cx);
             scan::init(cx);
             convert::init(cx);

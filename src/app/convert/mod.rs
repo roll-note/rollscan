@@ -9,6 +9,7 @@ mod histogram;
 mod inspector;
 mod picture;
 mod room;
+mod save;
 mod strip;
 
 use std::collections::HashMap;
@@ -16,8 +17,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::app::alert;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::notification::Notification;
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{IndexPath, WindowExt as _};
@@ -36,7 +37,7 @@ use super::pixels::{self, Picture};
 use super::prefs;
 use super::status::Status;
 use crate::darkroom::Added;
-use crate::negative::Report;
+use crate::negative::{FileType, Report};
 use crate::operations::Rgb;
 use crate::rollnote::{self, ApiError};
 use crate::session::Refused;
@@ -48,9 +49,11 @@ actions!(
         Next,
         SelectAll,
         ToggleConverted,
+        ConvertSelected,
         CropView,
         HoldShot,
         SaveShown,
+        PictureOnly,
         PickGrey,
         PickBlack,
         PickWhite,
@@ -89,7 +92,10 @@ pub fn init(cx: &mut App) {
             keys,
         ),
         KeyBinding::new("y", ToggleConverted, keys),
+        KeyBinding::new("shift-y", ConvertSelected, keys),
         KeyBinding::new("c", CropView, keys),
+        KeyBinding::new("f", PictureOnly, keys),
+        KeyBinding::new("f11", PictureOnly, keys),
         KeyBinding::new("b", HoldShot, keys),
         KeyBinding::new("s", SaveShown, keys),
         KeyBinding::new("g", PickGrey, keys),
@@ -127,7 +133,15 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ),
     ("Ctrl + A", "Select every negative; Esc selects none"),
     ("Y", "Convert the negative shown, or show it as shot again"),
+    (
+        "Shift + Y",
+        "Convert the negatives selected, or show them all as shot again",
+    ),
     ("C", "Show only the frame, or the whole picture again"),
+    (
+        "F",
+        "Show the picture alone, full screen; F or Esc brings the panels back",
+    ),
     ("B, held", "Show the negative as shot, to compare"),
     ("S", "Save the positive shown"),
     (
@@ -256,6 +270,10 @@ pub struct ConvertView {
     drawing: Option<Drawing>,
     panning: Option<Point<Pixels>>,
     space_held: bool,
+    /// The picture alone: no panels, no strip, no tools beside it.
+    picture_only: bool,
+    /// The window was put full screen with the picture alone, and leaves it with it.
+    made_fullscreen: bool,
     cursor: CursorStyle,
     said: Option<(SharedString, Say)>,
     say_timer: Option<Task<()>>,
@@ -454,6 +472,8 @@ impl ConvertView {
             drawing: None,
             panning: None,
             space_held: false,
+            picture_only: false,
+            made_fullscreen: false,
             cursor: CursorStyle::Arrow,
             said: None,
             say_timer: None,
@@ -518,7 +538,7 @@ impl ConvertView {
                         } else {
                             format!("{name}: {e}")
                         };
-                        window.push_notification(Notification::error(said), cx);
+                        alert::error(said, window, cx);
                     }
                 }
                 this.changed(window, cx);
@@ -544,66 +564,13 @@ impl ConvertView {
             let _ = this.update_in(cx, |this, window, cx| match picked {
                 Ok(Ok(Some(paths))) => this.add_paths(paths, window, cx),
                 Ok(Ok(None)) | Err(_) => {}
-                Ok(Err(e)) => window.push_notification(
-                    Notification::error(format!("Can't open the file picker: {e}")),
-                    cx,
-                ),
+                Ok(Err(e)) => alert::error(format!("Can't open the file picker: {e}"), window, cx),
             });
         })
         .detach();
     }
 
-    /// Another folder for the scans and the positives, picked in the system's picker.
-    fn pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Use this folder".into()),
-        });
-        let status = self.status.clone();
-        let backend = self.backend.clone();
-        cx.spawn_in(window, async move |_, cx| {
-            let folder = match picked.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(e)) => {
-                    let _ = cx.update(|window, cx| {
-                        window.push_notification(
-                            Notification::error(format!("Can't open the folder picker: {e}")),
-                            cx,
-                        )
-                    });
-                    None
-                }
-            };
-            let Some(folder) = folder else {
-                return;
-            };
-            let Ok(set) = cx.update(|_, cx| {
-                backend.run(cx, move |backend| {
-                    let mut changes = serde_json::Map::new();
-                    changes.insert(
-                        "out_dir".into(),
-                        Value::String(folder.to_string_lossy().into_owned()),
-                    );
-                    backend.session.update_settings(changes)
-                })
-            }) else {
-                return;
-            };
-            let done = set.await;
-            let _ = cx.update(|window, cx| {
-                if let Err(e) = done {
-                    window.push_notification(Notification::error(e), cx);
-                }
-                status.update(cx, |status, cx| status.reload(cx));
-            });
-        })
-        .detach();
-    }
-
-    /// Where the positives are saved: the scans' folder.
+    /// The scans' folder: where the positives go until another is picked to save them.
     fn out_dir(&self, cx: &App) -> String {
         self.status.read(cx).snap().settings.out_dir.clone()
     }
@@ -834,7 +801,7 @@ impl ConvertView {
                             base.rgb = Some(rgb);
                         }
                     }
-                    Err(e) => window.push_notification(Notification::error(e), cx),
+                    Err(e) => alert::error(e, window, cx),
                 }
                 this.changed(window, cx);
             });
@@ -866,7 +833,7 @@ impl ConvertView {
                     }
                     Err(e) => {
                         this.room.grey_refused();
-                        window.push_notification(Notification::error(e), cx);
+                        alert::error(e, window, cx);
                     }
                 }
                 this.changed(window, cx);
@@ -893,7 +860,7 @@ impl ConvertView {
                         mine.set(Slider::Tint, (tint * 100.0).round() as i32);
                         this.room.set_adjusted(id, mine);
                     }
-                    Err(e) => window.push_notification(Notification::error(e), cx),
+                    Err(e) => alert::error(e, window, cx),
                 }
                 this.changed(window, cx);
                 this.develop_if_converted(window, cx);
@@ -930,7 +897,7 @@ impl ConvertView {
                         }
                         this.room.set_adjusted(id, mine);
                     }
-                    Err(e) => window.push_notification(Notification::error(e), cx),
+                    Err(e) => alert::error(e, window, cx),
                 }
                 this.changed(window, cx);
                 this.develop_if_converted(window, cx);
@@ -1120,7 +1087,7 @@ impl ConvertView {
                         this.shot_key = Some((id, turns));
                     }
                     Ok(_) => {}
-                    Err(e) => window.push_notification(Notification::error(e), cx),
+                    Err(e) => alert::error(e, window, cx),
                 }
                 cx.notify();
             });
@@ -1163,13 +1130,17 @@ impl ConvertView {
             let done = job.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Err(e) = done {
-                    window.push_notification(Notification::error(e), cx);
+                    alert::error(e, window, cx);
                     return;
                 }
                 if let Some((_, Some(picture))) = this.thumbs.remove(&id) {
                     let _ = window.drop_image(picture.image);
                 }
-                match this.room.remove(id) {
+                let shown = this.room.remove(id);
+                if this.room.negatives.is_empty() {
+                    this.roll_forgotten(window, cx);
+                }
+                match shown {
                     Some(next) => this.select(next, window, cx),
                     None => this.changed(window, cx),
                 }
@@ -1178,15 +1149,39 @@ impl ConvertView {
         .detach();
     }
 
-    /// Saves a 16-bit TIFF of each negative, one after the other, said in the log.
-    fn save(&mut self, ids: Vec<u64>, window: &mut Window, cx: &mut Context<Self>) {
+    /// The list emptied and the room started afresh: the fields that serve the whole roll
+    /// show it, and the frame's shape is free again, for this run and the next.
+    fn roll_forgotten(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (field, value) in [
+            (&self.clip_shadows, self.room.clip_shadows),
+            (&self.clip_highlights, self.room.clip_highlights),
+        ] {
+            set_field(field, &value.to_string(), true, window, cx);
+        }
+        prefs::set("frame-shape", json!(self.room.frame_shape));
+        let free = SHAPES
+            .iter()
+            .position(|(ratio, _)| *ratio == self.room.frame_shape)
+            .map(IndexPath::new);
+        self.shape
+            .update(cx, |shape, cx| shape.set_selected_index(free, window, cx));
+    }
+
+    /// Saves each negative in `folder` as `kind`, one after the other, said in the log.
+    fn save(
+        &mut self,
+        ids: Vec<u64>,
+        folder: PathBuf,
+        kind: FileType,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.room.busy || ids.is_empty() {
             return;
         }
         self.room.busy = true;
         self.changed(window, cx);
-        let out_dir = self.out_dir(cx);
-        let folder = crate::settings::expand_user(&out_dir);
+        let shown_folder = short_path(&folder.to_string_lossy());
         let count = ids.len();
         cx.spawn_in(window, async move |this, cx| {
             let mut failed = 0;
@@ -1203,7 +1198,7 @@ impl ConvertView {
                     let recipe = this.room.recipe_for(id);
                     let given = recipe.clone();
                     let job = this.backend.run(cx, move |backend| {
-                        Ok(backend.darkroom.save(id, &given, &folder)?)
+                        Ok(backend.darkroom.save(id, &given, &folder, kind)?)
                     });
                     Some((name, recipe, job))
                 }) else {
@@ -1241,17 +1236,13 @@ impl ConvertView {
                 let saved = count - failed;
                 if failed > 0 {
                     this.say(
-                        format!("{failed} of {count} not saved: see Roll, Saved in."),
+                        format!("{failed} of {count} not saved: see All negatives, Saved."),
                         Say::Error,
                         cx,
                     );
                 } else {
                     this.say(
-                        format!(
-                            "{} saved in {}.",
-                            plural(saved, "positive"),
-                            short_path(&out_dir)
-                        ),
+                        format!("{} saved in {}.", plural(saved, "positive"), shown_folder),
                         Say::Info,
                         cx,
                     );
@@ -1264,7 +1255,7 @@ impl ConvertView {
 
     fn save_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(id) = self.room.current {
-            self.save(vec![id], window, cx);
+            self.open_save(vec![id], window, cx);
         }
     }
 
@@ -1284,8 +1275,42 @@ impl ConvertView {
         s.sends_now().is_some() && !s.sends_scans()
     }
 
-    fn send_chosen_to_rollnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.send_to_rollnote(self.chosen(), window, cx);
+    pub(super) fn send_chosen_to_rollnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_send(self.chosen(), window, cx);
+    }
+
+    /// Asks before sending `ids` to the shoot picked: how many, and where they go.
+    fn confirm_send(&mut self, ids: Vec<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        let s = self.status.read(cx).snap().settings.clone();
+        if s.sends_now().is_none() || self.room.busy || ids.is_empty() {
+            return;
+        }
+        let shoot = s.rollnote_shoot_name.clone();
+        let title: SharedString = match ids.as_slice() {
+            [id] => match self.room.negative(*id) {
+                Some(n) => format!("Send the positive of {} to {shoot}?", n.name),
+                None => return,
+            },
+            _ => format!("Send {} to {shoot}?", plural(ids.len(), "positive")),
+        }
+        .into();
+        let view = cx.entity().downgrade();
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let view = view.clone();
+            let ids = ids.clone();
+            alert
+                .title(title.clone())
+                .description(
+                    "Converted as set on the screen, they go in file order to the shoot's frames without a picture. Nothing is saved, and no picture in RollNote is replaced.",
+                )
+                .ok_text("Send")
+                .show_cancel(true)
+                .on_ok(move |_, window, cx| {
+                    let ids = ids.clone();
+                    let _ = view.update(cx, |this, cx| this.send_to_rollnote(ids, window, cx));
+                    true
+                })
+        });
     }
 
     /// Converts the negatives `ids` as they are set on the screen and sends them, without
@@ -1638,6 +1663,9 @@ impl ConvertView {
         // selection goes
         if self.room.picking.is_some() {
             self.room.picking = None;
+        } else if self.picture_only {
+            self.toggle_picture_only(window, cx);
+            return;
         } else if self.room.tool != Tool::Hand {
             self.room.tool = Tool::Hand;
         } else if !self.room.selected.is_empty() {
@@ -1663,6 +1691,26 @@ impl ConvertView {
     /// Whether a picture of the negative shown is drawn: zooming has something to act on.
     fn picture_shown(&self) -> bool {
         self.display.is_some() && self.room.current_negative().is_some()
+    }
+
+    /// The picture alone, the window full screen, or the panels back. A window already
+    /// full screen stays so after.
+    pub(super) fn toggle_picture_only(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.picture_only = !self.picture_only;
+        if self.picture_only {
+            self.made_fullscreen = !window.is_fullscreen();
+            if self.made_fullscreen {
+                window.toggle_fullscreen();
+            }
+        } else if std::mem::take(&mut self.made_fullscreen) && window.is_fullscreen() {
+            window.toggle_fullscreen();
+        }
+        cx.notify();
+    }
+
+    /// Whether the picture is shown alone: the window's own bar goes too.
+    pub fn picture_only(&self) -> bool {
+        self.picture_only
     }
 
     /// The picture drawn now and the turn it was made with: as shot while B is held over
@@ -1747,7 +1795,7 @@ fn raw_stem(name: &str) -> String {
 fn sent_line(sent: usize, tried: usize, left_over: usize, name: &str) -> String {
     let mut line = format!("{sent} sent to {name}.");
     if sent < tried {
-        line += &format!(" {} not sent: see Roll, Saved in.", tried - sent);
+        line += &format!(" {} not sent: see All negatives, Saved.", tried - sent);
     }
     if left_over > 0 {
         line += &format!(
@@ -1813,9 +1861,12 @@ impl Focusable for ConvertView {
 
 impl Render for ConvertView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let stage = v_flex_full()
-            .child(self.render_stage(window, cx))
-            .child(self.render_strip(cx));
+        let picture_only = self.picture_only;
+        let mut stage = v_flex_full().child(self.render_stage(window, cx));
+        if !picture_only {
+            stage = stage.child(self.render_strip(cx));
+        }
+        let inspector = (!picture_only).then(|| self.render_inspector(window, cx));
         div()
             .id("convert")
             .key_context(CONTEXT)
@@ -1835,6 +1886,20 @@ impl Render for ConvertView {
                 let on = !this.room.is_converted(this.room.current);
                 this.show_converted(on, window, cx);
             }))
+            .on_action(cx.listener(|this, _: &ConvertSelected, window, cx| {
+                if this.room.busy {
+                    return;
+                }
+                if this.room.picked_ids().is_empty() {
+                    this.say(
+                        "Select the negatives to convert first: Ctrl + click them in the strip, or Ctrl + A for all",
+                        Say::Info,
+                        cx,
+                    );
+                    return;
+                }
+                this.convert_many(window, cx);
+            }))
             .on_action(
                 cx.listener(|this, _: &CropView, window, cx| this.toggle_crop_view(window, cx)),
             )
@@ -1844,6 +1909,9 @@ impl Render for ConvertView {
                 }
             }))
             .on_action(cx.listener(|this, _: &SaveShown, window, cx| this.save_shown(window, cx)))
+            .on_action(cx.listener(|this, _: &PictureOnly, window, cx| {
+                this.toggle_picture_only(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &PickGrey, window, cx| {
                     this.start_pick(Pick::Grey, window, cx)
@@ -1903,7 +1971,7 @@ impl Render for ConvertView {
             }))
             .on_key_up(cx.listener(Self::on_key_up))
             .child(stage)
-            .child(self.render_inspector(window, cx))
+            .children(inspector)
     }
 }
 
@@ -1925,7 +1993,7 @@ mod tests {
         assert_eq!(sent_line(3, 3, 0, "Paris"), "3 sent to Paris.");
         assert_eq!(
             sent_line(1, 2, 4, "Paris"),
-            "1 sent to Paris. 1 not sent: see Roll, Saved in. 4 not sent: every frame of \
+            "1 sent to Paris. 1 not sent: see All negatives, Saved. 4 not sent: every frame of \
              Paris has a picture. Add frames in RollNote to send them."
         );
     }

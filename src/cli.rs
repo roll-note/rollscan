@@ -619,7 +619,7 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         positive = positive.oriented(None, *rotate);
     }
     let out = out.clone().unwrap_or_else(|| path.with_extension("tif"));
-    positive.save(&out)?;
+    positive.save(&out, negative::FileType::Tiff16)?;
     let [r, g, b] = report.base;
     writeln!(cli.out, "Film base: {r:.4} {g:.4} {b:.4}")?;
     let [r, g, b] = report.wb;

@@ -77,7 +77,11 @@ impl ConvertView {
             .accessibility_label("Add RAW files")
             .disabled(busy)
             .w(px(56.))
-            .h(px(THUMB_H)).tip("Add RAW files, or drop them anywhere on the window. The files themselves are never changed.")
+            // as tall as the negatives beside it, the strip's row stretching it; alone, a
+            // small picture's height
+            .h_auto()
+            .min_h(px(THUMB_H))
+            .tip("Add RAW files, or drop them anywhere on the window. The files themselves are never changed.")
             .on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx)));
         let tiles = room
             .negatives
@@ -89,6 +93,10 @@ impl ConvertView {
                     .w(px(TILE_W))
                     .flex_none()
                     .gap_1p5()
+                    // a negative's frame, so the pictures line up
+                    .p_1p5()
+                    .border_2()
+                    .border_color(transparent_black())
                     .child(
                         h_flex()
                             .h(px(THUMB_H))
@@ -114,7 +122,7 @@ impl ConvertView {
             .child(
                 h_flex()
                     .id("negatives")
-                    .items_start()
+                    .items_stretch()
                     .gap_3()
                     .px_4()
                     .pb_4()

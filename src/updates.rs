@@ -26,14 +26,20 @@ fn numbers(version: &str) -> Option<[u64; 3]> {
 }
 
 /// The release Forgejo answered with (its API's release object), if it is newer than
-/// `current`.
+/// `current`. A pre-release of this app (`1.0.0-rc.1`) comes before its release
+/// (`1.0.0`).
 pub fn newer_than(current: &str, release: &Value) -> Option<NewVersion> {
     if release["draft"] == true || release["prerelease"] == true {
         return None;
     }
     let tag = release["tag_name"].as_str()?;
     let version = tag.strip_prefix('v').unwrap_or(tag);
-    if numbers(version)? <= numbers(current)? {
+    let (core, pre) = match current.split_once('-') {
+        Some((core, _)) => (core, true),
+        None => (current, false),
+    };
+    let (released, running) = (numbers(version)?, numbers(core)?);
+    if released < running || (released == running && !pre) {
         return None;
     }
     // made here rather than taken from the answer: the page asks the app to open it
@@ -94,6 +100,13 @@ mod tests {
     fn the_same_or_an_older_release_is_not_new() {
         assert!(newer_than("0.7.0", &release("v0.7.0")).is_none());
         assert!(newer_than("0.7.0", &release("v0.6.2")).is_none());
+    }
+
+    #[test]
+    fn a_pre_release_running_is_told_of_its_release_and_of_later_ones() {
+        assert!(newer_than("1.0.0-rc.1", &release("v1.0.0")).is_some());
+        assert!(newer_than("1.0.0-rc.1", &release("v1.0.1")).is_some());
+        assert!(newer_than("1.0.0-rc.1", &release("v0.17.0")).is_none());
     }
 
     #[test]
