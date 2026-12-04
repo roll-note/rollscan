@@ -181,8 +181,9 @@ the frames in RollNote first.
 
 ![The RollNote group at the bottom of the left side, with a key kept and a shoot picked](images/app-rollnote.png)
 
-*A key kept and the shoot **Lisieux in red** picked: its 36 frames and its film show
-under it, and the checklist says which frames the scan's pictures will go to.*
+*A key kept for a RollNote served on this computer, its server shown above it, and the
+shoot **Lisieux in red** picked: its 36 frames and its film show under it, and the
+checklist says which frames the scan's pictures will go to.*
 
 Each picture is sent at 1600 px on its long edge. The checklist over **Start scan** says
 which frames the scan's pictures will go to, warns when those frames' numbers aren't the
