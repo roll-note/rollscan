@@ -227,6 +227,9 @@ impl ScanView {
                 .into_any_element(),
             Some(_) => div()
                 .text_sm()
+                // truncate() hides the overflow, which lets the column shrink the row to
+                // nothing when the panel is taller than the window: keep its height
+                .flex_shrink_0()
                 .truncate()
                 .child(SelectableText::new(
                     "server-shown",
