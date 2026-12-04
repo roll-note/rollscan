@@ -102,8 +102,8 @@ serves every one). Point at any control for a moment to see what it does and its
 
    ![A positive with its adjustments in use, shown cropped to the frame](images/app-convert-adjust.png)
 
-   *The same negative converted, with more exposure and contrast and warmer mid-tones,
-   shown cropped to the frame.*
+   *The same negative converted, its white point picked on a cloud, with a little less
+   exposure, more contrast and warmer mid-tones, shown cropped to the frame.*
 
 7. **Crop and turn.** The crop tool beside the picture (`C`) shows only the frame, as
    kept; press it again to redraw or move the frame. **Crop saved files to the frame**,
@@ -126,6 +126,8 @@ serves every one). Point at any control for a moment to see what it does and its
    Files are named after the RAW file: `DSCF0012_positive.tif`, or `.jpg`. The dialog
    says when files of those names are already there, which saving replaces. The folder,
    the type and the quality are kept for next time.
+
+   ![The Save dialog: the folder, and JPEG picked with its quality at 90](images/app-convert-save.png)
 
 Under **This negative**, the warnings say when a channel was clipped in the scan, a scan
 was shot far too dark, a negative is thin, or film holder shows inside the frame area.
