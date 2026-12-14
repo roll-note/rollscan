@@ -103,11 +103,17 @@ pub fn command(program: &str) -> Command {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    match system("LD_LIBRARY_PATH") {
-        Some(folders) if !folders.is_empty() => command.env("LD_LIBRARY_PATH", folders),
-        _ => command.env_remove("LD_LIBRARY_PATH"),
+    match library_path(system("LD_LIBRARY_PATH")) {
+        Some(folders) => command.env("LD_LIBRARY_PATH", folders),
+        None => command.env_remove("LD_LIBRARY_PATH"),
     };
     command
+}
+
+/// The libraries a command is given: the system's folders, or none at all when there are
+/// none, rather than an empty list.
+fn library_path(folders: Option<OsString>) -> Option<OsString> {
+    folders.filter(|folders| !folders.is_empty())
 }
 
 pub fn run(argv: &[&str], timeout: Option<Duration>) -> io::Result<Output> {
@@ -287,6 +293,50 @@ mod tests {
     }
 
     #[test]
+    fn a_command_that_ends_within_its_time_is_left_to_end() {
+        let out = run(
+            &["sh", "-c", "sleep 0.2; echo done"],
+            Some(Duration::from_secs(10)),
+        );
+        assert_eq!(out.unwrap().stdout, "done\n");
+    }
+
+    #[test]
+    fn a_command_stopped_is_given_its_grace_to_end_by_itself() {
+        // it ends on its own once its input ends, a little after: given 10 s, it does
+        let done = crate::testing::tmp_dir().join("ended");
+        let script = format!("cat >/dev/null; sleep 0.2; touch {}", done.display());
+        let mut sh = talk_in(None, &["sh", "-c", &script]).unwrap();
+        sh.stop(Duration::from_secs(10));
+        assert!(done.exists(), "killed before it could end");
+    }
+
+    #[test]
+    fn a_command_let_go_of_is_stopped() {
+        let pid_file = crate::testing::tmp_dir().join("pid");
+        let script = format!("echo $$ > {}; exec sleep 30", pid_file.display());
+        let sh = talk_in(None, &["sh", "-c", &script]).unwrap();
+        let started = Instant::now();
+        let pid = loop {
+            if let Some(pid) = std::fs::read_to_string(&pid_file)
+                .ok()
+                .filter(|pid| pid.ends_with('\n'))
+            {
+                break pid.trim().to_string();
+            }
+            assert!(started.elapsed() < Duration::from_secs(5), "never started");
+            thread::sleep(Duration::from_millis(10));
+        };
+        drop(sh);
+        let alive = |pid: &str| run(&["kill", "-0", pid], None).unwrap().ok();
+        let still_running = alive(&pid);
+        if still_running {
+            let _ = run(&["kill", &pid], None);
+        }
+        assert!(!still_running, "still running after it was let go of");
+    }
+
+    #[test]
     fn captures_output_and_exit_code() {
         let out = run(&["sh", "-c", "echo out; echo err >&2; exit 3"], None).unwrap();
         assert_eq!(
@@ -335,6 +385,21 @@ mod tests {
         assert_eq!(
             search_path(None, &homebrew).unwrap(),
             "/opt/homebrew/bin:/usr/local/bin"
+        );
+    }
+
+    #[test]
+    fn the_tools_folder_is_searched_first_and_an_empty_library_path_is_none() {
+        if !cfg!(target_os = "macos") {
+            let tools = Path::new("/opt/rollscan/tools");
+            assert_eq!(searched_first(Some(tools)), [tools.to_path_buf()]);
+            assert!(searched_first(None).is_empty());
+        }
+        assert_eq!(library_path(None), None);
+        assert_eq!(library_path(Some("".into())), None);
+        assert_eq!(
+            library_path(Some("/usr/lib".into())),
+            Some("/usr/lib".into())
         );
     }
 

@@ -140,7 +140,9 @@ mod tests {
     use super::*;
 
     /// A serial line that answers with the lines it was given, and records what was sent.
+    /// Its first reads fail with `errors`, one each, before any answer comes.
     struct FakeSerial {
+        errors: Vec<io::ErrorKind>,
         answers: Vec<u8>,
         written: Arc<Mutex<Vec<String>>>,
     }
@@ -160,6 +162,9 @@ mod tests {
 
     impl Read for FakeSerial {
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if !self.errors.is_empty() {
+                return Err(self.errors.remove(0).into());
+            }
             if self.answers.is_empty() {
                 return Err(io::ErrorKind::TimedOut.into()); // what the real port does when nothing comes
             }
@@ -169,8 +174,13 @@ mod tests {
     }
 
     fn link(answers: &str) -> (Arduino, Arc<Mutex<Vec<String>>>) {
+        link_failing(&[], answers)
+    }
+
+    fn link_failing(errors: &[io::ErrorKind], answers: &str) -> (Arduino, Arc<Mutex<Vec<String>>>) {
         let written = Arc::new(Mutex::new(Vec::new()));
         let serial = FakeSerial {
+            errors: errors.to_vec(),
             answers: answers.as_bytes().to_vec(),
             written: written.clone(),
         };
@@ -197,6 +207,21 @@ mod tests {
         let (mut a, _) = link("");
         let err = a.move_steps(20).unwrap_err();
         assert_eq!(err.to_string(), "no answer from the Arduino after M20");
+        assert_eq!(a.position, 0);
+    }
+
+    #[test]
+    fn an_interrupted_read_is_tried_again() {
+        let (mut a, _) = link_failing(&[io::ErrorKind::Interrupted], "OK\r\n");
+        a.move_steps(20).unwrap();
+        assert_eq!(a.position, 20);
+    }
+
+    #[test]
+    fn a_port_that_fails_is_not_taken_for_a_silent_arduino() {
+        let (mut a, _) = link_failing(&[io::ErrorKind::BrokenPipe], "OK\r\n");
+        let err = a.move_steps(20).unwrap_err();
+        assert!(matches!(&err, Error::Io(e) if e.kind() == io::ErrorKind::BrokenPipe));
         assert_eq!(a.position, 0);
     }
 
@@ -235,5 +260,16 @@ mod tests {
         a.move_settled(0, Play::UNMEASURED).unwrap();
         assert!(written.lock().unwrap().is_empty());
         assert_eq!(a.position, 0);
+    }
+
+    #[test]
+    fn zero_move_on_a_measured_rig_sends_nothing() {
+        let (mut a, written) = link("");
+        let play = Play {
+            backlash: 67,
+            dead_start: 14,
+        };
+        a.move_settled(0, play).unwrap();
+        assert!(written.lock().unwrap().is_empty());
     }
 }

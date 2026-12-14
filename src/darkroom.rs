@@ -358,6 +358,8 @@ mod tests {
         assert!(room.negative(2).is_err());
         let (picture, report) = room.preview(1, &recipe()).unwrap();
         assert_eq!((picture.w, picture.h), (2000, 1000));
+        // in the positive the bare film is black, the densest film nearly white
+        assert!(picture.pixel(10, 500) == [0, 0, 0] && picture.pixel(1990, 500)[0] > 240);
         assert!((report.base[0] - 0.6).abs() < 1e-3, "{report:?}");
         assert!((report.wb[2] - 2.0).abs() < 1e-2, "{report:?}");
         assert!(report.warnings.is_empty());
@@ -569,6 +571,85 @@ mod tests {
         };
         let saved = room.save(1, &turned, &out, FileType::Tiff16).unwrap();
         assert_eq!((saved.w, saved.h), (2000, 3600));
+        // and turned without a crop: the whole picture stands up
+        let turned = Recipe {
+            rotate: 1,
+            ..recipe()
+        };
+        let saved = room.save(1, &turned, &out, FileType::Tiff16).unwrap();
+        assert_eq!((saved.w, saved.h), (2000, 4000));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_grey_picked_comes_out_grey() {
+        let (room, dir) = darkroom("neutral");
+        add(&room, &dir, "a.RAF");
+        // the layers given equal: the ramp, grey in the scene, comes out with a cast
+        let cast = Recipe {
+            layers: Some([1.0, 1.0, 1.0]),
+            ..recipe()
+        };
+        let spread = |recipe: &Recipe| {
+            let (picture, _) = room.preview(1, recipe).unwrap();
+            let [r, g, b] = picture.pixel(1025, 500);
+            r.max(g).max(b) - r.min(g).min(b)
+        };
+        assert!(spread(&cast) > 5);
+        let (warmth, tint) = room.neutral(1, &cast, [2000, 2100, 500, 1500]).unwrap();
+        let picked = Recipe {
+            adjust: Adjust {
+                warmth,
+                tint,
+                ..Adjust::default()
+            },
+            ..cast.clone()
+        };
+        assert!(spread(&picked) <= 1, "{warmth} {tint}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_black_point_picked_on_the_bare_film_is_the_film_s_colour() {
+        let (room, dir) = darkroom("points");
+        add(&room, &dir, "a.RAF");
+        let black = room
+            .point_at(1, &recipe(), [40, 360, 100, 1900], false)
+            .unwrap();
+        for c in 0..3 {
+            assert!((black[c] - BASE[c]).abs() < 1e-3, "{black:?}");
+        }
+        // the bare film is no white point
+        assert!(
+            room.point_at(1, &recipe(), [40, 360, 100, 1900], true)
+                .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_area_of_the_raw_file_is_rounded_inward_and_never_empty() {
+        let within = |w, h| Linear { w, h, px: vec![] };
+        // a pixel of the small copy only partly inside the area stays out
+        assert_eq!(
+            shrink_area([401, 3999, 1, 1999], 2, &within(2000, 1000)),
+            (201, 1999, 1, 999)
+        );
+        // smaller than a pixel of the small copy: still one pixel
+        assert_eq!(
+            shrink_area([10, 11, 10, 11], 4, &within(1000, 500)),
+            (3, 4, 3, 4)
+        );
+        assert_eq!(
+            shrink_area([0, 1, 0, 1], 4, &within(1000, 500)),
+            (0, 1, 0, 1)
+        );
+        // past the picture's edge: its last pixel
+        assert_eq!(
+            shrink_area([5000, 6000, 3000, 4000], 4, &within(1000, 500)),
+            (999, 1000, 499, 500)
+        );
+        // even of a picture with nothing in it, rather than a panic
+        assert_eq!(shrink_area([0, 8, 0, 8], 4, &within(0, 0)), (0, 1, 0, 1));
     }
 }

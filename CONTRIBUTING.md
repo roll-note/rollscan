@@ -31,6 +31,24 @@ The tests need no hardware: they run against a simulated scanner
 ([`src/testing/rig.rs`](src/testing/rig.rs)). New behavior comes with a test, ideally
 written first and seen failing.
 
+To check the tests themselves, [cargo-mutants](https://mutants.rs)
+(`cargo install cargo-mutants`) breaks the code one small change at a time and reports
+each change no test noticed, in `mutants.out/missed.txt`. It only covers the files listed
+in [`.cargo/mutants.toml`](.cargo/mutants.toml) for now. Some of its changes make a test
+fill the memory in seconds (a loop that never ends, adding to a list): run without a
+limit, that takes the whole computer down. On Linux, run it like this, with
+`MemoryMax` at about half your memory:
+
+```bash
+mkdir -p ~/.cache/rollscan-mutants
+TMPDIR=~/.cache/rollscan-mutants systemd-run --user --scope -p MemoryMax=16G \
+    -p MemorySwapMax=0 -p OOMPolicy=continue cargo mutants -j 3
+```
+
+A test that runs out of memory is then stopped alone, and counts as having noticed the
+change; `TMPDIR` keeps the copies of the code it builds in on the disk, not in memory.
+It takes hours.
+
 Every pull request into `main` is checked on Forgejo
 ([`.forgejo/workflows/`](.forgejo/workflows/)): formatting, Clippy and tests on Linux,
 Clippy on the Windows-only code and, when what they cover changed, the firmware's

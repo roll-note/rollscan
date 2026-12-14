@@ -561,6 +561,20 @@ mod tests {
     }
 
     #[test]
+    fn calibrate_refuses_a_long_move_that_goes_no_further_than_the_short_one() {
+        // 90 px for 200 steps, then 90 px again for 600: the film slips, or the motor stalls
+        let a = strip_1024(&[(250, 350)]);
+        let mut camera = Shots(vec![a.clone(), roll(&a, 90), roll(&a, 180)]);
+        let mut rig = Rig::new(RigSpec::default());
+        let err = calibrate(&mut camera, &mut rig.arduino, Negative, None, CAL_STEPS).unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with("The picture only moved 90.0 px for 600 motor steps."),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn transport_test_moves_forward_then_back() {
         let mut rig = Rig::new(RigSpec::default());
         transport_test(&mut rig.arduino).unwrap();
@@ -593,8 +607,13 @@ mod tests {
         let y = img.h / 2;
         assert_eq!(out.pixel(0, y), RED); // the frame's gaps: red
         assert_eq!(out.pixel(1023, y), RED);
-        assert_eq!(out.pixel(300, y), FAINT); // the stripe: faint
-        assert_eq!(out.pixel(80, y), GREEN); // the frame's edges: green
+        assert_eq!(out.pixel(300, y), FAINT); // the stripe: faint, all round
+        assert_eq!(out.pixel(319, y), FAINT);
+        assert_eq!(out.pixel(310, 0), FAINT);
+        assert_eq!(out.pixel(310, img.h - 1), FAINT);
+        assert_ne!(out.pixel(310, y), FAINT);
+        assert_eq!(out.pixel(80, y), GREEN); // the frame's edges: green, one pixel wide
+        assert_eq!(out.pixel(79, y), RED);
         assert_eq!(out.pixel(944, y), GREEN);
         assert_eq!(out.pixel(512, y), GREEN); // the frame's center, over the image's
     }
@@ -606,6 +625,94 @@ mod tests {
         let out = annotate(&img, &detect_frame(&img, Negative, None, None));
         assert_eq!((out.w, out.h, out.px.len()), (1024, 768, 1024 * 768 * 3));
         assert_eq!(out.to_jpeg(85).unwrap()[..2], [0xff, 0xd8]);
+    }
+
+    #[test]
+    fn annotate_draws_on_the_picture_as_it_was() {
+        let img = Gray {
+            w: 64,
+            h: 8,
+            px: vec![0.5; 64 * 8],
+        };
+        let out = annotate(&img, &detect_frame(&img, Negative, None, None));
+        assert_eq!(out.pixel(5, 4), [127; 3]);
+        assert_eq!(out.pixel(32, 4), WHITE); // the picture's middle
+    }
+
+    #[test]
+    fn annotate_draws_a_frame_off_center_where_it_is() {
+        let img = Gray {
+            w: 1024,
+            h: 8,
+            px: vec![0.5; 1024 * 8],
+        };
+        // a frame 300 px wide, from column 140 to 440, between two gaps; two more
+        // stripes, near its edges but not at them
+        let found = Detection {
+            status: Status::Ok,
+            offset_px: Some(-222.0),
+            frame_width_px: Some(300.0),
+            gaps: vec![(60, 80), (100, 140), (440, 480), (700, 720)],
+        };
+        let out = annotate(&img, &found);
+        let at = |x| out.pixel(x, 4);
+        assert_eq!([at(140), at(290), at(440)], [GREEN; 3]);
+        assert_eq!(at(512), WHITE);
+        assert_eq!([at(100), at(479)], [RED; 2]);
+        assert_eq!([at(60), at(700)], [FAINT; 2]);
+        // a frame of no width is no frame
+        let none = Detection {
+            offset_px: Some(0.0),
+            frame_width_px: Some(0.0),
+            gaps: vec![],
+            ..found
+        };
+        assert_eq!(annotate(&img, &none).pixel(512, 4), WHITE);
+    }
+
+    #[test]
+    fn a_png_of_one_red_pixel_is_the_one_every_reader_knows() {
+        let png = Rgb {
+            w: 1,
+            h: 1,
+            px: vec![255, 0, 0],
+        }
+        .to_png();
+        assert_eq!(png[..8], *b"\x89PNG\r\n\x1a\n");
+        // the header and its checksum, as in any 1 x 1 RGB picture
+        assert_eq!(
+            png[8..33],
+            *b"\0\0\0\x0dIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90\x77\x53\xde"
+        );
+        // the pixels: one stored block of the row's 4 bytes (filter 0, then red), and
+        // their Adler-32 (a = 1 + 255 = 0x100, b = 1 + 256 * 3 = 0x301)
+        assert_eq!(png[33..41], *b"\0\0\0\x0fIDAT");
+        assert_eq!(
+            png[41..56],
+            [
+                0x78, 0x01, 1, 4, 0, 0xfb, 0xff, 0, 255, 0, 0, 0x03, 0x01, 0x01, 0x00
+            ]
+        );
+        // the end, with the checksum every PNG ends on
+        assert_eq!(png[60..], *b"\0\0\0\0IEND\xae\x42\x60\x82");
+    }
+
+    #[test]
+    fn a_png_larger_than_a_stored_block_is_cut_in_two() {
+        // 200 rows of 1 + 600 bytes: 120200, one block of 65535 and one of 54665
+        let png = Rgb {
+            w: 200,
+            h: 200,
+            px: vec![7; 200 * 200 * 3],
+        }
+        .to_png();
+        let data = &png[41..];
+        assert_eq!(data[2..7], [0, 0xff, 0xff, 0, 0]); // not the last
+        let second = 7 + 65535;
+        assert_eq!(
+            data[second..second + 5],
+            [1, 0x89, 0xd5, 0x76, 0x2a] // the last: 54665 = 0xd589
+        );
     }
 
     #[test]

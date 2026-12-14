@@ -1,6 +1,6 @@
 [package]
 name = "rollscan"
-version = "1.0.0-rc.3"
+version = "1.0.0-rc.4"
 edition = "2024"
 description = "Open-source, 3D-printed film scanner: an Arduino advances the film, the camera centers and shoots every frame by itself"
 license = "MIT"
@@ -34,6 +34,12 @@ windows-sys = { version = "0.61.2", features = ["Win32_System_Console"] }
 # build.rs: the app's icon, inside the Windows .exe
 [build-dependencies]
 embed-resource = "3.0.12"
+
+# Mutation testing (cargo-mutants, .cargo/mutants.toml): each mutant is built in a copy
+# of the tree, so no debug info keeps those copies small.
+[profile.mutants]
+inherits = "test"
+debug = "none"
 
 # The packages, made by cargo-packager (`cargo packager --release`, see
 # docs/installation.md): the .deb and the AppImage on Linux, the .app and the .dmg on

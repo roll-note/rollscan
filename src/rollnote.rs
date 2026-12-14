@@ -18,9 +18,12 @@ pub const KEY_FILE: &str = "rollnote.json";
 
 /// The API used when no other server is given with the key.
 pub fn base_url() -> String {
-    std::env::var("ROLLSCAN_ROLLNOTE_URL")
-        .ok()
-        .filter(|url| !url.trim().is_empty())
+    base_url_from(std::env::var("ROLLSCAN_ROLLNOTE_URL").ok())
+}
+
+/// The API's address, `ROLLSCAN_ROLLNOTE_URL` being `var`.
+fn base_url_from(var: Option<String>) -> String {
+    var.filter(|url| !url.trim().is_empty())
         .map_or_else(|| API.into(), |url| url.trim().trim_end_matches('/').into())
 }
 
@@ -583,6 +586,7 @@ mod tests {
         assert_eq!(frame_number("paris_07", "paris"), Some(7));
         assert_eq!(frame_number("paris_100", "paris"), Some(100));
         assert_eq!(frame_number("paris_7b", "paris"), None);
+        assert_eq!(frame_number("paris_+7", "paris"), None); // a number Rust would read
         assert_eq!(frame_number("rome_07", "paris"), None);
         assert_eq!(frame_number("paris_00", "paris"), None);
         assert_eq!(frame_number("paris", "paris"), None);
@@ -647,6 +651,31 @@ mod tests {
     }
 
     #[test]
+    fn a_key_file_that_cannot_be_removed_is_an_error() {
+        let dir = tmp_dir();
+        assert!(remove_key(&dir).is_ok(), "no key: nothing to remove");
+        std::fs::create_dir(dir.join(KEY_FILE)).unwrap(); // a folder where the file goes
+        assert!(remove_key(&dir).is_err());
+    }
+
+    #[test]
+    fn errors_say_what_went_wrong() {
+        assert!(
+            ApiError::Refused
+                .to_string()
+                .contains("make a new one in RollNote")
+        );
+        let unreachable = ApiError::Unreachable("timed out".into()).to_string();
+        assert!(
+            unreachable.starts_with("Can't reach RollNote") && unreachable.ends_with("timed out")
+        );
+        assert_eq!(
+            ApiError::Said("No such shoot.".into()).to_string(),
+            "No such shoot."
+        );
+    }
+
+    #[test]
     fn shoot_from_api_json() {
         let done: Shoot = serde_json::from_value(json!({
             "id": "s1", "name": "Paris", "frameCount": 36, "doneAt": "2026-05-01T10:00:00.000Z",
@@ -701,6 +730,12 @@ mod tests {
     }
 
     #[test]
+    fn the_key_kept_is_shown_by_its_start() {
+        let (base, _) = fake_api(vec![]);
+        assert_eq!(with_key(base).key_shown().as_deref(), Some("rn_abc…"));
+    }
+
+    #[test]
     fn key_is_trimmed() {
         let (base, seen) = fake_api(vec![(200, "", json!([]))]);
         let dir = tmp_dir();
@@ -726,6 +761,16 @@ mod tests {
         assert!(server_of("ftp://example.org").is_err());
         assert!(server_of("https://").is_err());
         assert!(server_of("my server").is_err());
+    }
+
+    #[test]
+    fn the_api_is_roll_note_s_unless_another_is_given_to_develop() {
+        assert_eq!(base_url_from(None), "https://api.roll-note.com");
+        assert_eq!(base_url_from(Some(" ".into())), "https://api.roll-note.com");
+        assert_eq!(
+            base_url_from(Some(" http://localhost:3000/ ".into())),
+            "http://localhost:3000"
+        );
     }
 
     #[test]
@@ -824,6 +869,30 @@ mod tests {
     }
 
     #[test]
+    fn send_gives_up_when_rollnote_stays_busy() {
+        let busy = || {
+            (
+                429,
+                "Retry-After: 0",
+                json!({ "message": "Too many requests" }),
+            )
+        };
+        let (base, seen) = fake_api(vec![
+            (200, "", frames_json(1, &[])),
+            busy(),
+            busy(),
+            busy(),
+            busy(),
+            (200, "", json!({ "id": "f1", "number": 1, "imageId": "i" })),
+        ]);
+        let rollnote = with_key(base);
+        let sent = rollnote.send("s", b"jpeg".to_vec());
+        assert!(matches!(sent, Err(ApiError::Said(_))), "{sent:?}");
+        // the frames, then the picture once and three times again
+        assert_eq!(lines(&seen).len(), 5);
+    }
+
+    #[test]
     fn error_message_is_read() {
         let text = "The file is not a JPEG, PNG, WebP or AVIF image.";
         let (base, _) = fake_api(vec![
@@ -883,5 +952,24 @@ mod tests {
         let (w, h) = size(&small_jpeg_of_positive(&positive).unwrap());
         assert_eq!(h, 1600);
         assert!(w.abs_diff(1067) <= 1, "{w}");
+    }
+
+    #[test]
+    fn a_positive_s_16_bits_become_8() {
+        for (sixteen, eight) in [(0, 0), (0x8080, 128), (0xffff, 255)] {
+            let positive = Positive {
+                w: 16,
+                h: 16,
+                px: vec![sixteen; 16 * 16 * 3],
+                grey: false,
+            };
+            let jpeg = small_jpeg_of_positive(&positive).unwrap();
+            let luma = crate::image::jpeg_luma(&jpeg, None).unwrap();
+            assert!(
+                luma.px.iter().all(|&v| v.abs_diff(eight) <= 1),
+                "{sixteen:#x}: {:?}",
+                &luma.px[..4]
+            );
+        }
     }
 }

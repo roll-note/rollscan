@@ -454,6 +454,7 @@ mod tests {
     use crate::detect::Polarity::Negative;
     use crate::formats;
     use crate::testing::rig::{Rig, RigSpec};
+    use crate::testing::synth::{roll, strip_1024};
     use crate::testing::tmp_dir;
 
     fn cal(px_per_step: f64, frame_width_px: f64) -> Calibration {
@@ -543,6 +544,9 @@ mod tests {
             t.record(s);
         }
         assert_eq!(t.next_steps(), 1645);
+        // an even count: halfway between the middle two, rounded
+        t.record(1655);
+        assert_eq!(t.next_steps(), 1648);
     }
 
     #[test]
@@ -741,6 +745,147 @@ mod tests {
     }
 
     #[test]
+    fn with_no_one_to_ask_a_scan_goes_on_with_a_guess_of_the_base() {
+        // the command line asks nothing: it takes the trait's answer
+        struct NoOne;
+        impl ScanEvents for NoOne {
+            fn ask_manual(&mut self, _n: u32, _arduino: &mut Arduino) -> bool {
+                false
+            }
+            fn log(&mut self, _text: &str) {}
+        }
+        let mut rig = rig(1630, 3);
+        let cal = Calibration {
+            film_base: base_measured_at(0.6),
+            ..default_cal()
+        };
+        let format = formats::by_name("35mm").unwrap();
+        let job = ScanJob {
+            cal: &cal,
+            format,
+            frames: 3,
+            out_dir: &tmp_dir(),
+            name: "roll",
+            polarity: Negative,
+            play: cal.play(),
+            start: 1,
+        };
+        let mut tracker = PitchTracker::new(format.pitch_steps());
+        let saved = scan_strip(
+            &mut rig.camera,
+            &mut rig.arduino,
+            &job,
+            &mut tracker,
+            &mut NoOne,
+        )
+        .unwrap();
+        assert_eq!(saved.len(), 3);
+    }
+
+    #[test]
+    fn a_scan_stops_at_the_frames_asked_for() {
+        let mut rig = rig(1660, 5);
+        let (names, _) = Scan::of(3).run(&mut rig);
+        assert_eq!(names.len(), 3);
+        assert_eq!(captured(&rig), 3);
+    }
+
+    /// A camera that shows the pictures it was given, in turn, then the last one for good.
+    /// Its photos are only names.
+    struct Pictures(Vec<Gray>);
+
+    impl Camera for Pictures {
+        fn preview(&mut self) -> Result<Gray> {
+            Ok(if self.0.len() > 1 {
+                self.0.remove(0)
+            } else {
+                self.0[0].clone()
+            })
+        }
+        fn capture(&mut self, stem: &Path) -> Result<Vec<PathBuf>> {
+            Ok(vec![stem.with_extension("RAF")])
+        }
+    }
+
+    /// A scan of what `pictures` show: the files it saved, and its log.
+    fn scan_pictures(pictures: Vec<Gray>, cal: Calibration, frames: u32) -> (usize, Vec<String>) {
+        let mut rig = Rig::new(RigSpec::default()); // for its Arduino
+        let mut events = Events::new();
+        let format = formats::by_name("35mm").unwrap();
+        let job = ScanJob {
+            cal: &cal,
+            format,
+            frames,
+            out_dir: &tmp_dir(),
+            name: "roll",
+            polarity: Negative,
+            play: cal.play(),
+            start: 1,
+        };
+        let mut tracker = PitchTracker::new(format.pitch_steps());
+        let saved = scan_strip(
+            &mut Pictures(pictures),
+            &mut rig.arduino,
+            &job,
+            &mut tracker,
+            &mut events,
+        )
+        .unwrap();
+        (saved.len(), events.logs)
+    }
+
+    /// A frame 300 px wide, 2 px left of the middle, with the bare film either side.
+    fn frame_in_the_middle() -> Gray {
+        strip_1024(&[(0, 20), (320, 360), (660, 1024)])
+    }
+
+    #[test]
+    fn a_frame_found_back_where_the_last_one_was_is_not_shot_again() {
+        // Past the strip's end, the only frame in view is 222 px back: the one just shot.
+        // Centering takes the film back to it, further than half a frame.
+        let pictures = vec![
+            roll(&frame_in_the_middle(), -98), // 100 px left: centered by moving forwards
+            frame_in_the_middle(),
+            strip_1024(&[(544, 584), (884, 924)]),
+            frame_in_the_middle(),
+            strip_1024(&[(0, 1024)]), // and then no film
+        ];
+        let (saved, logs) = scan_pictures(pictures, cal(0.2, 300.0), 3);
+        assert_eq!(saved, 1, "{logs:?}");
+        assert_eq!(
+            logs[1..],
+            [
+                "frame 2: nothing here (blank frame?), looking one frame further",
+                "frame 2: no film in view, end of strip",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_base_learned_on_a_frame_keeps_the_next_from_being_found_in_a_stripe() {
+        // The second view has no gap, only a flat stripe of light grey. Guessed from the
+        // picture, the base is that stripe, and a frame is found beside it; the base
+        // learned from the first frame's gaps says the stripe is no gap.
+        let mut stripe = strip_1024(&[]);
+        stripe.fill(0..stripe.h, 300..340, |_| 0.7);
+        let (saved, logs) = scan_pictures(vec![frame_in_the_middle(), stripe], cal(0.5, 300.0), 2);
+        assert_eq!(saved, 2);
+        assert_eq!(logs[1], "frame 2: frame not found", "{logs:?}");
+    }
+
+    #[test]
+    fn a_frame_left_up_to_16_px_off_is_shot_without_asking() {
+        // the film doesn't move in these pictures: four moves, and the frame still 16 px off
+        let still = vec![roll(&frame_in_the_middle(), 18)];
+        let (saved, logs) = scan_pictures(still, cal(0.5, 300.0), 1);
+        assert_eq!(saved, 1);
+        assert_eq!(
+            logs[0], "frame 1: only roughly centered (+16 px)",
+            "{logs:?}"
+        );
+    }
+
+    #[test]
     fn base_that_was_not_measured_is_learned_from_the_frames_found() {
         let mut learner = BaseLearner::default();
         assert_eq!(learner.base(), None);
@@ -827,6 +972,17 @@ mod tests {
     }
 
     #[test]
+    fn a_photo_a_little_off_center_is_kept() {
+        // 8 px off is as far as a photo is kept: one photo a frame
+        let mut rig = live_rig(3, 8.0);
+        let mut scan = Scan::of(3);
+        let (names, _) = scan.run(&mut rig);
+        assert_eq!(names.len(), 3);
+        assert_eq!(count(&rig, "capture"), 3);
+        assert!(!scan.events.logs.iter().any(|l| l.contains("again")));
+    }
+
+    #[test]
     fn a_frame_lined_up_by_hand_is_shot_where_it_was_put() {
         let mut rig = Rig::new(RigSpec {
             n_frames: 1,
@@ -851,6 +1007,11 @@ mod tests {
             shift.record(px);
         }
         assert_eq!(shift.px(), 21.0); // of 200, 21, 19, 20, 22
+        // an even count: halfway between the middle two
+        let mut shift = PhotoShift::default();
+        shift.record(10.0);
+        shift.record(20.0);
+        assert_eq!(shift.px(), 15.0);
     }
 
     #[test]

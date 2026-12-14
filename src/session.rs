@@ -1622,13 +1622,96 @@ pub(crate) mod tests {
         let rig = live_rig();
         let s = session(&rig);
         let live = rig.state().live.clone().unwrap();
+        for _ in 0..3 {
+            rig.state().show_live();
+        }
+        let seen = live.latest().unwrap().seq; // the last frame the page was given
         live.set_state(LiveState::Down("the camera sends no live view".into()));
         // the rig's camera is asked for a new live view, as a real one would start a new one
         rig.state().live = Some(Live::default());
         s.refresh().unwrap();
         rig.state().show_live();
-        let shot = s.live_frame(0, Duration::from_millis(50)).unwrap();
+        // its frames are counted from 1 again: the page, still at the old count, gets them
+        let shot = s.live_frame(seen, Duration::from_millis(50)).unwrap();
         assert!(shot.frame.is_some() && shot.state == "running");
+    }
+
+    #[test]
+    fn a_live_frame_is_waited_for_as_long_as_asked() {
+        let rig = live_rig();
+        let s = session(&rig);
+        let seq = rig.state().live.clone().unwrap().latest().unwrap().seq;
+        let state = rig.state.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            state.lock().unwrap().show_live();
+        });
+        let shot = s.live_frame(seq, Duration::from_secs(5)).unwrap();
+        assert!(shot.frame.is_some());
+    }
+
+    /// What the live view says of `picture`, the base measured at the calibration being
+    /// `level` and as grainy as `grain`, its frames 300 px wide.
+    fn live_overlay(level: f32, grain: f32, picture: Gray) -> Value {
+        let rig = live_rig();
+        let (s, dir) = session_with(&rig, Setup::default());
+        Calibration {
+            px_per_step: 0.5,
+            frame_width_px: Some(300.0),
+            format: Some("35mm".into()),
+            gap_px: None,
+            play_steps: None,
+            dead_steps: None,
+            source: Some("live".into()),
+            film_base: Some(FilmBase {
+                level,
+                grain,
+                profile: None,
+            }),
+            film: None,
+        }
+        .save(&dir.join("calibration.json"))
+        .unwrap();
+        let live = rig.state().live.clone().unwrap();
+        let seq = live.publish(Vec::new(), picture) - 1;
+        let shot = s.live_frame(seq, Duration::from_secs(1)).unwrap();
+        shot.frame.unwrap().2
+    }
+
+    #[test]
+    fn one_live_frame_is_allowed_the_grain_of_one_frame_not_of_the_mean() {
+        // The base was measured grainy (0.01) in a mean of five frames: a single frame of
+        // the live view is grainier still, its gaps 0.026 uneven, and they are still gaps.
+        let gaps = [(0, 20), (320, 360), (660, 1024)];
+        let mut picture = crate::testing::synth::strip_1024(&gaps);
+        let mut grain = crate::testing::synth::Rng::new(7);
+        for (x0, x1) in gaps {
+            picture.fill(0..picture.h, x0 as usize..x1 as usize, |v| {
+                (v + grain.normal(0.0, 0.025)).clamp(0.0, 1.0)
+            });
+        }
+        // and a bright stripe in the picture, as bright as the base but far from even
+        // (0.1): still the picture, not a gap
+        for y in 0..picture.h {
+            let v = if y % 2 == 0 { 0.79 } else { 0.99 };
+            picture.fill(y..y + 1, 480..500, |_| v);
+        }
+        let overlay = live_overlay(0.9, 0.01, picture);
+        assert_eq!(overlay["status"], "ok", "{overlay}");
+        assert_eq!(overlay["gaps"], json!(gaps), "{overlay}");
+        assert_eq!(overlay["base_out_of_date"], false, "{overlay}");
+    }
+
+    #[test]
+    fn the_live_view_says_when_the_base_measured_is_not_this_film_s() {
+        // measured at 0.6: this film's gaps, at 0.9, are clearer than its "base"
+        let frame = crate::testing::synth::strip_1024(&[(0, 20), (320, 360), (660, 1024)]);
+        assert_eq!(live_overlay(0.6, 0.008, frame)["base_out_of_date"], true);
+        // with no film in view, there is nothing to tell
+        let bare = crate::testing::synth::strip_1024(&[(0, 1024)]);
+        let overlay = live_overlay(0.6, 0.008, bare);
+        assert_eq!(overlay["status"], "empty", "{overlay}");
+        assert_eq!(overlay["base_out_of_date"], false);
     }
 
     #[test]
@@ -1671,6 +1754,11 @@ pub(crate) mod tests {
         assert_eq!(at(951_782_399), "2000-02-28T23:59:59Z");
         assert_eq!(at(951_782_400), "2000-02-29T00:00:00Z");
         assert_eq!(at(1_794_839_130), "2026-11-16T14:25:30Z");
+        // 2100 has no 29 February, 2400 has one: the last day of a 400-year cycle
+        assert_eq!(at(4_107_542_399), "2100-02-28T23:59:59Z");
+        assert_eq!(at(4_107_542_400), "2100-03-01T00:00:00Z");
+        assert_eq!(at(13_574_606_400), "2400-02-29T12:00:00Z");
+        assert_eq!(at(13_574_649_600), "2400-03-01T00:00:00Z");
     }
 
     #[test]
@@ -2085,6 +2173,21 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_test_shot_with_no_film_in_view_says_so() {
+        let rig = Rig::new(RigSpec {
+            start_offset_px: -5000.0, // the strip is out of view
+            ..Default::default()
+        });
+        let s = session(&rig);
+        s.start("test_shot").unwrap();
+        wait_for(&s, State::Idle);
+        assert_eq!(
+            logged(&s).last().map(String::as_str),
+            Some("No film in view.")
+        );
+    }
+
+    #[test]
     fn nudge_failure_during_pause_ends_the_scan() {
         let rig = strip_of(3, &[1]);
         let s = scan_session(&rig, 3);
@@ -2144,6 +2247,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_scan_waits_for_the_user_as_long_as_it_takes() {
+        let rig = strip_of(3, &[1]);
+        let s = scan_session(&rig, 3);
+        s.start("scan").unwrap();
+        wait_for(&s, State::WaitingForUser);
+        std::thread::sleep(Duration::from_millis(600)); // the user lines the frame up
+        s.shoot().unwrap();
+        wait_for(&s, State::Idle);
+        assert_eq!(captured(&rig), 3);
+        // the scan's own lines are in the log
+        assert!(logged(&s).iter().any(|l| l.starts_with("frame 1: saved")));
+    }
+
+    #[test]
+    fn a_scan_waiting_for_the_user_ends_when_told_to_stop_without_an_answer() {
+        // what a failure elsewhere does: the stop is set, and no answer comes
+        let rig = strip_of(3, &[1]);
+        let s = scan_session(&rig, 3);
+        s.start("scan").unwrap();
+        wait_for(&s, State::WaitingForUser);
+        s.stop.store(true, Ordering::SeqCst);
+        wait_for(&s, State::Idle);
+        assert_eq!(captured(&rig), 1);
+    }
+
+    #[test]
     fn port_change_refused_while_scanning() {
         let rig = strip_of(3, &[1]);
         let s = scan_session(&rig, 3);
@@ -2175,6 +2304,41 @@ pub(crate) mod tests {
         s.set_port("/dev/ttyUSB0").unwrap();
         assert_eq!(s.snapshot()["arduino"], "/dev/ttyUSB0");
         assert_eq!(s.store.load().port.as_deref(), Some("/dev/ttyUSB0"));
+    }
+
+    #[test]
+    fn a_port_in_the_settings_that_is_gone_gives_way_to_the_arduino() {
+        let rig = Rig::new(RigSpec::default());
+        let settings = json!({ "port": "/dev/ttyUSB9" }); // unplugged since
+        let (s, _) = session_with(
+            &rig,
+            Setup {
+                settings,
+                ..Default::default()
+            },
+        );
+        assert_eq!(s.snapshot()["arduino"], "/dev/ttyACM0");
+    }
+
+    #[test]
+    fn looking_again_keeps_the_arduino_already_connected() {
+        // opening its port restarts the Uno: once is enough
+        let rig = Rig::new(RigSpec::default());
+        let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut devices = rig.devices(true, arduino_port());
+        let open = devices.make_arduino;
+        let count = opened.clone();
+        devices.make_arduino = Box::new(move |port| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            open(port)
+        });
+        let dir = tmp_dir();
+        let store = SettingsStore::new(dir.join("settings.json"));
+        let s = Session::new(store, dir.join("c.json"), devices, no_rollnote(&dir));
+        s.refresh().unwrap();
+        s.refresh().unwrap();
+        assert_eq!(s.snapshot()["arduino"], "/dev/ttyACM0");
+        assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -2428,6 +2592,46 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn when_rollnote_is_out_of_reach_one_picture_in_six_is_tried() {
+        let rig = Rig::new(RigSpec {
+            shot_shift_px: Some(0.0),
+            n_frames: 8,
+            ..Default::default()
+        });
+        let settings = json!({
+            "frames": 8, "rollnote_shoot": "s", "rollnote_shoot_name": "Paris",
+        });
+        let (s, _) = session_with(
+            &rig,
+            Setup {
+                settings,
+                rollnote: Some(NO_ROLLNOTE.into()),
+                ..Default::default()
+            },
+        );
+        s.start("scan").unwrap();
+        wait_for(&s, State::Idle);
+        let logged = logged(&s);
+        let said = |start: &str| logged.iter().filter(|l| l.starts_with(start)).count();
+        // frames 1 and 2 fail, 3 to 7 aren't tried, 8 is
+        assert_eq!(
+            said("RollNote: can't reach it, one picture in 6"),
+            1,
+            "{logged:?}"
+        );
+        assert_eq!(
+            said("frame 7: not sent to RollNote: can't reach it"),
+            1,
+            "{logged:?}"
+        );
+        assert_eq!(
+            said("frame 8: not sent to RollNote: Can't reach RollNote"),
+            1,
+            "{logged:?}"
+        );
+    }
+
+    #[test]
     fn scan_stops_sending_once_every_frame_has_a_picture() {
         let (api, seen) = crate::testing::fake_api(vec![
             (200, "", shoot_frames(2, &[1])),
@@ -2463,5 +2667,25 @@ pub(crate) mod tests {
             !logged.iter().any(|l| l.contains("pictures sent")),
             "{logged:?}"
         );
+    }
+
+    #[test]
+    fn reading_rollnote_reads_its_shoots_and_the_frames_of_the_one_picked() {
+        let shoots = json!([{
+            "id": "s", "name": "Paris", "frameCount": 3, "doneAt": null,
+            "film": null, "isPinned": false,
+        }]);
+        let (api, seen) =
+            crate::testing::fake_api(vec![(200, "", shoots), (200, "", shoot_frames(3, &[1]))]);
+        let (_rig, s) = rollnote_scan(&api, "scans");
+        s.read_rollnote();
+        let requests: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.line.clone())
+            .collect();
+        assert_eq!(requests, ["GET /shoot?all=true", "GET /shoot/s/frames"]);
+        assert_eq!(s.rollnote().frames("s").map(|frames| frames.len()), Some(3));
     }
 }

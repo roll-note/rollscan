@@ -1,5 +1,5 @@
 //! Scan settings the app remembers between sessions (settings.json, in `config_dir`).
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -42,8 +42,10 @@ pub fn config_dir() -> PathBuf {
 /// The app used to be called film-scanner: the first time it runs under its new name, the
 /// settings and the calibration follow it. Does nothing once the new folder exists.
 pub fn adopt_old_config() {
-    let old = home().join(".config").join("film-scanner");
-    let new = config_dir();
+    adopt(&home().join(".config").join("film-scanner"), &config_dir());
+}
+
+fn adopt(old: &Path, new: &Path) {
     if old.is_dir() && !new.exists() {
         let _ = std::fs::rename(old, new);
     }
@@ -496,6 +498,7 @@ mod tests {
             (json!({"name": "a/b"}), roll_name_refused.as_str()),
             (json!({"out_dir": ""}), "choose a folder for the scans"),
             (json!({"port": 3}), "invalid port"),
+            (json!({"rollnote_shoot_name": 3}), "invalid RollNote shoot"),
             (
                 json!({"zoom": 2, "colour": 1}),
                 "unknown setting(s): colour, zoom",
@@ -631,6 +634,36 @@ mod tests {
         );
         #[cfg(windows)]
         assert_eq!(expand_user("~\\Pictures"), home().join("Pictures"));
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn settings_are_kept_in_the_home_folder() {
+        assert!(home().is_absolute(), "{}", home().display());
+        assert_eq!(config_dir(), home().join(".config/rollscan"));
+    }
+
+    #[test]
+    fn characters_are_listed_as_a_person_reads_them() {
+        assert_eq!(listed(&['/']), "'/'");
+        assert_eq!(listed(&['/', '\\', '?']), r"'/', '\' or '?'");
+        assert_eq!(listed(&[]), "");
+    }
+
+    #[test]
+    fn the_old_app_s_settings_move_once() {
+        let dir = tmp_dir();
+        let (old, new) = (dir.join("film-scanner"), dir.join("rollscan"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.json"), "{}").unwrap();
+        adopt(&old, &new);
+        assert!(new.join("settings.json").exists() && !old.exists());
+        // once the new folder is there, even empty, the old one is left alone
+        std::fs::remove_file(new.join("settings.json")).unwrap();
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("settings.json"), "{}").unwrap();
+        adopt(&old, &new);
+        assert!(old.join("settings.json").exists() && !new.join("settings.json").exists());
     }
 
     #[test]

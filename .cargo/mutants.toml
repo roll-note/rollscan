@@ -1,0 +1,125 @@
+# cargo-mutants (https://mutants.rs): breaks the code one small change at a time and
+# checks that a test fails each time. Results in mutants.out/. Run it with a memory limit,
+# as CONTRIBUTING.md says: some changes make a test fill the memory in seconds.
+#
+# Every file of the app but these: src/winusb.rs, only compiled for Windows (on Linux no
+# change to it could ever fail a test); src/testing/, the tests' own simulated scanner;
+# and the window's files that only lay out and draw, which need a window to be seen.
+examine_globs = [
+    "src/formats.rs",
+    "src/arduino.rs",
+    "src/devices.rs",
+    "src/updates.rs",
+    "src/settings.rs",
+    "src/darkroom.rs",
+    "src/centering.rs",
+    "src/operations.rs",
+    "src/camera.rs",
+    "src/rollnote.rs",
+    "src/cli.rs",
+    "src/session.rs",
+    "src/detect.rs",
+    "src/negative.rs",
+    "src/image.rs",
+    "src/process.rs",
+    "src/log.rs",
+    "src/raw.rs",
+    "src/lib.rs",
+    "src/main.rs",
+    "src/app/picture.rs",
+    "src/app/pixels.rs",
+    "src/app/convert/curves.rs",
+    "src/app/convert/geometry.rs",
+    "src/app/convert/histogram.rs",
+    "src/app/convert/picture.rs",
+    "src/app/scan/overlay.rs",
+    "src/app/scan/texts.rs",
+]
+profile = "mutants"
+
+# What only the computer around the app can tell: the serial ports it has, its home
+# folder, Forgejo's answer, the API address set in its environment, the command line
+# it was started with. No test can see these change.
+#
+# And where two answers are both right: the film coming back exactly half a frame in a
+# scan, calibration's pictures moving exactly 10 px, or the motor and the film's height
+# exactly 10% apart (measures that never land on the limit), and a clock read exactly
+# at a time limit. And what changes nothing: how much room the PNG's buffer starts with
+# (only how often it grows), `^` for `|` in joining the two halves of the Adler-32 (their
+# bits never overlap), the number in a shot's name (each shot's files are gone before
+# the next is taken), a picture for RollNote exactly 1600 px long being resized to the
+# size it already has, and a move divided by its direction, 1 or -1, instead of
+# multiplied by it.
+#
+# In the detector: measures of light compared with a limit they never land on exactly
+# (`<` made `<=`, `>` made `>=`), two frames or two lags equally good, a cap on an index
+# the index never reaches, which of two equal formulas numpy's percentile uses, a flat
+# series correlating as 0 or as nothing (neither is chosen), and the averaging of lone
+# readings that agree: from both sides of a frame they are a frame found before, and no
+# picture made so far gives two from one side.
+#
+# In the negative's conversion: measures of light compared with a limit they never land
+# on exactly, and curves and encodings that meet themselves at their joins (the pivot at
+# the pivot, 0 and 1 raised to any power, the encoding either side of its knee, sixteen
+# points kept either way). And what changes nothing: a cap on an index the index never
+# reaches (the base's percentile, the histogram's last bins, which no film reaches: what
+# is that bright is held back as the holder), the greys' sums all made negative (only
+# their ratio is used), and the warmth divided by 2 × COLOUR_REACH rather than multiplied
+# by it, 1 either way.
+#
+# In the window: what draws (the curves', the histogram's and the picture's painting,
+# the colours, the labels on the channels' buttons), and what needs a window to run (the
+# convert view's handlers, letting the window forget a picture). And what changes
+# nothing: a slope cut where the cut is exactly 1, or set to 0 where it already is, a
+# flat step tested by a division instead of a product (it is set flat after either way),
+# two points equally near the pointer, a point added exactly 0.02 from another or on it,
+# a frame already of its shape kept by its width or its height, a share of exactly 0.1 %,
+# and a frame 0 px from the centre being on its right or its left.
+#
+# And the rest: what only a real RAW file, the program's start, a panic or Windows can
+# tell (there is no RAW file in the repository, and the tools bundled with the app are
+# Windows' alone), and in resizing a picture, Pillow's filter at the limits where its two
+# pieces meet (they meet at 0), one more pixel beyond its reach (of weight 0), and a
+# weight of exactly 0 rounded either way.
+exclude_re = [
+    "devices.rs.* (system_ports|list_ports)",
+    "settings.rs.* adopt_old_config",
+    "updates.rs.* latest_release",
+    "centering.rs:371:48: replace < with <= ",
+    "operations.rs:(53:19|59:27): replace < with <= ",
+    "operations.rs:94:36: replace > with >= ",
+    "operations.rs:249:42: ",
+    "operations.rs:264:30: replace \\| with \\^ ",
+    "rollnote.rs:[0-9:]+: replace base_url -> ",
+    "camera.rs:(478:26|593:28): replace < with <= ",
+    "camera.rs:(531:37|581:28): replace > with >= ",
+    "camera.rs:362:20: ",
+    "cli.rs.* (run_from_env|default_make_rig)",
+    "session.rs:(1121:11|1132:33): replace \\* with / ",
+    "rollnote.rs:543:23: replace > with >= ",
+    "detect.rs:(238:23|371:30|562:50|587:49|629:14|658:15): replace > with >= ",
+    "detect.rs:(258:50|258:75|260:54|297:47|297:72|300:12|371:65|419:38|489:62): replace < with <= ",
+    "detect.rs:(138:45|143:11|523:64|526:58): ",
+    "negative.rs:(323:17|340:58|492:29|708:41|721:27|750:17|1174:31|1194:63|1210:52): replace < with <= ",
+    "negative.rs:(341:19|492:18|612:12|1158:24|1167:32): replace > with >= ",
+    "negative.rs:(668:76|840:39|849:58): ",
+    "negative.rs:758:21: replace \\+= with -= ",
+    "negative.rs:1266:32: replace / with \\* ",
+    "app/convert/(curves|histogram).rs:.*\\bpaint\\b",
+    "app/convert/picture.rs:.*(ConvertView::|paint_scene|key_square|drawn_colour)",
+    "app/convert/curves.rs:.*Channel::(colour|short|name)",
+    "app/scan/overlay.rs:.*Colour::rgb",
+    "app/pixels.rs:[0-9:]+: replace replace with ",
+    "app/convert/curves.rs:(77:32: replace \\* with /|87:17: replace \\+ with \\*|93:14: replace > with >=) ",
+    "app/convert/curves.rs:(130:14|141:47|141:83): replace < with <= ",
+    "app/convert/curves.rs:140:49: replace > with >= ",
+    "app/convert/geometry.rs:80:41: replace > with >= ",
+    "app/convert/histogram.rs:60:21: replace < with <= ",
+    "app/scan/texts.rs:524:23: replace > with >= ",
+    "src/main.rs:",
+    "src/raw.rs:",
+    "src/log.rs:[0-9:]+: replace Log::catch_panics ",
+    "src/process.rs:.* bundled_tools",
+    "src/image.rs:(114:10|116:17|142:27): replace < with <= ",
+    "src/image.rs:132:44: replace \\+ with - ",
+]

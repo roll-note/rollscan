@@ -1409,9 +1409,165 @@ mod tests {
     }
 
     #[test]
+    fn an_area_with_nothing_in_it_is_refused() {
+        let img = wedge();
+        assert!(measure_base(&img, (5, 5, 0, 40)).is_err());
+        assert!(measure_base(&img, (0, 10, 7, 7)).is_err());
+    }
+
+    #[test]
+    fn a_picture_shrunk_is_the_mean_of_each_block() {
+        // 5 x 4, each pixel worth x + 10 y: by 2, the last column is left out
+        let px = (0..4)
+            .flat_map(|y| (0..5).map(move |x| [(x + 10 * y) as f32; 3]))
+            .collect();
+        let small = Linear { w: 5, h: 4, px }.shrunk(2);
+        assert_eq!((small.w, small.h), (2, 2));
+        let means: Vec<f32> = small.px.iter().map(|p| p[0]).collect();
+        assert_eq!(means, [5.5, 7.5, 25.5, 27.5]);
+    }
+
+    #[test]
+    fn the_middle_leaves_a_tenth_out_on_every_side() {
+        let middle = |w, h| Linear { w, h, px: vec![] }.middle();
+        assert_eq!(middle(100, 50), (10, 90, 5, 45));
+        assert_eq!(middle(5, 5), (0, 5, 0, 5)); // too small to leave anything out
+        assert_eq!(middle(0, 0), (0, 1, 0, 1)); // never empty
+    }
+
+    #[test]
+    fn a_channel_with_no_span_does_not_keep_the_others_from_widening() {
+        // blue's sure highlight is its black: nothing to widen there; red needs half its
+        // span more to reach its top, so green gets half its span more too
+        let white = widened_highlights([0.1, 0.1, 0.5], [0.5, 0.6, 0.5], [0.7, 0.7, 0.6]);
+        for (got, want) in white.iter().zip([0.7, 0.85, 0.5]) {
+            assert!((got - want).abs() < 1e-6, "{white:?}");
+        }
+    }
+
+    #[test]
+    fn film_holder_is_what_lets_through_ten_times_less_than_any_film() {
+        // balanced on the base, 1 / 500 of the light in every channel is film (the
+        // positive at 5.2); 1 / 1100 is past 10, the film holder's
+        let film = Film::new(BASE, [1.0; 3]);
+        assert!(!film.holds_back([0.004, 0.002, 0.001]));
+        assert!(film.holds_back([0.0018, 0.0009, 0.00045]));
+        // to the limit: in green, which the white balance keeps as it is, the holder starts
+        // where 1.04 % of (1 / v - 1 / 2) reaches 10, 2 being the most any channel is
+        // multiplied by: at 1 / v = 962.04
+        let green = |inverse: f32| [0.1, 1.0 / inverse, 0.1];
+        assert!(!film.holds_back(green(961.8)));
+        assert!(film.holds_back(green(962.3)));
+    }
+
+    #[test]
+    fn warmth_trades_red_for_blue_and_tint_green_for_both() {
+        assert_eq!(shift(0.4, 0.2), [0.5, -0.2, -0.3]);
+    }
+
+    #[test]
+    fn contrast_turns_about_mid_grey() {
+        // where it lands once stretched, decoded: 18 % of white
+        let at = TARGET.0 + pivot() * (TARGET.1 - TARGET.0);
+        assert!((decode(at) - 0.18).abs() < 1e-5, "{}", decode(at));
+    }
+
+    #[test]
+    fn the_s_curve_bends_each_side_of_the_pivot_its_own_way() {
+        // slope 2 at a pivot of 0.4: below it, 0.4 (u / 0.4)²; above, 1 - 0.6 ((1 - u) / 0.6)²
+        for (u, want) in [
+            (0.0, 0.0),
+            (0.2, 0.1),
+            (0.4, 0.4),
+            (0.7, 0.85),
+            (1.0, 1.0),
+            (1.2, 1.2),
+        ] {
+            let got = s_curve(u, 0.4, 2.0);
+            assert!((got - want).abs() < 1e-6, "{u}: {got}");
+        }
+    }
+
+    #[test]
+    fn a_curve_between_its_points_is_the_hermite_cubic_of_their_slopes() {
+        // through (0, 0), (0.5, 0.6), (1, 1): slopes 1.2, 1 (the mean of the two sides')
+        // and 0.8; half way between two points, half of each value and an eighth of the
+        // difference of the two slopes over the step
+        let curve = Curve::new(&held_curve(&[[0.0, 0.0], [0.5, 0.6], [1.0, 1.0]]));
+        for (v, want) in [(0.25, 0.3125), (0.75, 0.8125)] {
+            assert!((curve.at(v) - want).abs() < 1e-6, "{v}: {}", curve.at(v));
+        }
+    }
+
+    #[test]
+    fn black_white_and_their_colours_move_each_channel_s_points() {
+        // on levels 0 to 1: black and white at 0.4 move both points in by a tenth; warmth
+        // at 1 in the shadows lowers red's black and raises blue's by 0.05, in the
+        // highlights lowers red's white and raises blue's by as much
+        let adjust = Adjust {
+            black: 0.4,
+            white: 0.4,
+            shadow_warmth: 1.0,
+            highlight_warmth: 1.0,
+            ..Adjust::default()
+        };
+        let moved = adjust.levels(Levels {
+            lo: [0.0; 3],
+            hi: [1.0; 3],
+        });
+        for c in 0..3 {
+            assert!(
+                (moved.lo[c] - [0.05, 0.1, 0.15][c]).abs() < 1e-6,
+                "{moved:?}"
+            );
+            assert!(
+                (moved.hi[c] - [0.85, 0.9, 0.95][c]).abs() < 1e-6,
+                "{moved:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn contrast_at_a_half_makes_the_slope_at_mid_grey_the_square_root_of_two() {
+        let adjust = Adjust {
+            contrast: 0.5,
+            ..Adjust::default()
+        };
+        let span = TARGET.1 - TARGET.0;
+        let at = |u: f32| (adjust.apply([TARGET.0 + u * span; 3])[1] - TARGET.0) / span;
+        let e = 1e-3;
+        let slope = (at(pivot() + e) - at(pivot() - e)) / (2.0 * e);
+        assert!((slope - 2f32.sqrt()).abs() < 0.01, "{slope}");
+    }
+
+    #[test]
     fn the_clearest_film_is_taken_for_the_base_when_none_is_given() {
         let base = guess_base(&wedge()).unwrap();
         assert_eq!(base, BASE);
+    }
+
+    #[test]
+    fn a_few_specks_of_bare_light_are_not_taken_for_the_base() {
+        // four pixels of 8800 (under a thousandth) let the lamp through: a sprocket hole
+        let mut img = wedge();
+        for p in &mut img.px[..4] {
+            *p = [0.9; 3];
+        }
+        assert_eq!(guess_base(&img).unwrap(), BASE);
+        // and a base that lets no light through in a channel is none
+        let mut dark = wedge();
+        dark.px.iter_mut().for_each(|p| p[1] = 0.0);
+        assert!(guess_base(&dark).is_err());
+    }
+
+    #[test]
+    fn two_pixels_of_film_are_enough_to_measure_the_layers() {
+        let layers = layers_of(&[film(0.2), film(1.0)], BASE);
+        let want = [0.55 / 0.65, 1.0, 0.75 / 0.65];
+        for c in 0..3 {
+            assert!((layers[c] - want[c]).abs() < 1e-4, "{layers:?}");
+        }
+        assert_eq!(layers_of(&[film(0.2)], BASE), [1.0; 3]);
     }
 
     #[test]
@@ -1512,6 +1668,23 @@ mod tests {
     }
 
     #[test]
+    fn greys_that_disagree_give_the_line_through_the_base_that_fits_them_best() {
+        // two areas, densities (red, green) of (0.1, 0.2) and (0.5, 0.4): the line through
+        // the base fits red at Σ r·g / Σ g² = 0.22 / 0.2 = 1.1 of green; blue follows green
+        let area = |d: [f32; 3]| std::array::from_fn::<f32, 3, _>(|c| BASE[c] * 10f32.powf(-d[c]));
+        let (a, b) = (area([0.1, 0.2, 0.2]), area([0.5, 0.4, 0.4]));
+        let px = (0..10)
+            .flat_map(|_| (0..20).map(move |x| if x < 10 { a } else { b }))
+            .collect();
+        let img = Linear { w: 20, h: 10, px };
+        let layers = layers_from_greys(&img, BASE, &[(0, 10, 0, 10), (10, 20, 0, 10)]).unwrap();
+        assert!(
+            (layers[0] - 1.1).abs() < 1e-4 && (layers[2] - 1.0).abs() < 1e-4,
+            "{layers:?}"
+        );
+    }
+
+    #[test]
     fn the_grey_picker_makes_what_it_picks_come_out_grey() {
         // a film read with even layers comes out tinted in its mid-tones
         let tinted = Options {
@@ -1519,20 +1692,39 @@ mod tests {
             ..options()
         };
         let step = (105, 115, 0, 40);
-        let (warmth, tint) = neutral(&wedge(), &tinted, step).unwrap();
-        assert!(warmth.abs() > 0.01 || tint.abs() > 0.01, "{warmth} {tint}");
-        let picked = Options {
-            adjust: Adjust {
-                warmth,
-                tint,
-                ..Adjust::default()
-            },
-            ..tinted.clone()
+        let grey_after_picking = |tinted: &Options| {
+            let (warmth, tint) = neutral(&wedge(), tinted, step).unwrap();
+            let picked = Options {
+                adjust: Adjust {
+                    warmth,
+                    tint,
+                    ..Adjust::default()
+                },
+                ..tinted.clone()
+            };
+            let (positive, _) = convert(&wedge(), &picked).unwrap();
+            let [r, g, b] = at(&positive, 110);
+            let spread = r.max(g).max(b) - r.min(g).min(b);
+            assert!(spread < 150, "the step picked is not grey: {r} {g} {b}");
+            (warmth, tint)
         };
-        let (positive, _) = convert(&wedge(), &picked).unwrap();
-        let [r, g, b] = at(&positive, 110);
-        let spread = r.max(g).max(b) - r.min(g).min(b);
-        assert!(spread < 150, "the step picked is not grey: {r} {g} {b}");
+        let (warmth, tint) = grey_after_picking(&tinted);
+        assert!(warmth.abs() > 0.01 || tint.abs() > 0.01, "{warmth} {tint}");
+        // read with blue's layer as green's, only blue is off: green against the other two
+        // calls for some tint
+        let blue_off = Options {
+            layers: Some([0.55 / 0.65, 1.0, 1.0]),
+            ..options()
+        };
+        let (_, tint) = grey_after_picking(&blue_off);
+        assert!(tint.abs() > 0.05, "{tint}");
+        // a cast past what warmth reaches is taken as far as it goes
+        let far_off = Options {
+            layers: Some([LAYER_RANGE.1, 1.0, LAYER_RANGE.0]),
+            ..options()
+        };
+        let (warmth, _) = neutral(&wedge(), &far_off, step).unwrap();
+        assert_eq!(warmth, -1.0);
         // black or white is no mid-tone
         assert!(neutral(&wedge(), &tinted, (215, 220, 0, 40)).is_err());
     }
@@ -1605,6 +1797,14 @@ mod tests {
         let whole = auto_levels(&img, BASE, (13, 207, 4, 38), 0.5, 0.5, 3, None).unwrap();
         let copy = auto_levels(&img.shrunk(3), BASE, (5, 69, 2, 12), 0.5, 0.5, 1, None).unwrap();
         assert_eq!(whole, copy);
+        // the same with a frame just wide enough for its blocks (from 6 to 15 of 5 to 17)
+        let whole = auto_levels(&img, BASE, (5, 17, 2, 12), 0.5, 0.5, 3, None).unwrap();
+        let copy = auto_levels(&img.shrunk(3), BASE, (2, 5, 1, 4), 0.5, 0.5, 1, None).unwrap();
+        assert_eq!(whole, copy);
+        // a frame with no whole block of the picture in it is measured from its corner, and
+        // one narrower than the shrinking is shrunk as much as it can be
+        assert!(auto_levels(&img, BASE, (5, 12, 1, 5), 0.5, 0.5, 4, None).is_ok());
+        assert!(auto_levels(&img, BASE, (5, 9, 0, 40), 0.5, 0.5, 50, None).is_ok());
         assert_eq!(levels_shrink(7752, 5184), 4);
         assert_eq!(levels_shrink(6000, 4000), 3);
         assert_eq!(levels_shrink(1200, 800), 1);
@@ -1698,10 +1898,31 @@ mod tests {
         };
         let (positive, report) = convert(&img, &flat).unwrap();
         assert!(report.warnings.iter().any(|w| w.contains("thin or flat")));
+        let e = Film::new(BASE, [1.0; 3]).encoded(film(1.002));
         for c in 0..3 {
             let span = report.levels.hi[c] - report.levels.lo[c];
             assert!((span - MIN_SPAN).abs() < 1e-5);
+            // widened around the frame's middle
+            let middle = (report.levels.hi[c] + report.levels.lo[c]) / 2.0;
+            assert!((middle - e[c]).abs() < 0.002, "{middle} {}", e[c]);
         }
+        // a white point given stays where it is put: the black is widened from it
+        let white = report.levels.hi;
+        let given = Options {
+            white: Some(Point::Encoded(white)),
+            ..flat.clone()
+        };
+        let (_, report) = convert(&img, &given).unwrap();
+        for c in 0..3 {
+            assert_eq!(report.levels.hi[c], white[c]);
+            assert!((report.levels.lo[c] - (white[c] - MIN_SPAN)).abs() < 1e-6);
+        }
+        // and one given below the black point measured is refused
+        let below = Options {
+            white: Some(Point::Encoded([0.0; 3])),
+            ..flat.clone()
+        };
+        assert!(convert(&img, &below).is_err());
         let (lo, hi) = (
             positive.px.iter().min().unwrap(),
             positive.px.iter().max().unwrap(),
@@ -1752,6 +1973,42 @@ mod tests {
         assert!(told("not pointed at"));
         assert!(told("red channel is clipped"));
         assert!(!told("green channel is clipped"));
+    }
+
+    #[test]
+    fn clipping_and_holder_are_told_past_their_share_of_the_frame() {
+        let told = |img: &Linear, what: &str| {
+            let (_, report) = convert(img, &options()).unwrap();
+            report.warnings.iter().any(|w| w.contains(what))
+        };
+        // one photosite of the frame clipped in red, and one pixel of holder: too few
+        let mut img = wedge();
+        img.px[20 * img.w + 100][0] = 1.0;
+        img.px[20 * img.w + 101] = [1e-5; 3];
+        assert!(!told(&img, "red channel is clipped"));
+        assert!(!told(&img, "the holder"));
+        // a tenth of the frame clipped in red, the base not
+        for p in img.px.iter_mut().skip(10).step_by(10) {
+            p[0] = 1.0;
+        }
+        assert!(told(&img, "red channel is clipped"));
+    }
+
+    #[test]
+    fn with_nothing_clipped_the_white_point_reaches_the_brightest_part_of_the_frame() {
+        // past the wedge's densest step, a speck denser still, under 1 % of the frame: the
+        // sure highlights are the step's, and the white points are widened from them alike
+        // until one channel's reaches the speck, to the top of its bin
+        let mut img = wedge();
+        for y in 0..10 {
+            for x in 215..220 {
+                img.px[y * img.w + x] = film(2.5);
+            }
+        }
+        let levels = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 1, EVEN).unwrap();
+        let speck = Film::new(BASE, [1.0; 3]).encoded(film(2.5));
+        let reaches = |c: usize| levels.hi[c] >= speck[c] && levels.hi[c] <= speck[c] + BIN;
+        assert!((0..3).any(reaches), "{levels:?} {speck:?}");
     }
 
     #[test]
@@ -2332,6 +2589,10 @@ mod tests {
             numbers(&picture.oriented(Some((1, 3, 0, 2)), 1)),
             (2, 2, vec![4, 1, 5, 2])
         );
+        assert_eq!(
+            numbers(&picture.oriented(Some((0, 3, 1, 2)), 0)),
+            (3, 1, vec![3, 4, 5])
+        );
     }
 
     #[test]
@@ -2354,6 +2615,34 @@ mod tests {
         assert_eq!(ifd, 26);
         assert_eq!(u16::from_le_bytes([tiff[ifd], tiff[ifd + 1]]), 11);
         assert_eq!(tiff.len(), ifd + 2 + 11 * 12 + 4);
+    }
+
+    #[test]
+    fn a_tiff_larger_than_a_short_holds_its_offsets_whole() {
+        // 100 x 120 RGB on 16 bits: 72,000 bytes of data, past what a 16-bit field holds
+        let positive = Positive {
+            w: 100,
+            h: 120,
+            px: vec![0x1234; 100 * 120 * 3],
+            grey: false,
+        };
+        let mut tiff = Vec::new();
+        positive.write_tiff(&mut tiff, 16).unwrap();
+        let ifd = u32::from_le_bytes(tiff[4..8].try_into().unwrap()) as usize;
+        assert_eq!(ifd, 8 + 72_000 + 6);
+        let entries = u16::from_le_bytes([tiff[ifd], tiff[ifd + 1]]) as usize;
+        let entry = |wanted: u16| {
+            (0..entries)
+                .map(|i| &tiff[ifd + 2 + i * 12..ifd + 14 + i * 12])
+                .find(|e| u16::from_le_bytes([e[0], e[1]]) == wanted)
+                .map(|e| u32::from_le_bytes([e[8], e[9], e[10], e[11]]))
+        };
+        assert_eq!(entry(256), Some(100));
+        assert_eq!(entry(257), Some(120));
+        assert_eq!(entry(279), Some(72_000), "the strip's length");
+        let bits = entry(258).unwrap() as usize;
+        assert_eq!(bits, 8 + 72_000, "where the bits per sample are");
+        assert_eq!(&tiff[bits..bits + 6], &[16, 0, 16, 0, 16, 0]);
     }
 
     #[test]

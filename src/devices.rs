@@ -133,6 +133,18 @@ mod tests {
     }
 
     #[test]
+    fn an_arduino_comes_first_whatever_its_name() {
+        let ports = sort_ports(vec![
+            device("/dev/ttyUSB0", Some("FTDI USB serial"), Some(0x0403)),
+            device("/dev/ttyUSB1", Some("USB Serial"), Some(0x1A86)),
+        ]);
+        assert_eq!(
+            ports.iter().map(|p| p.device.as_str()).collect::<Vec<_>>(),
+            ["/dev/ttyUSB1", "/dev/ttyUSB0"]
+        );
+    }
+
+    #[test]
     fn legacy_serial_ports_hidden() {
         let mut found: Vec<_> = (0..32)
             .map(|i| device(&format!("/dev/ttyS{i}"), None, None))

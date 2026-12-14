@@ -221,6 +221,16 @@ mod tests {
                 width: 2.0
             })
         );
+        // a frame found with no width is no frame either
+        let mut flat = found();
+        flat.frame_width_px = Some(0.0);
+        assert!(super::marks(&flat, None).iter().all(|m| !matches!(
+            m,
+            Mark::Line {
+                colour: Colour::Frame,
+                ..
+            }
+        )));
     }
 
     #[test]

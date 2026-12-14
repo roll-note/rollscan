@@ -858,5 +858,31 @@ mod tests {
             CursorStyle::ResizeUpRightDownLeft
         );
         assert_eq!(grip_cursor(None, false), CursorStyle::Crosshair);
+        // every edge alone, and every corner, upright
+        for (edges, cursor) in [
+            ([false, true, false, false], CursorStyle::ResizeLeftRight),
+            ([false, false, true, false], CursorStyle::ResizeUpDown),
+            ([false, false, false, true], CursorStyle::ResizeUpDown),
+            (
+                [false, true, false, true],
+                CursorStyle::ResizeUpLeftDownRight,
+            ),
+            (
+                [false, true, true, false],
+                CursorStyle::ResizeUpRightDownLeft,
+            ),
+            (
+                [true, false, false, true],
+                CursorStyle::ResizeUpRightDownLeft,
+            ),
+        ] {
+            assert_eq!(grip_cursor(Some(&grip(edges)), false), cursor, "{edges:?}");
+        }
+        // a corner on a picture turned a quarter
+        let bottom_left = grip([true, false, false, true]);
+        assert_eq!(
+            grip_cursor(Some(&bottom_left), true),
+            CursorStyle::ResizeUpLeftDownRight
+        );
     }
 }

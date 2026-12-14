@@ -820,6 +820,19 @@ mod tests {
     use crate::process::Output;
     use crate::testing::tmp_dir;
 
+    #[test]
+    fn pictures_from_the_camera_wait_in_a_folder_of_their_own() {
+        let dir = make_tmp_dir().unwrap();
+        assert!(dir.is_dir() && dir.starts_with(std::env::temp_dir()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "readable by this user only");
+        }
+        std::fs::remove_dir(dir).unwrap();
+    }
+
     /// Stands in for gphoto2: records argv, writes what gphoto2 would write.
     #[derive(Clone)]
     struct Fake {
@@ -1361,6 +1374,80 @@ mod tests {
         fake.calls.lock().unwrap().iter().map(telling).collect()
     }
 
+    /// A gphoto2 shell that answers a request for a frame with `lines`, and saves the
+    /// frame in `folder` when `saves`.
+    struct Script {
+        folder: PathBuf,
+        lines: Vec<&'static str>,
+        saves: bool,
+        heard: std::collections::VecDeque<String>,
+    }
+
+    impl Talk for Script {
+        fn say(&mut self, _line: &str) -> std::io::Result<()> {
+            self.heard = self.lines.iter().map(|l| l.to_string()).collect();
+            if self.saves {
+                std::fs::write(self.folder.join("capture_preview.jpg"), frame_jpeg())?;
+            }
+            Ok(())
+        }
+        fn hear(&mut self, _timeout: Duration) -> std::io::Result<Option<String>> {
+            Ok(self.heard.pop_front())
+        }
+        fn stop(&mut self, _grace: Duration) {}
+    }
+
+    fn ask_one_frame(lines: Vec<&'static str>, saves: bool, answer: Duration) -> Option<Gray> {
+        let folder = tmp_dir();
+        let mut shell = Script {
+            folder: folder.clone(),
+            lines,
+            saves,
+            heard: Default::default(),
+        };
+        let patience = Patience {
+            answer,
+            ..IMPATIENT
+        };
+        one_frame(&mut shell, &folder, patience)
+            .unwrap()
+            .map(|(_, gray)| gray)
+    }
+
+    #[test]
+    fn what_the_shell_says_besides_a_file_or_an_error_is_passed_over() {
+        let frame = ask_one_frame(
+            vec!["capture-preview", "Saving file as capture_preview.jpg"],
+            true,
+            Duration::from_secs(5),
+        );
+        assert_eq!(frame.map(|gray| (gray.w, gray.h)), Some((64, 48)));
+    }
+
+    #[test]
+    fn an_error_ends_the_wait_for_a_frame_at_once() {
+        // the X-T5 has no frame to give one time in three: each would otherwise cost the
+        // whole wait for an answer
+        let asked = Instant::now();
+        let lines = vec!["*** Error (-1: 'Unspecified error') ***", "*** more ***"];
+        assert!(ask_one_frame(lines, false, Duration::from_secs(10)).is_none());
+        assert!(
+            asked.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            asked.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_frame_without_its_last_bytes_is_still_being_written() {
+        let folder = tmp_dir();
+        let jpeg = frame_jpeg();
+        std::fs::write(folder.join("capture_preview.jpg"), &jpeg[..jpeg.len() - 2]).unwrap();
+        assert!(saved_frame(&folder).is_none());
+        std::fs::write(folder.join("capture_preview.jpg"), &jpeg).unwrap();
+        assert!(saved_frame(&folder).is_some());
+    }
+
     #[test]
     fn frames_keep_coming_though_the_camera_often_has_none() {
         let fake = xt5();
@@ -1494,11 +1581,55 @@ mod tests {
                 thread::sleep(Duration::from_millis(3));
             }
         });
+        // Were the trembling taken for motion, the frames would stop coming without a
+        // rest found, and the time would run out. The usual limit, not a shorter one: on a
+        // busy computer, making the pictures alone can take more than half a second.
+        assert!(frame_at_rest(&live, QUICK_REST).is_ok());
+    }
+
+    #[test]
+    fn what_the_camera_shows_just_after_a_move_is_let_go_by() {
+        // For 150 ms the live view still shows the film where it was, at rest; then
+        // where it is now. Looked at with 300 ms to settle: where it is now.
+        let strip = crate::testing::synth::strip_sized(128, 32, &[(10, 20), (100, 110)]);
+        let (before, after) = (strip.clone(), crate::testing::synth::roll(&strip, 8));
+        let live = Live::default();
+        let feed = live.clone();
+        let start = Instant::now();
+        let now = after.clone();
+        thread::spawn(move || {
+            for _ in 0..400 {
+                let shown = if start.elapsed() < Duration::from_millis(150) {
+                    &before
+                } else {
+                    &now
+                };
+                feed.publish(Vec::new(), shown.clone());
+                thread::sleep(Duration::from_millis(3));
+            }
+        });
         let rest = Rest {
-            limit: Duration::from_millis(600),
+            settle: Duration::from_millis(300),
             ..QUICK_REST
         };
-        assert!(frame_at_rest(&live, rest).is_ok());
+        let seen = frame_at_rest(&live, rest).unwrap();
+        assert!(profile_change(&seen, &after) < 0.001);
+    }
+
+    #[test]
+    fn a_look_at_the_film_takes_eight_frames_at_rest() {
+        // three to see it at rest, five to average: twelve are plenty
+        let still = crate::testing::synth::strip_sized(128, 32, &[(10, 20), (100, 110)]);
+        let live = Live::default();
+        live.publish(Vec::new(), still.clone()); // one before the look: not counted
+        let feed = live.clone();
+        thread::spawn(move || {
+            for _ in 0..12 {
+                thread::sleep(Duration::from_millis(40));
+                feed.publish(Vec::new(), still.clone());
+            }
+        });
+        assert!(frame_at_rest(&live, QUICK_REST).is_ok());
     }
 
     #[test]
@@ -1588,6 +1719,20 @@ mod tests {
     }
 
     #[test]
+    fn a_live_view_that_cannot_start_says_why() {
+        let fake = xt5();
+        let tmp = tmp_dir();
+        let shot = Gphoto2ShotCamera::over(fake.camera(&tmp));
+        let missing = |_: &[&str]| -> std::io::Result<Box<dyn Talk>> {
+            Err(std::io::ErrorKind::NotFound.into())
+        };
+        let mut camera = LiveCamera::with(shot, Box::new(missing));
+        camera.patience = IMPATIENT;
+        let err = camera.setup().unwrap_err().to_string();
+        assert!(err.starts_with("couldn't run gphoto2: "), "{err}");
+    }
+
+    #[test]
     fn letting_go_of_the_live_camera_ends_gphoto2() {
         let fake = xt5();
         let (mut camera, _tmp) = live_camera(&fake, &[Answer::Frame]);
@@ -1628,6 +1773,9 @@ mod tests {
         assert!(camera.notice().is_none()); // said once
         camera.preview().unwrap();
         assert_eq!(fake.last_call()[1], "--capture-image-and-download");
+        // and the shot looked at is the one kept
+        let files = camera.capture(&tmp.join("roll_01")).unwrap();
+        assert_eq!(files, [tmp.join("roll_01.jpg"), tmp.join("roll_01.raf")]);
     }
 
     #[test]

@@ -180,13 +180,72 @@ mod tests {
     }
 
     #[test]
-    fn zooming_keeps_what_is_under_the_pointer_where_it_is() {
+    fn a_tall_picture_is_fitted_whole_with_bands_beside_it() {
+        assert_eq!(
+            Zoom::FIT.placed(place(), 400.0, 800.0),
+            Bounds::new(point(px(225.), px(50.)), size(px(150.), px(300.)))
+        );
+    }
+
+    #[test]
+    fn a_picture_with_no_pixels_yet_takes_no_room() {
+        for (w, h) in [(0.0, 400.0), (800.0, 0.0)] {
+            let shown = Zoom::FIT.placed(place(), w, h);
+            assert_eq!(shown.size, size(px(0.), px(0.)), "{w} x {h}");
+        }
+    }
+
+    #[test]
+    fn the_zoom_reads_as_a_percentage_of_the_whole_picture() {
+        assert_eq!(Zoom::FIT.percent(), "100%");
+        let zoom = Zoom {
+            z: 2.345,
+            ..Zoom::FIT
+        };
+        assert_eq!(zoom.percent(), "235%");
+    }
+
+    #[test]
+    fn the_buttons_zoom_by_half_again_at_each_press() {
         let mut zoom = Zoom::FIT;
-        let at = point(px(150.), px(120.));
-        let before = zoom.picture_at(place(), 800.0, 400.0, at);
-        zoom.to(2.0, Some(at), place());
-        let after = zoom.picture_at(place(), 800.0, 400.0, at);
-        assert!((before.0 - after.0).abs() < 1e-3 && (before.1 - after.1).abs() < 1e-3);
+        zoom.zoom_in(place());
+        zoom.zoom_in(place());
+        assert!((zoom.z - 2.25).abs() < 1e-5, "{}", zoom.z);
+        zoom.zoom_out(place());
+        assert!((zoom.z - 1.5).abs() < 1e-5, "{}", zoom.z);
+    }
+
+    #[test]
+    fn the_wheel_zooms_in_turned_up_and_out_turned_down() {
+        // a trackpad in pixels, a wheel in lines: e^(0.0015 a pixel), e^(0.05 a line)
+        let at = point(px(300.), px(200.));
+        let mut zoom = Zoom::FIT;
+        zoom.wheel(ScrollDelta::Pixels(point(px(0.), px(100.))), at, place());
+        assert!((zoom.z - 0.15f32.exp()).abs() < 1e-4, "{}", zoom.z);
+        zoom.wheel(ScrollDelta::Lines(point(0.0, 2.0)), at, place());
+        assert!((zoom.z - 0.25f32.exp()).abs() < 1e-4, "{}", zoom.z);
+        zoom.wheel(ScrollDelta::Lines(point(0.0, -3.0)), at, place());
+        assert!((zoom.z - 0.1f32.exp()).abs() < 1e-4, "{}", zoom.z);
+    }
+
+    #[test]
+    fn zooming_keeps_what_is_under_the_pointer_where_it_is() {
+        // from the whole picture, then again from there with the pointer elsewhere: the
+        // second zoom starts from a picture already zoomed and moved
+        let mut zoom = Zoom::FIT;
+        for (z, at) in [
+            (2.0, point(px(150.), px(120.))),
+            (5.0, point(px(420.), px(300.))),
+            (3.0, point(px(200.), px(100.))),
+        ] {
+            let before = zoom.picture_at(place(), 800.0, 400.0, at);
+            zoom.to(z, Some(at), place());
+            let after = zoom.picture_at(place(), 800.0, 400.0, at);
+            assert!(
+                (before.0 - after.0).abs() < 1e-3 && (before.1 - after.1).abs() < 1e-3,
+                "{before:?} {after:?} at {z}"
+            );
+        }
     }
 
     #[test]

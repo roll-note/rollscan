@@ -267,6 +267,8 @@ pub struct Cli<'a> {
     /// Opens the app, listening on a port; against the simulated scanner when asked
     /// (`--simulated`). Its exit code.
     pub run_app: &'a dyn Fn(u16, bool) -> i32,
+    /// Reads a RAW file, for `convert`.
+    pub load_raw: &'a dyn Fn(&Path) -> Result<negative::Linear>,
 }
 
 pub fn default_make_rig(port: Option<&str>) -> Result<(Box<dyn Camera>, Arduino)> {
@@ -309,6 +311,7 @@ pub fn run_from_env() -> i32 {
         out: &mut std::io::stdout(),
         input: &mut std::io::stdin().lock(),
         run_app: &run_app,
+        load_raw: &raw::load,
     };
     main(std::env::args(), &mut cli)
 }
@@ -556,7 +559,7 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
     else {
         unreachable!("only called for convert")
     };
-    let img = raw::load(path)?;
+    let img = (cli.load_raw)(path)?;
     let mut options = negative::Options {
         base: *base_rgb,
         base_area: *base,
@@ -681,6 +684,7 @@ mod tests {
             out: &mut out,
             input: &mut typed.as_bytes(),
             run_app: &|_, _| panic!("the app is not wanted here"),
+            load_raw: &raw::load,
         };
         let argv = ["rollscan"].iter().chain(args).map(|a| a.to_string());
         let code = main(argv, &mut cli);
@@ -747,6 +751,102 @@ mod tests {
         assert_eq!(code, 1);
         assert!(out.contains("rollscan calibrate"), "{out}");
         assert!(rig.state().events.is_empty());
+    }
+
+    /// A "RAW file" of 400 x 200: bare film base on the left, a ramp of greys beside it.
+    fn negative_of_a_ramp(_: &Path) -> Result<negative::Linear> {
+        let (w, h) = (400, 200);
+        let base = [0.6f32, 0.3, 0.15];
+        let px = (0..w * h)
+            .map(|i| {
+                let x = i % w;
+                let log_h = if x < 40 {
+                    0.0
+                } else {
+                    0.2 + 1.4 * (x - 40) as f32 / 360.0
+                };
+                let t = [0.55, 0.65, 0.75].map(|gamma| 10f32.powf(-gamma * log_h));
+                [base[0] * t[0], base[1] * t[1], base[2] * t[2]]
+            })
+            .collect();
+        Ok(negative::Linear { w, h, px })
+    }
+
+    /// Converts a made-up negative with `args`; the exit code and what was printed.
+    fn convert(args: &[&str]) -> (i32, String) {
+        let dir = tmp_dir();
+        let mut out = Vec::new();
+        let mut cli = Cli {
+            make_rig: &|_| panic!("convert needs no scanner"),
+            cal_path: dir.join("c.json"),
+            out: &mut out,
+            input: &mut "".as_bytes(),
+            run_app: &|_, _| panic!("the app is not wanted here"),
+            load_raw: &negative_of_a_ramp,
+        };
+        let raw = dir.join("a.RAF").to_string_lossy().into_owned();
+        let command = ["rollscan", "convert", raw.as_str()];
+        let argv = command.iter().chain(args).map(|a| a.to_string());
+        let code = main(argv, &mut cli);
+        (code, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn convert_says_what_was_given_and_what_was_measured() {
+        let (code, out) = convert(&["--base=5,35,10,190"]);
+        assert_eq!(code, 0, "{out}");
+        assert!(
+            out.starts_with("Film base: 0.6000 0.3000 0.1500\n"),
+            "{out}"
+        );
+        assert!(out.contains("of green's contrast (measured)\n"), "{out}");
+        let saved = out.split("Saved ").nth(1).unwrap();
+        let (path, size) = saved.trim_end().split_once(" (").unwrap();
+        assert!(path.ends_with("a.tif") && Path::new(path).exists(), "{out}");
+        assert_eq!(size, "400 x 200)");
+        // what is given is used, and said to be
+        let (_, out) = convert(&["--base-rgb=0.5,0.25,0.125", "--layers=0.8,1.3"]);
+        assert!(
+            out.starts_with("Film base: 0.5000 0.2500 0.1250\n"),
+            "{out}"
+        );
+        assert!(out.contains("Layers: red 0.800, blue 1.300 of green's contrast (given)\n"));
+        let greys = [
+            "--layers-from=100,120,10,190",
+            "--layers-from=300,320,10,190",
+        ];
+        let (_, out) = convert(&greys);
+        assert!(out.contains("of green's contrast (given)\n"), "{out}");
+    }
+
+    #[test]
+    fn convert_turns_the_positive_as_asked() {
+        for (degrees, size) in [
+            ("0", "400 x 200"),
+            ("90", "200 x 400"),
+            ("180", "400 x 200"),
+            ("270", "200 x 400"),
+        ] {
+            let (code, out) = convert(&["--base=5,35,10,190", "--rotate", degrees]);
+            assert_eq!(code, 0, "{degrees}: {out}");
+            assert!(out.ends_with(&format!("({size})\n")), "{degrees}: {out}");
+        }
+    }
+
+    #[test]
+    fn the_backlash_given_is_the_one_a_scan_takes_up() {
+        // the frame starts past the middle: centering it moves the film back, past it by
+        // the backlash, then forwards by as much
+        let rig = Rig::new(RigSpec {
+            start_offset_px: 60.0,
+            ..Default::default()
+        });
+        let (dir, cal) = calibrated();
+        let out = dir.to_str().unwrap();
+        let args = ["--backlash", "50", "scan", "35mm", "1", "--out", out];
+        assert_eq!(run(&rig, &cal, &args, "").0, 0);
+        let moves = rig.state().moves.clone();
+        assert!(moves.contains(&50) && !moves.contains(&30), "{moves:?}");
     }
 
     #[test]
@@ -1106,6 +1206,7 @@ mod tests {
             out: &mut out,
             input: &mut "".as_bytes(),
             run_app: &|_, _| 0,
+            load_raw: &raw::load,
         };
         let argv = ["rollscan", "--port", "/dev/ttyUSB7", "preview"].map(String::from);
         assert_eq!(main(argv, &mut cli), 1);
@@ -1141,6 +1242,7 @@ mod tests {
             out: &mut Vec::new(),
             input: &mut "".as_bytes(),
             run_app: &run_app,
+            load_raw: &raw::load,
         };
         let run = |cli: &mut Cli, args: &[&str]| {
             let argv = ["rollscan"].iter().chain(args).map(|a| a.to_string());

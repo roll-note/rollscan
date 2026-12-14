@@ -795,11 +795,35 @@ mod tests {
             shoot_details(&snap(paris.clone())).as_deref(),
             Some("36 frames · Portra 400")
         );
+        // the frames read are another shoot's (the one picked before): the count listed
+        let mut rome = paris.clone();
+        rome["rollnote"]["frames"]["shoot"] = json!("s2");
+        rome["rollnote"]["shoots"][0]["frameCount"] = json!(24);
+        assert_eq!(
+            shoot_details(&snap(rome)).as_deref(),
+            Some("24 frames · Portra 400")
+        );
         // frames not read yet: the count the shoots list gives
         paris["rollnote"]["frames"] = Value::Null;
         paris["rollnote"]["shoots"][0]["frameCount"] = json!(1);
         paris["rollnote"]["shoots"][0]["film"] = Value::Null;
         assert_eq!(shoot_details(&snap(paris)).as_deref(), Some("1 frame"));
+    }
+
+    #[test]
+    fn a_shoot_is_listed_with_its_film_and_whether_it_is_done() {
+        let shoot = |film: Option<&str>, done| Shoot {
+            id: "s1".into(),
+            name: "Paris".into(),
+            frame_count: 36,
+            done,
+            film: film.map(String::from),
+        };
+        assert_eq!(shoot_title(&shoot(None, false)), "Paris");
+        assert_eq!(
+            shoot_title(&shoot(Some("Portra 400"), true)),
+            "Paris · Portra 400 (done)"
+        );
     }
 
     #[test]
@@ -839,6 +863,20 @@ mod tests {
         }));
         assert_eq!(status_note(&waiting).unwrap().1, NoteKind::Warn);
         assert!(status_note(&waiting).unwrap().0.contains("guess"));
+        // every state that keeps the scanner busy says so, each in its own words
+        let busy: Vec<String> = ["calibrating", "testing", "moving", "scanning"]
+            .into_iter()
+            .map(|state| {
+                let (text, kind) = status_note(&snap(json!({ "state": state })))
+                    .unwrap_or_else(|| panic!("{state} says nothing"));
+                assert_eq!(kind, NoteKind::Busy, "{state}");
+                text
+            })
+            .collect();
+        let mut told_apart = busy.clone();
+        told_apart.sort();
+        told_apart.dedup();
+        assert_eq!(told_apart.len(), busy.len(), "{busy:?}");
     }
 
     #[test]
@@ -854,6 +892,9 @@ mod tests {
         assert_eq!(window_title(&during), "3 / 4 · Rollscan");
         let one = snap(json!({ "settings": { "frames": 1 } }));
         assert_eq!(counter(&one).1, "frame to scan");
+        // a scan of no frames yet: the bar empty, not undefined
+        let none = snap(json!({ "state": "scanning", "progress": { "n": 0, "of": 0 } }));
+        assert_eq!(counter(&none).2, 0.0);
     }
 
     #[test]
@@ -881,6 +922,8 @@ mod tests {
         let mut clearer = found("ok", Some(0.0));
         clearer.base_out_of_date = true;
         assert!(live_text(&clearer).starts_with("This film is clearer"));
+        // paused while a picture is taken: told over the picture
+        assert!(live_note("paused", None).is_some());
         assert_eq!(live_note("running", None), None);
         assert_eq!(
             live_note("down", Some("unplugged")).unwrap(),
@@ -919,6 +962,22 @@ mod tests {
         assert_eq!(title, "Set up the camera for Rollscan");
         assert!(text.starts_with("Windows gave the X-T5 and X-H2 its own driver"));
         assert!(button);
+        // no camera and none to set up: only a camera to connect
+        let (_, _, button) = empty_texts(&snap(json!({ "camera": null })));
+        assert!(!button);
+        // the two steps before a calibration each have their own title
+        assert_ne!(base_title(BaseStep::Base), base_title(BaseStep::Frame));
+        // a paused scan names the frame to line up, and the two pauses ask different things
+        let line_up = pause_texts(&Waiting {
+            n: 7,
+            kind: WaitingFor::LineUp,
+        });
+        let base = pause_texts(&Waiting {
+            n: 7,
+            kind: WaitingFor::FilmBase,
+        });
+        assert!(line_up.0.contains('7'), "{line_up:?}");
+        assert!(line_up.0 != base.0 && line_up.1 != base.1 && line_up.2 != base.2);
         assert_eq!(frames_of("120").len(), 4);
         assert_eq!(format_name("pano"), "35mm panoramic");
     }

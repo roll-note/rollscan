@@ -207,6 +207,20 @@ mod tests {
                 px: vec![0, 2, 10]
             }
         );
+        // two rows of blocks: the second averages the rows below the first's
+        let src = Luma {
+            w: 2,
+            h: 4,
+            px: vec![0, 0, 0, 0, 100, 100, 100, 100],
+        };
+        assert_eq!(block_means(&src, 2).px, [0, 100]);
+        // a 3 x 3 block with five ones in it: 5/9 is past a half, so 1
+        let src = Luma {
+            w: 3,
+            h: 3,
+            px: vec![1, 1, 1, 1, 1, 0, 0, 0, 0],
+        };
+        assert_eq!(block_means(&src, 3).px, [1]);
     }
 
     #[test]
@@ -230,6 +244,40 @@ mod tests {
             px: (0..16).map(|i| i * 10).collect(),
         };
         assert_eq!(resize_bicubic(&src, 4, 1).px, [45, 65, 85, 105]);
+    }
+
+    #[test]
+    fn resize_matches_pillow_on_a_thin_bright_line() {
+        // a ramp comes out the same whatever the filter's shape; a line does not
+        // Image.frombytes("L", (8, 2), line at x = 3, 255).resize((4, 1)).tobytes()
+        let line = |w: usize, h: usize, x: usize, v: u8| Luma {
+            w,
+            h,
+            px: (0..w * h).map(|i| if i % w == x { v } else { 0 }).collect(),
+        };
+        assert_eq!(
+            resize_bicubic(&line(8, 2, 3, 255), 4, 1).px,
+            [0, 109, 29, 0]
+        );
+        // ... and (10, 3), at x = 4, 200, .resize((7, 2)): not a whole ratio
+        assert_eq!(
+            resize_bicubic(&line(10, 3, 4, 200), 7, 2).px,
+            [0, 0, 50, 106, 0, 0, 0, 0, 0, 50, 106, 0, 0, 0]
+        );
+        // ... and (16, 2), at x = 5, 255, .resize((3, 1)): shrunk more than twice, where
+        // the filter reaches furthest
+        assert_eq!(resize_bicubic(&line(16, 2, 5, 255), 3, 1).px, [27, 28, 0]);
+    }
+
+    #[test]
+    fn weights_are_rounded_half_away_from_zero_as_pillow_does() {
+        // 8 to 4: the first output pixel sits at 1.0 and reads pixels 0 to 4, at -0.25,
+        // 0.25, 0.75, 1.25 and 1.75 of the doubled filter; their bicubic weights over
+        // their sum, in 22-bit fixed point: 1947982.19, 1947982.19, 508932.28,
+        // -157944.50, -52648.17
+        let (first, weights) = &coefficients(8, 4)[0];
+        assert_eq!(*first, 0);
+        assert_eq!(weights, &[1_947_982, 1_947_982, 508_932, -157_945, -52_648]);
     }
 
     /// A JPEG of a ramp from black on the left to white on the right.
@@ -258,6 +306,10 @@ mod tests {
         assert_eq!(size(Some(100)), (200, 150));
         assert_eq!(size(Some(300)), (400, 300));
         assert_eq!(size(Some(301)), (800, 600));
+        // standing up, its width is the short side
+        let standing = ramp_jpeg(600, 800);
+        let luma = jpeg_luma(&standing, Some(100)).unwrap();
+        assert_eq!((luma.w, luma.h), (150, 200));
     }
 
     #[test]

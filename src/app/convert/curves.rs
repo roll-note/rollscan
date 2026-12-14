@@ -296,11 +296,68 @@ mod tests {
     }
 
     #[test]
+    fn between_its_points_the_curve_is_the_hermite_cubic_of_their_slopes() {
+        let at = |points: &[[f32; 2]], v: f32| curve_through(points)(v);
+        // through (0, 0), (0.5, 0.6), (1, 1): slopes 1.2, 1 (the mean of the two sides')
+        // and 0.8; half way between two points, half of each value and an eighth of the
+        // difference of the two slopes over the step
+        let rising = [[0.0, 0.0], [0.5, 0.6], [1.0, 1.0]];
+        for (v, want) in [(0.25, 0.3125), (0.75, 0.8125)] {
+            assert!(
+                (at(&rising, v) - want).abs() < 1e-6,
+                "{v}: {}",
+                at(&rising, v)
+            );
+        }
+        // a peak at (0.5, 1), its sides rising at 2 and falling at 1: flat on top
+        let peak = [[0.0, 0.0], [0.5, 1.0], [1.0, 0.5]];
+        for (v, want) in [(0.25, 0.625), (0.75, 0.8125)] {
+            assert!((at(&peak, v) - want).abs() < 1e-6, "{v}: {}", at(&peak, v));
+        }
+        // a flat start stays flat, and leaves flat
+        let flat = [[0.0, 0.2], [0.4, 0.2], [1.0, 1.0]];
+        for (v, want) in [(0.2, 0.2), (0.7, 0.5)] {
+            assert!((at(&flat, v) - want).abs() < 1e-6, "{v}: {}", at(&flat, v));
+        }
+        // a steep rise then a slow one: the slope at (0.1, 0.9), 4.6 by the mean of its
+        // sides, would carry the curve past 1; it is cut to 0.33, and the last to 0.008,
+        // where the two slopes over the step's own (a² + b²) reach 9 (Fritsch and Carlson)
+        let steep = [[0.0, 0.0], [0.1, 0.9], [1.0, 1.0]];
+        for (v, want) in [(0.05, 0.558_334_6), (0.3, 0.952_656_3), (0.55, 0.986_574_5)] {
+            assert!(
+                (at(&steep, v) - want).abs() < 1e-5,
+                "{v}: {}",
+                at(&steep, v)
+            );
+        }
+        // the same with a point after it: the slope cut at (0.2, 0.95), an inner point, is
+        // not the step's own, and is cut in proportion with the one before it
+        let steep = [[0.0, 0.0], [0.1, 0.9], [0.2, 0.95], [1.0, 1.0]];
+        for (v, want) in [(0.05, 0.543_782_8), (0.15, 0.942_609), (0.6, 0.977_616_1)] {
+            assert!(
+                (at(&steep, v) - want).abs() < 1e-5,
+                "{v}: {}",
+                at(&steep, v)
+            );
+        }
+        // a single point: flat at its height
+        let one = [[0.5, 0.3]];
+        assert_eq!((at(&one, 0.2), at(&one, 0.8)), (0.3, 0.3));
+    }
+
+    #[test]
     fn points_are_added_between_their_neighbours_dragged_within_them_and_removed_inside() {
         let mut points = STRAIGHT.to_vec();
         assert_eq!(insert_point(&mut points, (0.5, 0.6)), Some(1));
         assert_eq!(insert_point(&mut points, (0.51, 0.6)), None, "too close");
+        assert_eq!(
+            insert_point(&mut points, (0.49, 0.6)),
+            None,
+            "too close to the next"
+        );
         assert_eq!(insert_point(&mut points, (1.0, 0.6)), None, "past the last");
+        drag_point(&mut points, 1, (1.2, 1.0));
+        assert_eq!(points[1], [0.99, 1.0], "held before the next");
         drag_point(&mut points, 1, (0.0, 1.4));
         assert_eq!(points[1], [0.01, 1.0]);
         drag_point(&mut points, 0, (0.5, 0.2));
@@ -308,6 +365,7 @@ mod tests {
         drag_point(&mut points, 2, (0.4, 0.9));
         assert_eq!(points[2], [0.4, 0.9]);
         assert_eq!(point_at(&points, (0.02, 0.98), 0.05), Some(1));
+        assert_eq!(point_at(&points, (0.42, 0.88), 0.05), Some(2));
         assert_eq!(point_at(&points, (0.5, 0.5), 0.05), None);
         assert!(!remove_point(&mut points, 0));
         assert!(remove_point(&mut points, 1));

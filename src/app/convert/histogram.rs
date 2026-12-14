@@ -132,4 +132,36 @@ mod tests {
         assert_eq!(share(0.0002), "0.02%");
         assert_eq!(share(0.0), "0.0%");
     }
+
+    #[test]
+    fn a_large_frame_is_counted_at_512_on_its_long_side_down_to_its_last_row() {
+        // 2048 by 1026, counted at 512 by 257 (a quarter, the short side rounded up): black
+        // to the left of 512, white below 768 to its right, grey elsewhere; then the same
+        // picture lying the other way
+        let pattern = |along: usize, across: usize| match (along, across) {
+            (a, _) if a < 512 => 0,
+            (_, b) if b >= 768 => 255,
+            _ => 128,
+        };
+        for wide in [true, false] {
+            let (w, h) = if wide { (2048, 1026) } else { (1026, 2048) };
+            let px = (0..h)
+                .flat_map(|y| (0..w).map(move |x| (x, y)))
+                .flat_map(|(x, y)| {
+                    let v = if wide { pattern(x, y) } else { pattern(y, x) };
+                    [v, v, v]
+                })
+                .collect();
+            let counted = Histogram::of(&Rgb { w, h, px }, [0, w, 0, h]);
+            // 128 columns of 257 rows black; 384 columns, of which 65 rows white (the last
+            // one at 1025) and 192 grey
+            let bins = counted.bins[0];
+            assert_eq!(
+                (bins[0], bins[255], bins[128]),
+                (32_896, 24_960, 73_728),
+                "{wide}"
+            );
+            assert_eq!(counted.black, 0.25);
+        }
+    }
 }

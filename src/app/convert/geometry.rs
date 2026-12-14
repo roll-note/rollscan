@@ -203,7 +203,6 @@ pub fn dragged(
     // the side held decides the size; the side across it follows, from the edge or the
     // corner across from the one held, or from the middle
     let wide = gx1 - gx0 >= gy1 - gy0;
-    let across = (l || r) && (t || b);
     let mid = |a: i64, b: i64| (a + b) as f32 / 2.0;
     shape_area(
         area,
@@ -236,8 +235,10 @@ pub fn dragged(
                 } else {
                     0
                 },
-                if across || t || b {
-                    if t { -1 } else { 1 }
+                if t {
+                    -1
+                } else if b {
+                    1
                 } else {
                     0
                 },
@@ -410,6 +411,16 @@ mod tests {
             dragged((10, 20), (500, 40), None, false, 1.5, SIZE),
             [10, 500, 20, 40]
         );
+        // drawn up and to the left from near the bottom right corner: room enough above
+        // and to the left, so kept as drawn
+        let area = dragged((5800, 3900), (2800, 3400), None, true, 1.5, SIZE);
+        assert_eq!(area, [2800, 5800, 1900, 3900]);
+        // drawn tall: the height kept, the width two thirds of it
+        let area = dragged((1000, 500), (1200, 3500), None, true, 1.5, SIZE);
+        assert_eq!(area, [1000, 3000, 500, 3500]);
+        // drawn tall near the right edge: too wide to fit, made smaller
+        let area = dragged((5500, 500), (5600, 3500), None, true, 1.5, SIZE);
+        assert_eq!(area, [5500, 6000, 500, 1250]);
     }
 
     #[test]
@@ -423,6 +434,21 @@ mod tests {
             [1000, 3000, 1000, 3000]
         );
         assert_eq!(fit_shape([1, 2, 3, 4], 0.0, SIZE), [1, 2, 3, 4]);
+        // wide, but less than 3:2: the width kept, the height made two thirds of it
+        assert_eq!(
+            fit_shape([1000, 3400, 1000, 3000], 1.5, SIZE),
+            [1000, 3400, 1200, 2800]
+        );
+        // wider than 3:2, lower down: the height kept
+        assert_eq!(
+            fit_shape([1000, 5000, 1500, 3500], 1.5, SIZE),
+            [1500, 4500, 1500, 3500]
+        );
+        // tall: the height one and a half times the width
+        assert_eq!(
+            fit_shape([1000, 3000, 100, 4000], 1.5, SIZE),
+            [1000, 3000, 550, 3550]
+        );
     }
 
     #[test]
@@ -457,17 +483,189 @@ mod tests {
             dragged((4000, 2000), (2500, 2000), Some(&right), true, 1.5, SIZE),
             [1000, 2500, 1500, 2500]
         );
+        // the same frame near the bottom, made wider: the height follows from the middle
+        // until it reaches the bottom, and the width is made to fit it
+        let low = [1000, 2500, 2900, 3900];
+        let right = grip_at(low, (2500, 3400), 20.0).unwrap();
+        assert_eq!(
+            dragged((2500, 3400), (5500, 3400), Some(&right), true, 1.5, SIZE),
+            [1000, 2800, 2800, 4000]
+        );
+    }
+
+    #[test]
+    fn each_edge_is_caught_within_near_pixels_and_no_further() {
+        let area = [1000, 3000, 1000, 2000];
+        let edges = |at: (usize, usize)| grip_at(area, at, 20.0).map(|g| g.edges);
+        // 20 pixels out, on each side: its edge; 21, nothing
+        assert_eq!(edges((980, 1500)), Some([true, false, false, false]));
+        assert_eq!(edges((3020, 1500)), Some([false, true, false, false]));
+        assert_eq!(edges((2000, 980)), Some([false, false, true, false]));
+        assert_eq!(edges((2000, 2020)), Some([false, false, false, true]));
+        for outside in [(979, 1500), (3021, 1500), (2000, 979), (2000, 2021)] {
+            assert_eq!(edges(outside), None, "{outside:?}");
+        }
+        // 80 pixels across, four times `near`, its edges are still told apart; narrower, or
+        // lower, it is only moved, and only from inside
+        let narrow = |area: Area, at| grip_at(area, at, 20.0);
+        assert!(
+            !narrow([1000, 1080, 1000, 2000], (1000, 1500))
+                .unwrap()
+                .moves
+        );
+        assert!(
+            !narrow([1000, 3000, 1000, 1080], (2000, 1000))
+                .unwrap()
+                .moves
+        );
+        assert!(
+            narrow([1000, 1079, 1000, 2000], (1000, 1500))
+                .unwrap()
+                .moves
+        );
+        assert!(
+            narrow([1000, 3000, 1000, 1079], (2000, 1000))
+                .unwrap()
+                .moves
+        );
+        for (area, at) in [
+            ([1000, 1079, 1000, 2000], (999, 1500)),
+            ([1000, 1079, 1000, 2000], (1080, 1500)),
+            ([1000, 3000, 1000, 1079], (2000, 999)),
+            ([1000, 3000, 1000, 1079], (2000, 1080)),
+        ] {
+            assert_eq!(narrow(area, at), None, "{area:?} {at:?}");
+        }
+        assert!(
+            narrow([1000, 1079, 1000, 2000], (1079, 1500))
+                .unwrap()
+                .moves
+        );
+        assert!(
+            narrow([1000, 3000, 1000, 1079], (2000, 1079))
+                .unwrap()
+                .moves
+        );
+    }
+
+    #[test]
+    fn a_rectangle_moved_stops_at_every_edge_of_the_picture() {
+        let moved = |area: Area, to: (usize, usize)| {
+            let from = ((area[0] + area[1]) / 2, (area[2] + area[3]) / 2);
+            let grip = grip_at(area, from, 20.0).unwrap();
+            dragged(from, to, Some(&grip), false, 0.0, SIZE)
+        };
+        assert_eq!(
+            moved([1000, 3000, 1000, 2000], (0, 1500)),
+            [0, 2000, 1000, 2000]
+        );
+        assert_eq!(
+            moved([1000, 3000, 1000, 2000], (2000, 0)),
+            [1000, 3000, 0, 1000]
+        );
+        assert_eq!(
+            moved([4000, 5500, 1000, 2000], (6000, 1500)),
+            [4500, 6000, 1000, 2000]
+        );
+        assert_eq!(
+            moved([1000, 3000, 3000, 3800], (2000, 4000)),
+            [1000, 3000, 3200, 4000]
+        );
+        // moved a little, as far as the pointer went
+        assert_eq!(
+            moved([1000, 3000, 1000, 2000], (2100, 1400)),
+            [1100, 3100, 900, 1900]
+        );
+    }
+
+    #[test]
+    fn each_edge_follows_the_pointer_and_never_comes_closer_than_a_hundredth_to_the_other() {
+        // the picture 6000 across: edges stay 60 apart
+        let area = [1000, 3000, 1000, 2000];
+        let resized = |from: (usize, usize), to: (usize, usize)| {
+            let grip = grip_at(area, from, 20.0).unwrap();
+            dragged(from, to, Some(&grip), false, 0.0, SIZE)
+        };
+        assert_eq!(
+            resized((1000, 1500), (1500, 1500)),
+            [1500, 3000, 1000, 2000]
+        );
+        assert_eq!(
+            resized((1000, 1500), (5000, 1500)),
+            [2940, 3000, 1000, 2000]
+        );
+        assert_eq!(resized((2000, 1000), (2000, 800)), [1000, 3000, 800, 2000]);
+        assert_eq!(
+            resized((2000, 1000), (2000, 4000)),
+            [1000, 3000, 1940, 2000]
+        );
+        assert_eq!(
+            resized((2000, 2000), (2000, 2500)),
+            [1000, 3000, 1000, 2500]
+        );
+        assert_eq!(resized((2000, 2000), (2000, 0)), [1000, 3000, 1000, 1060]);
+        // the base or a grey is never shaped, whatever shape the frame has: made square,
+        // it stays square
+        let right = grip_at(area, (3000, 1500), 20.0).unwrap();
+        assert_eq!(
+            dragged((3000, 1500), (2000, 1500), Some(&right), false, 1.5, SIZE),
+            [1000, 2000, 1000, 2000]
+        );
+        // a tall 3:2 frame made longer by its bottom edge: two thirds as wide, from the
+        // middle
+        let tall = [1000, 2000, 500, 2000];
+        let bottom = grip_at(tall, (1500, 2000), 20.0).unwrap();
+        assert_eq!(
+            dragged((1500, 2000), (1500, 2300), Some(&bottom), true, 1.5, SIZE),
+            [900, 2100, 500, 2300]
+        );
+        // and by its top edge: it grows up from the bottom
+        let top = grip_at(tall, (1500, 500), 20.0).unwrap();
+        assert_eq!(
+            dragged((1500, 500), (1500, 200), Some(&top), true, 1.5, SIZE),
+            [900, 2100, 200, 2000]
+        );
+        // a wide frame made narrower by its left edge: from the right, the height from the
+        // middle
+        let wide = [1000, 4000, 1000, 3000];
+        let left = grip_at(wide, (1000, 2000), 20.0).unwrap();
+        assert_eq!(
+            dragged((1000, 2000), (1600, 2000), Some(&left), true, 1.5, SIZE),
+            [1600, 4000, 1200, 2800]
+        );
+    }
+
+    #[test]
+    fn a_frame_drawn_straight_across_hangs_below_the_line() {
+        assert_eq!(
+            dragged((1000, 1000), (4000, 1000), None, true, 1.5, SIZE),
+            [1000, 4000, 1000, 3000]
+        );
+        // and one drawn straight down, to the right of it
+        assert_eq!(
+            dragged((1000, 1000), (1000, 4000), None, true, 1.5, SIZE),
+            [1000, 3000, 1000, 4000]
+        );
     }
 
     #[test]
     fn a_click_picks_a_square_a_hundredth_of_the_picture_across() {
         assert!(is_click([100, 130, 100, 400], SIZE));
         assert!(!is_click([100, 200, 100, 400], SIZE));
+        // a hundredth of 6000 is 60: 59 across or down is a click, 60 is a rectangle
+        assert!(is_click([100, 159, 100, 400], SIZE));
+        assert!(!is_click([100, 160, 100, 400], SIZE));
+        assert!(is_click([100, 400, 100, 159], SIZE));
+        assert!(!is_click([100, 400, 100, 160], SIZE));
         assert_eq!(
             square_around([100, 100, 200, 200], SIZE),
             [70, 130, 170, 230]
         );
         assert_eq!(square_around([0, 0, 3999, 3999], SIZE), [0, 60, 3940, 4000]);
+        assert_eq!(
+            square_around([5990, 6000, 100, 110], SIZE),
+            [5940, 6000, 75, 135]
+        );
     }
 
     #[test]
@@ -504,6 +702,7 @@ mod tests {
             part: [100, 500, 50, 350],
             ..whole
         };
+        assert_eq!(crop.size(), (400.0, 300.0));
         assert_eq!(crop.pixel_at(0.0, 1.0), (100, 350));
         assert_eq!(crop.pixel_at(-1.0, 2.0), (100, 350));
         assert_eq!(right.area_in_view([0, 300, 0, 100]), [0.75, 1.0, 0.0, 0.5]);
@@ -526,13 +725,24 @@ mod tests {
         assert_eq!(reds(&turned(&picture, None, 3, 1.0)), [2, 5, 1, 4, 0, 3]);
         let part = turned(&picture, Some([1, 3, 0, 2]), 0, 1.0);
         assert_eq!(reds(&part), [1, 2, 4, 5]);
-        // half the size: each pixel the average of the four it covers
+        let lower = turned(&picture, Some([0, 3, 1, 2]), 0, 1.0);
+        assert_eq!((lower.w, lower.h, reds(&lower)), (3, 1, vec![3, 4, 5]));
+        // half the size: each pixel the average of the four it covers, each different
         let wide = Rgb {
             w: 2,
             h: 2,
-            px: [0u8, 0, 0, 100, 0, 0, 200, 0, 0, 100, 0, 0].to_vec(),
+            px: [0u8, 0, 0, 40, 0, 0, 200, 0, 0, 100, 0, 0].to_vec(),
         };
-        assert_eq!(reds(&turned(&wide, None, 0, 0.5)), [100]);
+        assert_eq!(reds(&turned(&wide, None, 0, 0.5)), [85]);
+        // 3 by 1 at half: 2 by 1, rounded up; the last pixel covers the last column alone,
+        // never one past the picture
+        let odd = Rgb {
+            w: 3,
+            h: 1,
+            px: [10u8, 0, 0, 20, 0, 0, 60, 0, 0].to_vec(),
+        };
+        let half = turned(&odd, None, 0, 0.5);
+        assert_eq!((half.w, half.h, reds(&half)), (2, 1, vec![15, 60]));
         assert_eq!(
             area_in_picture([100, 500, 50, 350], 300, 600),
             [50, 250, 25, 175]
