@@ -35,13 +35,17 @@ center; the line under the picture says how far the frame is from the middle.*
 |---|---|
 | Top bar | **Scan** and **Convert** at the left. At the right, **Camera** and **Scanner** (with a list of ports), each lit green when connected, and **Refresh**; then **Shortcuts** and **Quit**. **Version X.Y.Z is out** opens a newer version's download page ([updating](installation.md#updating)) |
 | Left | **Film**, **Roll** (name, file name, folder, number of frames, first number), **Setup** (calibration, hardware test) and **RollNote** (the shoot the pictures go to). Kept between sessions |
-| Middle | The live view, with what the scanner found drawn on it, and zoom buttons. Under it, where the frame is, what the marks mean, the film controls, and **Check framing** for a camera without a live view |
+| Middle | The live view, with what the scanner found drawn on it and what the marks mean in its corner. Under it a toolbar: the frame being scanned and where it is, the film controls (and **Check framing** for a camera without a live view), **Marks** and the zoom. Under that, the strip of the frames the scan saved |
 | Right | **Scan**: the frame counter, a checklist of what is missing, **Start scan**, the **Activity** log |
 
 Click a group's title on the left to fold it or open it again; folded, it says what it
 holds beside its title (*35mm 36 × 24, negative*). The app remembers which are folded.
 **RollNote** starts folded; **Setup** opens by itself while the scanner needs
 calibrating.
+
+Like a photo editor's, the side panels make room for the picture: **Tab** hides them and
+brings them back, and dragging the edge between a side panel and the picture makes it
+wider or narrower. The widths are kept.
 
 A greyed-out button is waiting for the scanner, the camera, a calibration, or the current
 task to end. The checklist says which, with the button that does what is missing beside
@@ -117,9 +121,9 @@ Each button under the picture lifts the pressure frame, moves the film, and lowe
 
 The length is remembered. Keys work whenever you are not typing in a field.
 
-Zoom with the mouse wheel, the **+** and **-** buttons at the top right of the picture,
-or a double click. Drag to move around; the percentage between **-** and **+** shows the
-whole picture again.
+Zoom with the mouse wheel, the **+** and **-** buttons at the right of the toolbar under
+the picture, or a double click. Drag to move around; the percentage between **-** and
+**+** shows the whole picture again.
 
 On the scanner, hold **FWD** or **BACK** to move the film, or press **FRAME** to advance
 one frame. Never press **FRAME** during a scan ([step 9](#9-scan)).
@@ -135,9 +139,10 @@ The live view shows what the scanner finds (picture in [step 1](#1-the-window)):
 - **Green lines**: the frame's edges and center.
 - **White line**: the middle of the picture.
 
-Under it: *Frame found, 12 px left of the center*, *Frame found, centered*, *Frame not
-found* or *No film in view*, after a green dot when a frame is found and an amber one
-when it isn't.
+Under it, at the left of the toolbar: *Frame found, 12 px left of the center*, *Frame
+found, centered*, *Frame not found* or *No film in view*, after a green dot when a frame
+is found and an amber one when it isn't. **Marks** (or `M`), at its right, hides the
+marks and shows them again, to see the film alone.
 
 Aim for the strip running left to right, the whole frame in view with a little gap each
 side, and a red box on each gap. No red boxes usually means the gaps are out of view or
@@ -259,14 +264,18 @@ Each frame is found, nudged to the center, shot, and the film advances. With a l
 that costs one photo per frame. Without one, an off-center shot is deleted and retaken:
 about 12 seconds per frame on an X-T5.
 
-![A scan in progress: 21 frames of 36 saved, Stop scan in place of Start scan](images/app-scan.png)
+![A scan in progress: 25 frames of 36 saved, Stop scan in place of Start scan, the frames saved in the strip under the picture](images/app-scan.png)
 
 *The counter and **Activity** log follow each saved frame; the left side is locked.
 Frame 7 was lined up by hand.*
 
 While it runs:
 
-- The counter shows the frames saved; the picture keeps showing the film.
+- The counter shows the frames saved; the picture keeps showing the film, and the
+  toolbar under it says which frame is being scanned.
+- Each frame saved joins the strip under the picture, the newest at the right. Click a
+  negative there to open it in [Convert](#12-convert-negatives); a slide opens in your
+  picture viewer. The strip keeps the scan's frames until the next scan starts.
 - The **Activity** log reports each frame: *saved*, *only roughly centered*, *nothing
   here (blank frame?)*.
 - The settings on the left are locked, and the window cannot be closed.
@@ -334,8 +343,9 @@ negatives in a strip under it, the negative's adjustments on the right.*
 
 | Where | What is there |
 |---|---|
+| Left | **Presets**: looks set at a click, the app's and yours |
 | Left of the picture | What a click on it does: **Move**, **Film base**, **Frame**, **Greys**; then **Pick a grey**, **Pick the black point**, **Pick the white point**, the two turns and the crop |
-| Over the picture | A bar of its own, never covering the picture: the frame's shape at its left while drawing frames, "As shot", the zoom and **Picture alone** at its right |
+| Under the picture | A toolbar: the frame's shape while drawing frames, "As shot", **Before / after**, **Clipping**, the zoom, the side panels' button and **Picture alone** |
 | Bottom | The negatives, as thumbnails marked converted, adjusted or saved, and which are selected |
 | Right | **This negative**: as shot or positive, the histogram, the warnings and the adjustments. **All negatives**: what is drawn, the colour layers, the clipping, and what was saved or sent. Under both, **Copy**, **Save**, and, with negatives selected, **Convert N** |
 
@@ -345,11 +355,38 @@ window. Draw the base and the frame, press **Convert**, adjust, and **Save**: it
 the folder and the file type, TIFF or JPEG. Details in
 [Turning a negative into a positive](negative-conversion.md#in-the-app).
 
-**Picture alone** (or `F`) puts the window full screen with only the picture and the bar
-over it: no panels, strip or tools. Their keys still work. `F`, `Esc` or the same button
-brings everything back.
+**Picture alone** (or `F`) puts the window full screen with only the picture and its
+toolbar: no panels, strip or tools. Their keys still work. `F`, `Esc` or the same button
+brings everything back. **Tab** only hides the side panels, as in Scan, and their inner
+edges are dragged to make them wider or narrower.
 
-![The positive alone, full screen, with only the zoom and the button that brings the panels back](images/app-convert-alone.png)
+![The positive alone, full screen, with only its toolbar under it](images/app-convert-alone.png)
+
+**Before / after** (or `V`), on a converted negative, shows it as shot at the left of a
+line and as a positive at the right, placed alike: drag the line along the picture to
+compare. `V` or `Esc` leaves it.
+
+![Before / after on a radio telescope: the negative as shot at the left of the line, the positive at its right](images/app-convert-split.png)
+
+**Clipping** (or `J`) paints over the picture what the positive clips: red where a
+channel is at its brightest, blue where one is at its darkest. The two small triangles at
+the top corners of the histogram light up when more than 1 % of the frame clips at that
+end; a click on either does the same as `J`.
+
+![Clipping on: the highlights the positive clips painted red over the picture, the histogram's highlights triangle lit](images/app-convert-clipping.png)
+
+**Presets**, at the left, set a look at a click: Neutral, Punchy, Soft, Warm, Cool, Black
+and white, High-contrast black and white. Point at one to see what it sets. It goes on
+the negatives selected, or the one shown, and sets the tone, colour and curves, never the
+frame, the turn or the black and white points picked. **+** beside **Presets** keeps the
+negative shown's settings as a preset of yours, under a name; the **×** that appears on
+one of yours removes it.
+
+![The presets at the left of Convert, the app's seven and one of yours, Night](images/app-convert-presets.png)
+
+**Ctrl + C** copies the tone, colour and curves of the negative shown, **Ctrl + V** puts
+them on the negatives selected, or the one shown (Cmd on a Mac). The copy button beside
+**Save** does the same with a choice of what is copied.
 
 When **RollNote** sends **Positives** ([Send to RollNote](#send-to-rollnote)), **Send to
 RollNote**, next to **Save** in the right panel, sends the negatives selected, or the one
@@ -388,6 +425,8 @@ In **Scan**:
 | Enter | Shoot the frame a paused scan is waiting for |
 | `F` | Check the framing (cameras without a live view) |
 | `R` | Refresh: look for the camera and the scanner again |
+| `M` | Show or hide the marks of what the scanner found |
+| Tab | Hide or show the side panels |
 | `?` | Show the list |
 
 On the picture, the mouse wheel zooms and dragging pans.
@@ -404,6 +443,10 @@ In **Convert**:
 | `C` | Show only the frame, or the whole picture again |
 | `F` | Show the picture alone, full screen; `F` or Esc brings the panels back |
 | `B`, held | Show the negative as shot, to compare |
+| `V` | Before and after side by side, the line between them dragged; `V` or Esc leaves |
+| `J` | Show the clipped highlights red and the clipped shadows blue on the picture |
+| Ctrl + `C`, Ctrl + `V` | Copy the tone, colour and curves of the negative shown; paste them on the negatives selected, or the one shown |
+| Tab | Hide the presets and the right panel, or show them again |
 | `S` | Save the positive shown |
 | `H` | Move: a click draws nothing, a drag moves the picture once zoomed in |
 | `1`, `2`, `3` (`&`, `é`, `"` on a French keyboard) | Draw the film base, the frame or greys; Esc goes back to Move |

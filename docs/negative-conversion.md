@@ -6,14 +6,16 @@ TIFF (16 or 8 bits) or a JPEG. Colour or black-and-white; no camera or Arduino n
 ## In the app
 
 Pick **Convert** at the top of the window. The picture takes the middle, with its tools
-on its left; the negatives run in a strip of thumbnails under it; the panel on the right
-has two tabs, **This negative** (what changes the one shown) and **All negatives** (what
-serves every one). Point at any control for a moment to see what it does and its key;
-`?` lists the keys.
+on its left and a toolbar under it; the negatives run in a strip of thumbnails under
+that; **Presets** sit at the far left, and the panel on the right has two tabs, **This
+negative** (what changes the one shown) and **All negatives** (what serves every one).
+Tab hides both side panels. Point at any control for a moment to see what it does and
+its key; `?` lists the keys.
 
 1. **Bring in the negatives.** The RAW files of the latest scan of negatives come in by
    themselves when **Convert** is shown, during the scan or after. After a scan,
-   **Convert the N negatives**, under **Start scan**, leads there.
+   **Convert the N negatives**, under **Start scan**, leads there, and a click on a
+   negative in Scan's strip shows that one.
    - Each file comes in once: one you remove (the cross on its thumbnail) stays out.
    - For others, use **+** at the start of the strip, or drag them from the file manager
      onto the window, in either view.
@@ -31,7 +33,7 @@ serves every one). Point at any control for a moment to see what it does and its
 3. **Frame.** Pick the green tool (`2`) and drag a rectangle just inside the frame,
    without rebate, gaps or film holder. The black and white points are measured there,
    and it is what the crop keeps.
-   - **Shape**, in the bar over the picture while drawing frames, keeps the frame to a
+   - **Shape**, in the toolbar under the picture while drawing frames, keeps the frame to a
      format's shape whichever way round it is drawn: 3:2 (35mm and 6 × 9), 1:1 (6 × 6),
      4:3 (6 × 4.5), 5:4 (6 × 7), 35mm panoramic, or free. A frame already drawn takes the
      new shape, the largest inside it, centred.
@@ -115,6 +117,13 @@ serves every one). Point at any control for a moment to see what it does and its
    settings of the one shown. Tick what to copy: tone, colour, curves, rotation, frame,
    each shown with its value; a part with nothing set puts theirs back to none. Then pick
    the negatives selected, or every other one. What was ticked is kept for next time.
+   Quicker: Ctrl + C copies the tone, colour and curves of the one shown, Ctrl + V puts
+   them on the negatives selected, or the one shown. A **preset**, at the left, sets a
+   look the same way; **+** beside **Presets** keeps the one shown's as yours.
+
+   To judge an adjustment, **Before / after** (`V`) shows the negative as shot and its
+   positive either side of a line to drag, and **Clipping** (`J`) paints what clips:
+   red where a channel is at its brightest, blue at its darkest.
 9. **Save** (or `S`) the negative shown, or, with negatives selected, **Save N** saves
    them all, converted on the screen or not. A dialog asks first:
    - **Folder**: the scans' folder at first; **Choose…** picks another. The scans' own
