@@ -33,7 +33,7 @@ then an hour of setup. No soldering: everything plugs together with jumper wires
 | Part | Qty | Notes |
 |---|---|---|
 | Screws + nuts for the motor's two mounting ears | 2 | About 10 mm long. M2 with nuts holds (the prototype uses them) but is loose in the 4.2 mm holes; M3 or M4 fit better |
-| A 6 cm piece of 1.75 mm filament | 1 | Cut into the pressure frame's hinge pin (3 to 4 cm) and, for 35mm, the insert's two locking pins (about 1 cm each) |
+| A 4 cm piece of 1.75 mm filament | 1 | The pressure frame's hinge pin (3 to 4 cm) |
 | O-rings, 10 mm inner diameter × 2 or 2.5 mm thick | 2 | **120 only**. 9 mm inner diameter works too. Print the leaf springs for their thickness. Wipe them with alcohol: they are often sold oiled, and then slip on the film |
 
 ### Camera side
@@ -85,10 +85,8 @@ and the roller. Green: servo and stepper.*
 5. **Insert.** For 120, first lay a leaf spring crown up in each of its two slots: the
    pair for your O-rings' thickness. Slide the insert into the deck's guides from the
    left until it hits the end stop (its slots pass under the sprocket; on 120 the O-rings
-   press the springs down). Then lock it:
-   - **35mm:** push a locking pin into each small hole at its left end.
-   - **120:** nothing to do: its two ears drop behind the guides' ends at the stop. To
-     take it out, lift its left end until they clear.
+   press the springs down). Its two ears drop behind the guides' ends at the stop and lock
+   it. To take it out, lift its left end until they clear.
 6. **Pressure frame.** Put its hinge barrel between the insert's two hinge blocks and
    push the filament pin through all three. The pin is tight in the insert and free in
    the frame, so the frame swings.
