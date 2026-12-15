@@ -28,6 +28,9 @@ struct Args {
     /// gear backlash take-up, steps [default: from the calibration, or 30]
     #[arg(long, global = true)]
     backlash: Option<i64>,
+    /// turn the motor the other way, for film fed in from the sprocket's side
+    #[arg(long, global = true)]
+    reverse_motor: bool,
     /// local port the app listens on, so that opening it again shows the one open
     #[arg(long, global = true, default_value_t = app::DEFAULT_PORT)]
     listen_port: u16,
@@ -383,7 +386,7 @@ pub fn main(argv: impl IntoIterator<Item = String>, cli: &mut Cli) -> i32 {
             return 1;
         }
         cal = match Calibration::load(&cli.cal_path) {
-            Ok(cal) => Some(cal),
+            Ok(cal) => Some(cal.facing(args.reverse_motor)),
             Err(e) => {
                 let _ = writeln!(
                     cli.out,
@@ -424,6 +427,7 @@ fn run_command(
         Polarity::Negative
     };
     let (mut camera, mut arduino) = (cli.make_rig)(args.port.as_deref())?;
+    arduino.reversed = args.reverse_motor;
     let camera = camera.as_mut();
     camera.setup()?;
     match command {
@@ -704,6 +708,7 @@ mod tests {
             source: None,
             film_base: None,
             film: None,
+            reversed: false,
         }
         .save(&cal)
         .unwrap();
@@ -724,6 +729,7 @@ mod tests {
             source: Some("live".into()),
             film_base: None,
             film: None,
+            reversed: false,
         }
         .save(&cal)
         .unwrap();

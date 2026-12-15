@@ -21,6 +21,13 @@ The Arduino speaks a tiny serial protocol (9600 baud), answering each command wi
 | `F<steps>` | Set how far the FRAME button advances |
 | `+` / `-` | Nudge the film about 0.5 mm |
 
+With **Turn the motor the other way** (`--reverse-motor`), the computer turns the sign of
+every `M` round before sending it, and everything else stays in the film's own steps:
+forwards is still forwards, and the last motion of a move still forwards. A calibration
+records which way the motor turned; used the other way, the picture moves as far per step
+in the other direction, so only the sign of its scale changes. The firmware knows nothing
+of it: its buttons turn the motor as they always did.
+
 ## Finding the frame
 
 Between frames a negative is bare film base: in the backlit photo, the **brightest**

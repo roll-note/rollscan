@@ -36,6 +36,9 @@ pub struct Calibration {
     /// The roll this calibration was made for: one is made for each film.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub film: Option<String>,
+    /// Made with the motor turned the other way (`Arduino::reversed`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reversed: bool,
 }
 
 /// What a camera looks at the film through, as a calibration records it.
@@ -57,6 +60,17 @@ impl Calibration {
                 .map_or(BACKLASH, |play| (play * 3 / 2).max(BACKLASH)),
             dead_start: self.dead_steps.unwrap_or(0),
         }
+    }
+
+    /// This calibration for a motor that turns the other way, or not (`reversed`). The
+    /// same steps then move the picture as far, the other way: only the sign of
+    /// `px_per_step` changes, so turning the motor round needs no new calibration.
+    pub fn facing(mut self, reversed: bool) -> Calibration {
+        if self.reversed != reversed {
+            self.px_per_step = -self.px_per_step;
+            self.reversed = reversed;
+        }
+        self
     }
 
     /// Whether it was measured the way the film is looked at now: through the live view
@@ -362,8 +376,8 @@ pub fn scan_strip(
         if arduino.clicks != clicks {
             clicks = arduino.clicks;
             events.log(
-                "FRAME button pressed during the scan: the Arduino advanced a frame by itself, \
-                 one frame may have been skipped",
+                "FRAME button pressed during the scan: the Arduino moved the film a frame by \
+                 itself, one frame may have been skipped or shot twice",
             );
         }
 
@@ -468,6 +482,7 @@ mod tests {
             source: None,
             film_base: None,
             film: None,
+            reversed: false,
         }
     }
 
@@ -588,6 +603,7 @@ mod tests {
             source: None,
             film_base: None,
             film: None,
+            reversed: false,
         };
         assert_eq!(Calibration::load(&path).unwrap(), expected);
         std::fs::write(&path, "{\"px_per_step\": 0.5}").unwrap();

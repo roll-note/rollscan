@@ -129,6 +129,7 @@ pub fn calibrate(
         source: Some(source_of(camera).into()),
         film_base: None,
         film: None,
+        reversed: arduino.reversed,
     };
     // Back to about where it all started, with the play taken up as after every move of a
     // scan: the film has come back `steps - play_steps` of the way already.
@@ -595,6 +596,7 @@ mod tests {
             source: None,
             film_base: None,
             film: None,
+            reversed: false,
         };
         let (img, d) = test_shot(&mut rig.camera, Negative, Some(&cal)).unwrap();
         assert_eq!((img.w, img.h, d.status), (1024, 768, Status::Ok));

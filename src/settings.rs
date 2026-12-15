@@ -138,6 +138,8 @@ pub struct Settings {
     /// Sending to RollNote is on: it is, once a shoot is picked, until turned off.
     pub rollnote_send: bool,
     pub rollnote_sends: Sends,
+    /// The motor turns the other way, for film fed in from the sprocket's side.
+    pub reverse_motor: bool,
 }
 
 impl Default for Settings {
@@ -156,6 +158,7 @@ impl Default for Settings {
             rollnote_shoot_name: String::new(),
             rollnote_send: true,
             rollnote_sends: Sends::Scans,
+            reverse_motor: false,
         }
     }
 }
@@ -262,6 +265,9 @@ impl Settings {
                 shown(&map["rollnote_sends"])
             )));
         }
+        if !map["reverse_motor"].is_boolean() {
+            return Err(invalid("the motor turns one way or the other"));
+        }
         serde_json::from_value(Value::Object(map.clone()))
             .map_err(|e| Error::Invalid(e.to_string()))
     }
@@ -286,7 +292,7 @@ impl SettingsStore {
             return settings;
         };
         // film and frame only make sense together, so they are taken (or dropped) as a pair
-        let groups: [&[&str]; 11] = [
+        let groups: [&[&str]; 12] = [
             &["film", "frame"],
             &["polarity"],
             &["name"],
@@ -299,6 +305,7 @@ impl SettingsStore {
             &["rollnote_shoot", "rollnote_shoot_name"],
             &["rollnote_send"],
             &["rollnote_sends"],
+            &["reverse_motor"],
         ];
         for group in groups {
             let mut trial = settings.to_map();
@@ -462,7 +469,7 @@ mod tests {
             text,
             "{\n  \"film\": \"35mm\",\n  \"frame\": \"standard\",\n  \"polarity\": \"negative\",\n  \
              \"name\": \"roll\",\n  \"file_name\": \"\",\n  \"out_dir\": \"/scans\",\n  \"frames\": 36,\n  \"start\": 1,\n  \"port\": null,\n  \
-             \"rollnote_shoot\": null,\n  \"rollnote_shoot_name\": \"\",\n  \"rollnote_send\": true,\n  \"rollnote_sends\": \"scans\"\n}"
+             \"rollnote_shoot\": null,\n  \"rollnote_shoot_name\": \"\",\n  \"rollnote_send\": true,\n  \"rollnote_sends\": \"scans\",\n  \"reverse_motor\": false\n}"
         );
         assert_eq!(store.load(), saved);
     }
@@ -705,6 +712,22 @@ mod tests {
         );
         assert!(update(&store, json!({"rollnote_sends": "prints"})).is_err());
         assert!(update(&store, json!({"rollnote_shoot": 3})).is_err());
+    }
+
+    #[test]
+    fn the_motor_turns_the_usual_way_unless_told_otherwise() {
+        let store = store();
+        assert!(!store.load().reverse_motor);
+        assert!(
+            update(&store, json!({"reverse_motor": true}))
+                .unwrap()
+                .reverse_motor
+        );
+        assert!(SettingsStore::new(&store.path).load().reverse_motor);
+        assert!(update(&store, json!({"reverse_motor": "yes"})).is_err());
+        std::fs::write(&store.path, r#"{"name": "paris", "reverse_motor": 1}"#).unwrap();
+        let s = store.load();
+        assert_eq!((s.name.as_str(), s.reverse_motor), ("paris", false));
     }
 
     #[test]

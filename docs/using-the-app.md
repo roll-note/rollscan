@@ -93,6 +93,13 @@ Run it after building the scanner, and whenever the film stops moving.
 To load a strip, lift the pressure frame, lay the film with the sprocket's teeth in the
 perforations (on 120, the roller's O-rings on the film's margins), and lower the frame.
 
+Forward takes the film towards the sprocket, so a strip laid in from the other side only
+moves once its end reaches the teeth. To feed it in from the sprocket's side instead, so
+that the sprocket holds it from its first frame, open **Setup** and tick **Turn the motor
+the other way**. Forward is still forward in the app, and the calibration holds either
+way. The scanner's own **FWD**, **BACK** and **FRAME** buttons still turn the motor the
+usual way.
+
 Each button under the picture lifts the pressure frame, moves the film, and lowers it.
 
 | Button | Moves | Keyboard |

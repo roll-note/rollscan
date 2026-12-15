@@ -36,6 +36,10 @@ pub struct Arduino {
     serial: Box<dyn Serial>,
     pub position: i64, // total steps moved since connecting
     pub clicks: u32,   // FRAME button presses seen (each advances a frame by itself)
+    /// The motor turns the other way for every move: forwards is then what the motor
+    /// calls backwards, for film fed in from the sprocket's side. Steps, `position` and
+    /// the play stay the film's own; only what is sent is turned round.
+    pub reversed: bool,
 }
 
 impl Arduino {
@@ -55,6 +59,7 @@ impl Arduino {
             serial,
             position: 0,
             clicks: 0,
+            reversed: false,
         }
     }
 
@@ -63,13 +68,14 @@ impl Arduino {
         if steps == 0 {
             return Ok(());
         }
-        self.serial.write_all(format!("M{steps}\n").as_bytes())?;
+        let turn = if self.reversed { -steps } else { steps };
+        self.serial.write_all(format!("M{turn}\n").as_bytes())?;
         self.serial.flush()?;
         loop {
             let line = self.read_line()?;
             if line.is_empty() {
                 return Err(Error::Arduino(format!(
-                    "no answer from the Arduino after M{steps}"
+                    "no answer from the Arduino after M{turn}"
                 )));
             }
             match line.trim_ascii() {
@@ -251,6 +257,16 @@ mod tests {
         a.move_settled(-25, play).unwrap();
         assert_eq!(*written.lock().unwrap(), ["M26\n", "M-92\n", "M67\n"]);
         assert_eq!(a.position, -13); // what the film was asked to move
+    }
+
+    #[test]
+    fn a_reversed_motor_turns_every_move_the_other_way_and_still_ends_forwards() {
+        let (mut a, written) = link("OK\r\nOK\r\nOK\r\n");
+        a.reversed = true;
+        a.move_settled(12, Play::UNMEASURED).unwrap();
+        a.move_settled(-25, Play::UNMEASURED).unwrap();
+        assert_eq!(*written.lock().unwrap(), ["M-12\n", "M55\n", "M-30\n"]);
+        assert_eq!(a.position, -13); // the film's steps, not the motor's
     }
 
     #[test]
