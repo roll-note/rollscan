@@ -403,7 +403,9 @@ impl Focusable for Rollscan {
 }
 
 impl Render for Rollscan {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // photo editors set their panels small: every rem-sized text and space follows
+        window.set_rem_size(cx.theme().font_size);
         let theme = cx.theme();
         let idle = self.status.read(cx).snap().idle();
         let mode = self.mode;

@@ -8,6 +8,7 @@ mod alert;
 mod assets;
 mod convert;
 mod instance;
+mod panels;
 mod picture;
 mod pixels;
 mod prefs;
