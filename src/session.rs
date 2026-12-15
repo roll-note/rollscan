@@ -585,8 +585,10 @@ impl Session {
     }
 
     // ------------------------------------------------------------------ status
+    /// The calibration, for the motor turning the way the settings say now.
     fn calibration(&self) -> Option<Calibration> {
-        Calibration::load(&self.cal_path).ok()
+        let cal = Calibration::load(&self.cal_path).ok()?;
+        Some(cal.facing(self.store.load().reverse_motor))
     }
 
     /// What this rig loses between the motor and the film, if it was calibrated.
@@ -847,6 +849,7 @@ impl Session {
             .arduino
             .as_mut()
             .ok_or_else(|| Error::Arduino("the scanner is not connected".into()))?;
+        arduino.reversed = s.reverse_motor;
         if op == Operation::TransportTest {
             operations::transport_test(arduino)?;
             self.log(TRANSPORT_TEST_DONE);
@@ -1154,13 +1157,13 @@ impl Session {
             return Ok(());
         }
         let play = self.play();
+        let reversed = self.store.load().reverse_motor;
         self.set_state(State::Moving, "");
         let mut hardware = lock(&self.hardware);
-        match hardware
-            .arduino
-            .as_mut()
-            .map(|arduino| arduino.move_settled(steps, play))
-        {
+        match hardware.arduino.as_mut().map(|arduino| {
+            arduino.reversed = reversed;
+            arduino.move_settled(steps, play)
+        }) {
             Some(Err(e)) => {
                 self.stop.store(true, Ordering::SeqCst);
                 self.disconnect(&mut hardware);
@@ -1336,6 +1339,7 @@ pub(crate) mod tests {
                 source: None,
                 film_base: None,
                 film: Some(store.load().name), // for the roll about to be scanned
+                reversed: false,
             };
             cal.save(&cal_path).unwrap();
         }
@@ -1543,7 +1547,7 @@ pub(crate) mod tests {
                     "film": "35mm", "frame": "standard", "polarity": "negative", "name": "roll", "file_name": "",
                     "out_dir": dir.join("scans"), "frames": 36, "start": 1, "port": null, "format": "35mm",
                     "rollnote_shoot": null, "rollnote_shoot_name": "", "rollnote_send": true,
-                    "rollnote_sends": "scans",
+                    "rollnote_sends": "scans", "reverse_motor": false,
                 },
                 "calibration": {
                     "format": "35mm", "date": date, "matches_selection": true,
@@ -1669,6 +1673,7 @@ pub(crate) mod tests {
                 profile: None,
             }),
             film: None,
+            reversed: false,
         }
         .save(&dir.join("calibration.json"))
         .unwrap();
@@ -1884,6 +1889,62 @@ pub(crate) mod tests {
         assert_eq!(s.snapshot()["progress"], json!({ "n": 3, "of": 3 }));
         let done = format!("Done: 3 file(s) saved in {}", dir.join("scans").display());
         assert!(events.iter().any(|e| e["text"] == done.as_str()));
+    }
+
+    #[test]
+    fn a_strip_fed_from_the_other_end_is_scanned_with_the_motor_reversed() {
+        // its last frame in view first: the film has to go the motor's backwards way
+        let rig = Rig::new(RigSpec {
+            start_offset_px: 1630.0,
+            ..Default::default()
+        });
+        let (s, _) = session_with(
+            &rig,
+            Setup {
+                // calibrated with the motor turning the usual way
+                settings: json!({ "frames": 3, "reverse_motor": true }),
+                ..Default::default()
+            },
+        );
+        s.move_film("small", 1).unwrap();
+        assert_eq!(rig.state().moves, [-20]);
+        s.start("scan").unwrap();
+        wait_for(&s, State::Idle);
+        let state = rig.state();
+        assert_eq!(state.captured.len(), 3, "{:?}", s.message());
+        assert!(state.captured.iter().all(|(_, off)| off.abs() <= 4.0));
+        assert!(state.film_pos < 100.0, "ended at {}", state.film_pos);
+    }
+
+    #[test]
+    fn a_calibration_made_with_the_motor_reversed_holds_once_it_turns_the_usual_way() {
+        let rig = Rig::new(RigSpec {
+            start_offset_px: 1630.0,
+            ..Default::default()
+        });
+        let (s, dir) = session_with(
+            &rig,
+            Setup {
+                calibrated: None,
+                settings: json!({ "reverse_motor": true }),
+                ..Default::default()
+            },
+        );
+        s.start("calibrate").unwrap();
+        wait_for(&s, State::Idle);
+        let saved = Calibration::load(&dir.join("calibration.json")).unwrap();
+        assert!(
+            saved.reversed && (saved.px_per_step + 0.5).abs() < 0.02,
+            "{saved:?}"
+        );
+        s.update_settings(
+            json!({ "reverse_motor": false })
+                .as_object()
+                .unwrap()
+                .clone(),
+        )
+        .unwrap();
+        assert!((s.calibration().unwrap().px_per_step - 0.5).abs() < 0.02);
     }
 
     #[test]
@@ -2382,6 +2443,7 @@ pub(crate) mod tests {
             source: None,
             film_base: None,
             film: None,
+            reversed: false,
         };
         measured.save(&dir.join("calibration.json")).unwrap();
         s.move_film("big", 1).unwrap(); // the play is taken up forwards

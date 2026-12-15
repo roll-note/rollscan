@@ -435,6 +435,25 @@ impl ScanView {
                         "Works without the camera: the plate lifts twice, and the film moves a little forward, then back.",
                         cx,
                     )),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(
+                        Checkbox::new("reverse-motor")
+                            .flex_1()
+                            .label("Turn the motor the other way")
+                            .checked(snap.settings.reverse_motor)
+                            .disabled(controls.locked)
+                            .on_click(cx.listener(|this, on: &bool, window, cx| {
+                                this.save(json!({ "reverse_motor": *on }), window, cx)
+                            })),
+                    )
+                    .child(info(
+                        "reverse-motor-info",
+                        "For film fed in from the sprocket's side, so that the sprocket holds a strip from its first frame. Forward stays forward in the app, and the calibration holds. The scanner's own buttons still turn the motor the usual way.",
+                        cx,
+                    )),
             );
         Collapsible::new()
             .open(open)

@@ -320,12 +320,13 @@ Options:
 | `--name`, `--out` | File name prefix and output folder |
 | `--start 7` | Number the first file 7, to continue a roll cut into strips |
 
-Two options apply to every command, so they go **before** it:
+These options apply to every command, so they go **before** it:
 
 | Option | What it does |
 |---|---|
 | `--polarity positive` | For slides: `rollscan --polarity positive scan …` |
 | `--port /dev/…` | The Arduino's serial port, if it isn't `/dev/ttyACM0` |
+| `--reverse-motor` | For film fed in from the sprocket's side: every move turns the motor the other way, as **Turn the motor the other way** does in the app |
 
 Existing files are never overwritten: a scan won't start if its first file names are
 taken. Use another `--name`, or `--start` after your last frame.
