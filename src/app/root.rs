@@ -100,6 +100,12 @@ impl Rollscan {
                 window,
                 |this, _, event: &ScanEvent, window, cx| match event {
                     ScanEvent::OpenConvert => this.show(Mode::Convert, window, cx),
+                    ScanEvent::OpenFrame(path) => {
+                        this.show(Mode::Convert, window, cx);
+                        let path = path.clone();
+                        this.convert
+                            .update(cx, |convert, cx| convert.add_paths(vec![path], window, cx));
+                    }
                 },
             ),
             cx.subscribe_in(

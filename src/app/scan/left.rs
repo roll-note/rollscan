@@ -313,9 +313,7 @@ impl ScanView {
         );
         v_flex()
             .id("scan-settings")
-            .w(px(300.))
-            .flex_none()
-            .h_full()
+            .size_full()
             .overflow_y_scroll()
             .child(film)
             .child(roll)

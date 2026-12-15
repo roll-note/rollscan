@@ -1,9 +1,11 @@
-//! Scan: what is being scanned and where it goes (left), the picture with the film's
-//! controls under it (middle), the scan itself and what it did (right).
+//! Scan: what is being scanned and where it goes (left), the picture with its toolbar
+//! and the strip of frames saved under it (middle), the scan itself and what it did
+//! (right). The side panels are dragged wider or narrower, and hidden with Tab.
 mod left;
 mod overlay;
 mod right;
 mod stage;
+mod strip;
 mod texts;
 
 use std::cell::Cell;
@@ -16,15 +18,16 @@ use std::time::Duration;
 
 use crate::app::alert;
 use gpui_kit::component::input::{InputEvent, InputState, NumberInputEvent, StepAction};
+use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_kit::component::select::{SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::{ActiveTheme as _, IndexPath, WindowExt as _, h_flex};
+use gpui_kit::component::{IndexPath, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
 use super::picture::Zoom;
 use super::pixels::{self, Picture};
 use super::status::{Happened, Snapshot, Status};
-use super::{Backend, prefs, pump};
+use super::{Backend, panels, prefs, pump};
 use crate::rollnote::Shoot;
 use crate::session::{Area, Refused};
 use crate::settings::expand_user;
@@ -47,7 +50,9 @@ actions!(
         StopScan,
         ShootFrame,
         CheckFraming,
-        Refresh
+        Refresh,
+        ToggleMarks,
+        TogglePanels
     ]
 );
 
@@ -79,6 +84,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("f", CheckFraming, keys),
         KeyBinding::new("shift-r", Refresh, keys),
         KeyBinding::new("r", Refresh, keys),
+        KeyBinding::new("m", ToggleMarks, keys),
+        KeyBinding::new("tab", TogglePanels, keys),
     ]);
 }
 
@@ -94,12 +101,16 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Enter", "Shoot the frame a paused scan is waiting for"),
     ("F", "Check the framing (cameras without a live view)"),
     ("R", "Refresh: look for the camera and the scanner again"),
+    ("M", "Show or hide the marks of what the scanner found"),
+    ("Tab", "Hide or show the side panels"),
     ("?", "Show this list"),
 ];
 
 pub enum ScanEvent {
     /// Show Convert, with the RAW files of this scan.
     OpenConvert,
+    /// Show Convert, with this RAW file shown.
+    OpenFrame(PathBuf),
 }
 
 /// What can be done now, as the buttons show it (hidden, greyed) and the keys follow it.
@@ -191,6 +202,19 @@ pub struct ScanView {
     /// The other groups of the left panel, open or folded as last left: kept between
     /// runs.
     folds: HashMap<String, bool>,
+    /// The frames the latest scan saved, for the strip under the picture.
+    strip: Vec<strip::Shot>,
+    strip_scroll: ScrollHandle,
+    /// A read of the strip is under way; `strip_again` when another is wanted after it.
+    strip_reading: bool,
+    strip_again: bool,
+    /// The scan's progress when the strip was last read: read again when it changes.
+    strip_at: Option<(u32, u32)>,
+    /// The marks of what the scanner found drawn over the picture.
+    marks_shown: bool,
+    /// The side panels hidden (Tab), and their widths as dragged.
+    panels_hidden: bool,
+    panel_sizes: Entity<ResizableState>,
     step_mm: f64,
     /// One move at a time: a key held down doesn't queue them up.
     moving: bool,
@@ -403,6 +427,16 @@ impl ScanView {
             folds: prefs::get("scan_folds")
                 .and_then(|folds| serde_json::from_value(folds).ok())
                 .unwrap_or_default(),
+            strip: Vec::new(),
+            strip_scroll: ScrollHandle::new(),
+            strip_reading: false,
+            strip_again: false,
+            strip_at: None,
+            marks_shown: prefs::get("marks")
+                .and_then(|on| on.as_bool())
+                .unwrap_or(true),
+            panels_hidden: false,
+            panel_sizes: cx.new(|_| ResizableState::default()),
             step_mm,
             moving: false,
             setting_up_camera: false,
@@ -428,6 +462,7 @@ impl ScanView {
             _subscriptions: subscriptions,
         };
         view.follow(window, cx);
+        view.read_strip(window, cx);
         view
     }
 
@@ -456,6 +491,12 @@ impl ScanView {
         }
         if !snap.live && snap.image_version != 0 && snap.image_version != self.still_version {
             self.load_still(snap.image_version, window, cx);
+        }
+        // each frame saved moves the progress on: the strip shows it
+        let at = snap.progress.map(|p| (p.n, p.of));
+        if at != self.strip_at {
+            self.strip_at = at;
+            self.read_strip(window, cx);
         }
         if !texts::calibration_info(&snap).ok && !self.setup_touched {
             self.setup_open = true;
@@ -971,19 +1012,69 @@ impl Render for ScanView {
                 }
             }))
             .on_action(cx.listener(|this, _: &Refresh, window, cx| this.refresh(window, cx)))
-            .child(self.render_left(&snap, controls, cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .border_x_1()
-                    .border_color(cx.theme().border)
-                    .bg(rgb(super::theme::STAGE))
-                    .child(self.render_stage(&snap, controls, window, cx)),
-            )
-            .child(self.render_right(&snap, controls, cx))
+            .on_action(cx.listener(|this, _: &ToggleMarks, _, cx| this.toggle_marks(cx)))
+            .on_action(cx.listener(|this, _: &TogglePanels, _, cx| {
+                this.panels_hidden = !this.panels_hidden;
+                cx.notify();
+            }))
+            .child(self.render_panels(&snap, controls, window, cx))
     }
 }
+
+impl ScanView {
+    fn toggle_marks(&mut self, cx: &mut Context<Self>) {
+        self.marks_shown = !self.marks_shown;
+        prefs::set("marks", json!(self.marks_shown));
+        cx.notify();
+    }
+
+    /// The two side panels, their inner edges dragged, around the picture and its strip.
+    fn render_panels(
+        &mut self,
+        snap: &Snapshot,
+        controls: Controls,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let shown = !self.panels_hidden;
+        let side = |key: &str| {
+            resizable_panel()
+                .size(px(panels::width(key, 300.)))
+                .size_range(px(panels::MIN)..px(panels::MAX))
+                .fixed()
+                .visible(shown)
+        };
+        let left = side(LEFT).child(self.render_left(snap, controls, cx));
+        let middle = resizable_panel().child(
+            v_flex()
+                .size_full()
+                .bg(rgb(super::theme::STAGE))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(self.render_stage(snap, controls, window, cx)),
+                )
+                .child(self.render_strip(snap.settings.polarity, cx)),
+        );
+        let right = side(RIGHT).child(self.render_right(snap, controls, cx));
+        h_resizable("scan-panels")
+            .with_state(&self.panel_sizes)
+            .child(left)
+            .child(middle)
+            .child(right)
+            .on_resize(move |state, _, cx| {
+                if let [left, _, right] = state.read(cx).sizes().as_slice() {
+                    panels::keep(LEFT, *left);
+                    panels::keep(RIGHT, *right);
+                }
+            })
+    }
+}
+
+/// The side panels' names, for their widths kept.
+const LEFT: &str = "scan-left";
+const RIGHT: &str = "scan-right";
 
 #[cfg(test)]
 mod tests {

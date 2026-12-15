@@ -169,9 +169,7 @@ impl ScanView {
             }));
 
         v_flex()
-            .w(px(300.))
-            .flex_none()
-            .h_full()
+            .size_full()
             .child(heading("scan-title", "Scan", cx))
             .child(
                 v_flex()

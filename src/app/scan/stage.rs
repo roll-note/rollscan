@@ -18,7 +18,7 @@ use super::overlay::{self, Colour, Found, Mark};
 use super::texts::{self, BaseStep};
 use super::{
     Back, CONTEXT, CheckFraming, Controls, Drag, Forward, FrameBack, FrameForward, Move, ScanView,
-    ZoomFit, ZoomIn, ZoomOut,
+    ToggleMarks, ZoomFit, ZoomIn, ZoomOut,
 };
 use crate::app::theme::{self, Picked as _};
 use crate::app::tips::Tip as _;
@@ -81,12 +81,27 @@ impl ScanView {
                     )
                 },
             )
-            .when(shown, |area| area.child(self.render_zoom_tools(cx)))
+            .when(
+                shown && self.marks_shown && self.showing_live && snap.waiting.is_none(),
+                |area| {
+                    area.child(
+                        div()
+                            .absolute()
+                            .left_2()
+                            .bottom_2()
+                            .px_2()
+                            .py_1()
+                            .rounded(cx.theme().radius)
+                            .bg(gpui_kit::black().opacity(0.6))
+                            .child(legend(cx)),
+                    )
+                },
+            )
             .when_some(snap.waiting.clone(), |area, waiting| {
                 area.child(self.render_pause(&waiting, cx))
             });
 
-        // what was found in the frame, said and coloured, with what the marks mean
+        // what was found in the frame, said and coloured, with the frame being scanned
         let found = self
             .found
             .as_ref()
@@ -94,50 +109,89 @@ impl ScanView {
             .map(|found| {
                 !found.base_out_of_date && !matches!(found.status.as_str(), "none" | "empty")
             });
-        let status = snap.live.then(|| {
-            let theme = cx.theme();
-            h_flex()
-                .gap_2()
-                .min_h(px(20.))
-                .text_sm()
-                .when_some(found, |line, found| {
-                    line.child(div().size(px(8.)).flex_none().rounded_full().bg(if found {
-                        theme.success
-                    } else {
-                        theme.warning
-                    }))
-                })
-                .child(SelectableText::new(
+        let theme = cx.theme();
+        let scanning = snap
+            .progress
+            .filter(|_| texts::scanning(snap))
+            .map(|p| snap.settings.start.saturating_add(p.n));
+        let status = h_flex()
+            .flex_1()
+            .min_w_0()
+            .gap_2()
+            .text_sm()
+            .when_some(scanning, |line, n| {
+                line.child(
+                    div()
+                        .flex_none()
+                        .px_2()
+                        .py_0p5()
+                        .rounded(theme.radius)
+                        .bg(theme.secondary)
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(format!("Frame {n}")),
+                )
+            })
+            .when_some(found, |line, found| {
+                line.child(div().size(px(8.)).flex_none().rounded_full().bg(if found {
+                    theme.success
+                } else {
+                    theme.warning
+                }))
+            })
+            .when(snap.live, |line| {
+                line.child(div().min_w_0().truncate().child(SelectableText::new(
                     "live-status",
                     self.live_status.clone().unwrap_or_default(),
-                ))
-        });
+                )))
+            });
+        let view = h_flex()
+            .flex_1()
+            .min_w_0()
+            .justify_end()
+            .gap_2()
+            .when(shown, |tools| {
+                tools
+                    .child(
+                        Button::new("marks")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Crosshair)
+                            .label("Marks")
+                            .picked(self.marks_shown, cx)
+                            .tip_keys(
+                                "Show or hide what the scanner found: the gaps, the frame's center, the middle of the picture",
+                                &ToggleMarks,
+                                CONTEXT,
+                            )
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_marks(cx))),
+                    )
+                    .child(self.render_zoom_tools(cx))
+            });
         v_flex()
             .size_full()
-            .p_5()
+            .p_4()
             .gap_3()
             .child(picture_area)
             .when_some(self.base_step, |stage, step| {
                 stage.child(self.render_base_step(step, snap, cx))
             })
-            .when(status.is_some() || shown, |stage| {
-                stage.child(
-                    h_flex()
-                        .flex_wrap()
-                        .justify_between()
-                        .gap_x_5()
-                        .gap_y_2()
-                        .children(status)
-                        .when(shown, |row| row.child(legend(cx))),
-                )
-            })
-            .child(self.render_toolbar(controls, cx))
+            .child(
+                h_flex()
+                    .min_h(px(40.))
+                    .gap_3()
+                    .child(status)
+                    .child(self.render_toolbar(controls, cx))
+                    .child(view),
+            )
     }
 
     fn render_picture(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
         let scene = Scene {
             picture: self.picture.clone(),
-            found: self.found.clone().filter(|_| self.showing_live),
+            found: self
+                .found
+                .clone()
+                .filter(|_| self.showing_live && self.marks_shown),
             picked: self
                 .picked
                 .filter(|_| self.base_step == Some(BaseStep::Base)),
@@ -325,16 +379,13 @@ impl ScanView {
     fn render_zoom_tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let z = self.zoom.z;
         h_flex()
-            .absolute()
-            .top_2()
-            .right_2()
+            .flex_none()
             .gap_0p5()
             .p_0p5()
             .rounded(cx.theme().radius)
             .border_1()
             .border_color(cx.theme().border)
-            .bg(cx.theme().background.opacity(0.85))
-            .occlude()
+            .bg(cx.theme().background)
             .child(
                 Button::new("zoom-out")
                     .ghost()

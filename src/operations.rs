@@ -322,6 +322,42 @@ pub fn annotate(img: &Gray, d: &Detection) -> Rgb {
     rgb
 }
 
+/// `img` shrunk to `width` pixels wide at most, each pixel the mean of those it covers,
+/// as 8-bit levels: its width, its height and its levels.
+fn shrink(img: &Gray, width: usize) -> (usize, usize, Vec<u8>) {
+    let scale = (img.w as f64 / width.max(1) as f64).max(1.0);
+    let w = ((img.w as f64 / scale).round() as usize).max(1);
+    let h = ((img.h as f64 / scale).round() as usize).max(1);
+    // the source columns or rows one of `n` covers out of `total`
+    let span = |i: usize, n: usize, total: usize| {
+        let from = i * total / n;
+        (from, ((i + 1) * total / n).max(from + 1).min(total))
+    };
+    let mut levels = Vec::with_capacity(w * h);
+    for y in 0..h {
+        let (y0, y1) = span(y, h, img.h);
+        for x in 0..w {
+            let (x0, x1) = span(x, w, img.w);
+            let sum: f32 = (y0..y1)
+                .map(|r| img.row(r)[x0..x1].iter().sum::<f32>())
+                .sum();
+            let mean = sum / ((y1 - y0) * (x1 - x0)) as f32;
+            levels.push((mean.clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+    }
+    (w, h, levels)
+}
+
+/// A small JPEG of `img`, `width` pixels wide at most: the filmstrip's picture of a frame.
+pub fn thumbnail(img: &Gray, width: usize) -> Result<Vec<u8>> {
+    let (w, h, levels) = shrink(img, width);
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, 80)
+        .encode(&levels, w as u16, h as u16, jpeg_encoder::ColorType::Luma)
+        .map_err(|e| Error::Io(std::io::Error::other(e)))?;
+    Ok(jpeg)
+}
+
 /// Lift, nudge forward, lower; then the same backwards. The film ends where it started.
 pub fn transport_test(arduino: &mut Arduino) -> Result<()> {
     arduino.move_steps(NUDGE_STEPS)?;
@@ -733,5 +769,22 @@ mod tests {
             [out.join("Paris [2024]_01.RAF")]
         );
         assert!(existing_files(&out.join("missing"), "roll", 1, 3).is_empty());
+    }
+
+    #[test]
+    fn a_thumbnail_averages_what_each_of_its_pixels_covers() {
+        // 6 × 2: black, grey, white in pairs of columns, shrunk to 3 wide
+        let img = Gray {
+            w: 6,
+            h: 2,
+            px: [0.0, 0.0, 0.4, 0.6, 1.0, 1.0].repeat(2),
+        };
+        assert_eq!(shrink(&img, 3), (3, 1, vec![0, 128, 255]));
+        // never grown: a picture narrower than asked stays as it is
+        assert_eq!(
+            shrink(&img, 600),
+            (6, 2, [0, 0, 102, 153, 255, 255].repeat(2))
+        );
+        assert!(thumbnail(&img, 3).unwrap().starts_with(&[0xFF, 0xD8]));
     }
 }
