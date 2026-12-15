@@ -21,6 +21,7 @@ gpui_kit::assets::icon_assets!(
         CircleAlert,
         CircleDot,
         CircleX,
+        Columns2,
         Contrast,
         Copy,
         Crop,

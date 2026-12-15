@@ -654,6 +654,7 @@ impl ConvertView {
                 Button::new("split-view")
                     .ghost()
                     .small()
+                    .icon(IconName::Columns2)
                     .label("Before / after")
                     .picked(self.split, cx)
                     .disabled(!converted && !self.split)

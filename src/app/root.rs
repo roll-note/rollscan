@@ -104,7 +104,7 @@ impl Rollscan {
                         this.show(Mode::Convert, window, cx);
                         let path = path.clone();
                         this.convert
-                            .update(cx, |convert, cx| convert.add_paths(vec![path], window, cx));
+                            .update(cx, |convert, cx| convert.show_file(path, window, cx));
                     }
                 },
             ),
