@@ -1,13 +1,14 @@
-//! Convert: RAW files of colour negatives in, positives out. The picture with its tools,
-//! the negatives in a strip under it, and a panel with two tabs: the negative shown, and
-//! what serves the whole roll. What is drawn on one negative (the film's base, the frame)
-//! serves for all of them.
+//! Convert: RAW files of colour negatives in, positives out. The picture with its tools and
+//! its toolbar, the negatives in a strip under it, presets at the left, and a panel at the
+//! right with two tabs: the negative shown, and what serves the whole roll. What is drawn
+//! on one negative (the film's base, the frame) serves for all of them.
 mod copy;
 mod curves;
 mod geometry;
 mod histogram;
 mod inspector;
 mod picture;
+mod presets;
 mod room;
 mod save;
 mod strip;
@@ -19,6 +20,7 @@ use std::time::Duration;
 
 use crate::app::alert;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{IndexPath, WindowExt as _};
@@ -34,8 +36,8 @@ use self::room::{
 use super::Backend;
 use super::picture::Zoom;
 use super::pixels::{self, Picture};
-use super::prefs;
 use super::status::Status;
+use super::{panels, prefs};
 use crate::darkroom::Added;
 use crate::negative::{FileType, Report};
 use crate::operations::Rgb;
@@ -68,6 +70,11 @@ actions!(
         DrawFrame,
         DrawGreys,
         HoldSpace,
+        SplitView,
+        ShowClipping,
+        CopySettings,
+        PasteSettings,
+        TogglePanels,
     ]
 );
 
@@ -79,18 +86,20 @@ const ARROWS: &str = "Convert && !Input && !Slider && !Tabs";
 
 pub fn init(cx: &mut App) {
     let keys = Some(KEYS);
+    // Cmd on a Mac, Ctrl elsewhere
+    let command = |mac: &'static str, other: &'static str| {
+        if cfg!(target_os = "macos") {
+            mac
+        } else {
+            other
+        }
+    };
     cx.bind_keys([
         KeyBinding::new("left", Previous, Some(ARROWS)),
         KeyBinding::new("right", Next, Some(ARROWS)),
-        KeyBinding::new(
-            if cfg!(target_os = "macos") {
-                "cmd-a"
-            } else {
-                "ctrl-a"
-            },
-            SelectAll,
-            keys,
-        ),
+        KeyBinding::new(command("cmd-a", "ctrl-a"), SelectAll, keys),
+        KeyBinding::new(command("cmd-c", "ctrl-c"), CopySettings, keys),
+        KeyBinding::new(command("cmd-v", "ctrl-v"), PasteSettings, keys),
         KeyBinding::new("y", ToggleConverted, keys),
         KeyBinding::new("shift-y", ConvertSelected, keys),
         KeyBinding::new("c", CropView, keys),
@@ -123,6 +132,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("2", DrawFrame, keys),
         KeyBinding::new("3", DrawGreys, keys),
         KeyBinding::new("space", HoldSpace, keys),
+        KeyBinding::new("v", SplitView, keys),
+        KeyBinding::new("j", ShowClipping, keys),
+        KeyBinding::new("tab", TogglePanels, keys),
     ]);
 }
 
@@ -149,6 +161,26 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
         "Show the picture alone, full screen; F or Esc brings the panels back",
     ),
     ("B, held", "Show the negative as shot, to compare"),
+    (
+        "V",
+        "Before and after side by side, the line between them dragged; V or Esc leaves",
+    ),
+    (
+        "J",
+        "Show the clipped highlights red and the clipped shadows blue on the picture",
+    ),
+    (
+        "Ctrl + C",
+        "Copy the tone, colour and curves of the negative shown",
+    ),
+    (
+        "Ctrl + V",
+        "Paste them on the negatives selected, or on the one shown",
+    ),
+    (
+        "Tab",
+        "Hide the presets and the right panel, or show them again",
+    ),
     ("S", "Save the positive shown"),
     (
         "H",
@@ -190,9 +222,10 @@ enum Tab {
 }
 
 /// The negative shown as it was last made: its picture, its frame's histogram, and what
-/// its conversion found when it is a positive.
+/// its conversion found when it is a positive. `seq` tells one making from the next.
 struct Made {
     id: u64,
+    seq: u64,
     rgb: Arc<Rgb>,
     report: Option<Report>,
     histogram: Histogram,
@@ -235,7 +268,8 @@ struct AdjustWidgets {
 }
 
 /// The groups that fold, open or not.
-const FOLDS: [(&str, bool); 8] = [
+const FOLDS: [(&str, bool); 9] = [
+    ("presets", true),
     ("tone", true),
     ("colour", true),
     ("curves", false),
@@ -245,6 +279,10 @@ const FOLDS: [(&str, bool); 8] = [
     ("clipping", true),
     ("saving", true),
 ];
+
+/// The side panels' widths at first: the presets, and the panel at the right.
+const LEFT_WIDTH: f32 = 260.;
+const RIGHT_WIDTH: f32 = 360.;
 
 pub struct ConvertView {
     backend: Backend,
@@ -256,10 +294,23 @@ pub struct ConvertView {
     made: Option<Made>,
     display: Option<Picture>,
     display_key: Option<(u64, u8)>,
-    /// The negative as shot, drawn over its positive while B is held.
+    /// The negative as shot, drawn over its positive while B is held, and beside it in
+    /// the before and after; the one being made.
     shot: Option<Picture>,
     shot_key: Option<(u64, u8)>,
+    shot_making: Option<(u64, u8)>,
     before: bool,
+    /// Before and after side by side, and where the line between them is, as a share
+    /// of the picture's place from its left; the line being dragged.
+    split: bool,
+    split_at: f32,
+    split_drag: bool,
+    /// The clipped pixels shown over the picture, made for the picture made `seq` and
+    /// turned so.
+    clipping: bool,
+    overlay: Option<Picture>,
+    overlay_key: Option<(u64, u8)>,
+    overlay_making: bool,
     /// The small pictures in the strip, with what they show.
     thumbs: HashMap<u64, (ThumbKey, Option<Picture>)>,
     thumbing: bool,
@@ -268,9 +319,13 @@ pub struct ConvertView {
     seq: u64,
     in_flight: usize,
     develop_again: bool,
-    /// Files waiting to be read, one at a time in the order they came.
+    /// Files waiting to be read, one at a time in the order they came, the one being
+    /// read, and the file each negative was read from.
     adding: Vec<PathBuf>,
-    reading: bool,
+    reading: Option<PathBuf>,
+    paths: HashMap<u64, PathBuf>,
+    /// A file to show as soon as it is read.
+    show_when_read: Option<PathBuf>,
     zoom: Zoom,
     place: Bounds<Pixels>,
     drawing: Option<Drawing>,
@@ -278,6 +333,11 @@ pub struct ConvertView {
     space_held: bool,
     /// The picture alone: no panels, no strip, no tools beside it.
     picture_only: bool,
+    /// The presets and the panel at the right hidden (Tab), and their widths.
+    panels_hidden: bool,
+    panel_widths: Entity<ResizableState>,
+    left_width: f32,
+    right_width: f32,
     /// The window was put full screen with the picture alone, and leaves it with it.
     made_fullscreen: bool,
     cursor: CursorStyle,
@@ -289,6 +349,10 @@ pub struct ConvertView {
     curve_channel: Channel,
     curve_drag: Option<(Channel, usize, Vec<[f32; 2]>)>,
     copy_parts: Vec<CopyPart>,
+    /// The tone, colour and curves copied (Ctrl + C), with the name of their negative.
+    copied: Option<(String, Adjusted)>,
+    /// The presets saved.
+    presets: Vec<presets::Preset>,
     adjusts: Vec<AdjustWidgets>,
     clip_shadows: Entity<InputState>,
     clip_highlights: Entity<InputState>,
@@ -464,7 +528,15 @@ impl ConvertView {
             display_key: None,
             shot: None,
             shot_key: None,
+            shot_making: None,
             before: false,
+            split: false,
+            split_at: 0.5,
+            split_drag: false,
+            clipping: false,
+            overlay: None,
+            overlay_key: None,
+            overlay_making: false,
             thumbs: HashMap::new(),
             thumbing: false,
             remaking: false,
@@ -472,13 +544,19 @@ impl ConvertView {
             in_flight: 0,
             develop_again: false,
             adding: Vec::new(),
-            reading: false,
+            reading: None,
+            paths: HashMap::new(),
+            show_when_read: None,
             zoom: Zoom::FIT,
             place: Bounds::default(),
             drawing: None,
             panning: None,
             space_held: false,
             picture_only: false,
+            panels_hidden: false,
+            panel_widths: cx.new(|_| ResizableState::default()),
+            left_width: panels::width("convert-left", LEFT_WIDTH),
+            right_width: panels::width("convert-right", RIGHT_WIDTH),
             made_fullscreen: false,
             cursor: CursorStyle::Arrow,
             said: None,
@@ -489,6 +567,8 @@ impl ConvertView {
             curve_channel: Channel::Master,
             curve_drag: None,
             copy_parts,
+            copied: None,
+            presets: presets::kept(),
             adjusts,
             clip_shadows,
             clip_highlights,
@@ -502,9 +582,13 @@ impl ConvertView {
     }
 
     /// RAW files dropped on the window, picked, or saved by the latest scan: each taken
-    /// in where it lies, the ones that can't be read said so.
+    /// in where it lies, the ones that can't be read said so. A file already in the list,
+    /// or on its way there, is not taken twice.
     pub fn add_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         for path in paths {
+            if self.listed(&path) {
+                continue;
+            }
             self.room.loading.push(file_name(&path));
             self.adding.push(path);
         }
@@ -512,13 +596,42 @@ impl ConvertView {
         cx.notify();
     }
 
-    /// The next file waiting read, off the window's thread.
-    fn read_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.reading || self.adding.is_empty() {
+    /// The RAW file `path` shown: at once when it is in the list, else as soon as it is
+    /// read, taken in first if it is not on its way.
+    pub fn show_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let listed = self
+            .paths
+            .iter()
+            .find(|(_, p)| **p == path)
+            .map(|(&id, _)| id);
+        if let Some(id) = listed {
+            self.show_when_read = None;
+            if self.room.current != Some(id) {
+                self.select(Some(id), window, cx);
+            }
+            self.bring_into_view();
             return;
         }
-        self.reading = true;
+        self.show_when_read = Some(path.clone());
+        self.add_paths(vec![path], window, cx);
+    }
+
+    /// Whether a file is in the list, being read, or waiting to be.
+    fn listed(&self, path: &Path) -> bool {
+        self.paths
+            .values()
+            .chain(self.reading.as_ref())
+            .chain(&self.adding)
+            .any(|p| p == path)
+    }
+
+    /// The next file waiting read, off the window's thread.
+    fn read_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reading.is_some() || self.adding.is_empty() {
+            return;
+        }
         let path = self.adding.remove(0);
+        self.reading = Some(path.clone());
         let name = file_name(&path);
         let read = self
             .backend
@@ -526,16 +639,24 @@ impl ConvertView {
         cx.spawn_in(window, async move |this, cx| {
             let done = read.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.reading = false;
+                let path = this.reading.take().unwrap_or_default();
                 if let Some(at) = this.room.loading.iter().position(|n| *n == name) {
                     this.room.loading.remove(at);
+                }
+                let wanted = this.show_when_read.as_ref() == Some(&path);
+                if wanted {
+                    this.show_when_read = None;
                 }
                 match done {
                     Ok(added) => {
                         let id = added.id;
                         this.room.negatives.push(added);
-                        if this.room.current.is_none() {
+                        this.paths.insert(id, path);
+                        if this.room.current.is_none() || wanted {
                             this.select(Some(id), window, cx);
+                        }
+                        if wanted {
+                            this.bring_into_view();
                         }
                     }
                     Err(e) => {
@@ -644,6 +765,11 @@ impl ConvertView {
         if let Some(next) = self.room.step(by) {
             self.select(Some(next), window, cx);
         }
+        self.bring_into_view();
+    }
+
+    /// The negative shown brought into sight in the strip.
+    fn bring_into_view(&mut self) {
         if let Some(at) = self
             .room
             .current
@@ -718,12 +844,16 @@ impl ConvertView {
                     self.display_key = Some((id, made.turns));
                     self.made = Some(Made {
                         id,
+                        seq,
                         rgb: made.rgb,
                         report: made.report,
                         histogram: made.histogram,
                     });
                     self.set_thumb(id, key, Some(made.thumb), window);
-                    self.say("", Say::Info, cx);
+                    // a note on a change (a paste, a preset) goes by itself
+                    if !matches!(self.said, Some((_, Say::Info))) {
+                        self.say("", Say::Info, cx);
+                    }
                 }
                 Ok(_) => {}
                 Err(e) => self.say(e, Say::Error, cx),
@@ -1070,6 +1200,14 @@ impl ConvertView {
     fn hold_shot(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.before = on;
         cx.notify();
+        if on {
+            self.want_shot(window, cx);
+        }
+    }
+
+    /// The negative shown as shot, made once for a positive and its turn, to show over it
+    /// or beside it.
+    fn want_shot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self
             .room
             .current
@@ -1077,20 +1215,24 @@ impl ConvertView {
         else {
             return;
         };
-        let turns = self.room.turns_of(id);
-        if !on || self.shot_key == Some((id, turns)) {
+        let key = (id, self.room.turns_of(id));
+        if self.shot_key == Some(key) || self.shot_making == Some(key) {
             return;
         }
+        self.shot_making = Some(key);
         let job = self.backend.run(cx, move |backend| {
-            Ok(display_of(&backend.darkroom.negative(id)?, turns))
+            Ok(display_of(&backend.darkroom.negative(id)?, key.1))
         });
         cx.spawn_in(window, async move |this, cx| {
             let done = job.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                if this.shot_making == Some(key) {
+                    this.shot_making = None;
+                }
                 match done {
                     Ok(picture) if this.room.current == Some(id) => {
                         pixels::replace(&mut this.shot, Some(picture), window);
-                        this.shot_key = Some((id, turns));
+                        this.shot_key = Some(key);
                     }
                     Ok(_) => {}
                     Err(e) => alert::error(e, window, cx),
@@ -1099,6 +1241,150 @@ impl ConvertView {
             });
         })
         .detach();
+    }
+
+    /// Before and after side by side, for a positive, or the positive alone again.
+    fn toggle_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.split && !self.room.is_converted(self.room.current) {
+            if self.room.current.is_some() {
+                self.say(
+                    "Convert the negative first (Y): before and after shows it as shot beside its positive.",
+                    Say::Info,
+                    cx,
+                );
+            }
+            return;
+        }
+        self.split = !self.split;
+        self.split_drag = false;
+        self.changed(window, cx);
+    }
+
+    /// Before and after are shown: asked for, on a positive, and B not held.
+    fn split_shown(&self) -> bool {
+        self.split && !self.before && self.room.is_converted(self.room.current)
+    }
+
+    /// The clipped pixels shown over the picture, or no longer.
+    fn toggle_clipping(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.clipping = !self.clipping;
+        if !self.clipping {
+            pixels::replace(&mut self.overlay, None, window);
+            self.overlay_key = None;
+        }
+        self.changed(window, cx);
+    }
+
+    /// The clipped pixels of the picture last made, found once for it and its turn, off
+    /// the window's thread.
+    fn overlay_soon(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.clipping || self.overlay_making {
+            return;
+        }
+        let Some(made) = self
+            .made
+            .as_ref()
+            .filter(|m| Some(m.id) == self.room.current)
+        else {
+            return;
+        };
+        let turns = self.room.turns_of(made.id);
+        let key = (made.seq, turns);
+        if self.overlay_key == Some(key) {
+            return;
+        }
+        self.overlay_making = true;
+        let rgb = made.rgb.clone();
+        let job = self
+            .backend
+            .run(cx, move |_| Ok(histogram::overlay(&rgb, turns)));
+        cx.spawn_in(window, async move |this, cx| {
+            let done = job.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.overlay_making = false;
+                if let Ok(picture) = done
+                    && this.clipping
+                {
+                    pixels::replace(&mut this.overlay, Some(picture), window);
+                    this.overlay_key = Some(key);
+                }
+                // the picture may have been made again meanwhile
+                this.overlay_soon(window, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The clipped pixels to paint over the picture drawn now, when they are shown.
+    fn overlay_shown(&self) -> Option<&Picture> {
+        let made = self
+            .made
+            .as_ref()
+            .filter(|m| self.clipping && !self.before && Some(m.id) == self.room.current)?;
+        let (_, turns, _) = self.drawn_picture()?;
+        (self.overlay_key == Some((made.seq, turns)))
+            .then_some(())
+            .and(self.overlay.as_ref())
+    }
+
+    /// The tone, colour and curves of the negative shown kept, for Ctrl + V.
+    fn copy_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(negative) = self.room.current_negative() else {
+            return;
+        };
+        let name = negative.name.clone();
+        self.copied = Some((name.clone(), self.room.adjusted(negative.id)));
+        self.say(
+            format!(
+                "The tone, colour and curves of {name} copied: Ctrl + V pastes them on the negatives selected, or on the one shown."
+            ),
+            Say::Info,
+            cx,
+        );
+    }
+
+    /// What Ctrl + C copied put on the negatives selected, or on the one shown.
+    fn paste_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.room.busy {
+            return;
+        }
+        let Some((from, copied)) = self.copied.clone() else {
+            self.say(
+                "Nothing copied yet: Ctrl + C copies the tone, colour and curves of the negative shown.",
+                Say::Info,
+                cx,
+            );
+            return;
+        };
+        let to = self.room.chosen();
+        if to.is_empty() {
+            return;
+        }
+        self.room.paste(&copied, &to);
+        let on = match to.as_slice() {
+            [id] => self
+                .room
+                .negative(*id)
+                .map_or_else(String::new, |n| n.name.clone()),
+            _ => plural(to.len(), "negative"),
+        };
+        self.changed(window, cx);
+        if self.room.current.is_some_and(|id| to.contains(&id)) {
+            self.develop_if_converted(window, cx);
+        }
+        // said once the positive is on its way, which would say it is being made
+        self.say(
+            format!("The tone, colour and curves of {from} pasted on {on}."),
+            Say::Info,
+            cx,
+        );
+    }
+
+    /// The presets and the panel at the right hidden, or shown again.
+    fn toggle_panels(&mut self, cx: &mut Context<Self>) {
+        self.panels_hidden = !self.panels_hidden;
+        cx.notify();
     }
 
     /// The layers typed: both fields empty measures them on each negative again; one
@@ -1142,6 +1428,7 @@ impl ConvertView {
                 if let Some((_, Some(picture))) = this.thumbs.remove(&id) {
                     let _ = window.drop_image(picture.image);
                 }
+                this.paths.remove(&id);
                 let shown = this.room.remove(id);
                 if this.room.negatives.is_empty() {
                     this.roll_forgotten(window, cx);
@@ -1267,12 +1554,7 @@ impl ConvertView {
 
     /// What the right panel's buttons act on: the negatives selected, or the one shown.
     pub(super) fn chosen(&self) -> Vec<u64> {
-        let picked = self.room.picked_ids();
-        if picked.is_empty() {
-            self.room.current.into_iter().collect()
-        } else {
-            picked
-        }
+        self.room.chosen()
     }
 
     /// RollNote gets the saved positives rather than the camera's pictures.
@@ -1502,6 +1784,11 @@ impl ConvertView {
         self.sync_fields(false, window, cx);
         self.remake_current(window, cx);
         self.thumbs_soon(window, cx);
+        // before and after, and the clipping, follow the picture shown
+        if self.split {
+            self.want_shot(window, cx);
+        }
+        self.overlay_soon(window, cx);
         cx.notify();
     }
 
@@ -1665,10 +1952,13 @@ impl ConvertView {
     // ---- the keyboard
 
     fn on_escape(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
-        // a pick on the picture stops; a tool that draws gives way to Move; then the
-        // selection goes
+        // a pick on the picture stops; before and after goes; a tool that draws gives way
+        // to Move; then the selection goes
         if self.room.picking.is_some() {
             self.room.picking = None;
+        } else if self.split {
+            self.split = false;
+            self.split_drag = false;
         } else if self.picture_only {
             self.toggle_picture_only(window, cx);
             return;
@@ -1872,7 +2162,39 @@ impl Render for ConvertView {
         if !picture_only {
             stage = stage.child(self.render_strip(cx));
         }
-        let inspector = (!picture_only).then(|| self.render_inspector(window, cx));
+        // the panels each side: hidden with Tab, or with the picture alone
+        let sides = !picture_only && !self.panels_hidden;
+        let presets = sides.then(|| self.render_presets(cx));
+        let inspector = sides.then(|| self.render_inspector(window, cx));
+        let range = px(panels::MIN)..px(panels::MAX);
+        let panels = h_resizable("convert-panels")
+            .with_state(&self.panel_widths)
+            .child(
+                resizable_panel()
+                    .size(px(self.left_width))
+                    .size_range(range.clone())
+                    .fixed()
+                    .visible(sides)
+                    .children(presets),
+            )
+            .child(resizable_panel().child(stage))
+            .child(
+                resizable_panel()
+                    .size(px(self.right_width))
+                    .size_range(range)
+                    .fixed()
+                    .visible(sides)
+                    .children(inspector),
+            )
+            .on_resize(|state, _, cx| {
+                // a hidden panel takes no room: its width stays as it was
+                let sizes = state.read(cx).sizes();
+                for (at, key) in [(0, "convert-left"), (2, "convert-right")] {
+                    if let Some(&width) = sizes.get(at).filter(|w| f32::from(**w) > 0.0) {
+                        panels::keep(key, width);
+                    }
+                }
+            });
         div()
             .id("convert")
             .key_context(CONTEXT)
@@ -1975,9 +2297,17 @@ impl Render for ConvertView {
                 this.space_held = true;
                 cx.notify();
             }))
+            .on_action(cx.listener(|this, _: &SplitView, window, cx| this.toggle_split(window, cx)))
+            .on_action(cx.listener(|this, _: &ShowClipping, window, cx| {
+                this.toggle_clipping(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &CopySettings, _, cx| this.copy_settings(cx)))
+            .on_action(cx.listener(|this, _: &PasteSettings, window, cx| {
+                this.paste_settings(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &TogglePanels, _, cx| this.toggle_panels(cx)))
             .on_key_up(cx.listener(Self::on_key_up))
-            .child(stage)
-            .children(inspector)
+            .child(panels)
     }
 }
 

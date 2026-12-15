@@ -1,5 +1,7 @@
-//! The picture of the negative shown, with what is drawn on it, the tools beside it, and
-//! the zoom and what the app says over it.
+//! The picture of the negative shown, with what is drawn on it, the tools beside it, the
+//! toolbar under it (the zoom among them), and what the app says over it. Before and after
+//! shows the negative as shot and its positive either side of a line, and the clipping is
+//! painted over the picture, both placed exactly as it is.
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Selectable as _, SelectableText};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
@@ -13,11 +15,12 @@ use super::geometry::{self, Grip};
 use super::room::{Pick, Tool};
 use super::{
     CONTEXT, ConvertView, CropView, DrawBase, DrawFrame, DrawGreys, Drawing, Kind, MoveTool,
-    PickBlack, PickGrey, PickWhite, PictureOnly, Say, TurnLeft, TurnRight, ZoomIn, ZoomOut,
-    ZoomReset,
+    PickBlack, PickGrey, PickWhite, PictureOnly, Say, ShowClipping, SplitView, TogglePanels,
+    TurnLeft, TurnRight, ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::app::alert;
 use crate::app::picture::MAX_ZOOM;
+use crate::app::pixels::Picture;
 use crate::app::theme::{self, Picked as _};
 use crate::app::tips::Tip as _;
 
@@ -74,8 +77,16 @@ struct Scene {
     cropped: bool,
     /// Rectangles of the RAW file, their colour, and whether they are being drawn.
     outlines: Vec<(geometry::Area, Hsla, bool)>,
+    /// In before and after, the negative as shot, at the left of the line, which is at
+    /// this share of the place's width.
+    before: Option<(std::sync::Arc<RenderImage>, f32)>,
+    /// The clipped pixels, painted over the picture.
+    overlay: Option<std::sync::Arc<RenderImage>>,
     cursor: CursorStyle,
 }
+
+/// How near the line of before and after a press takes hold of it.
+const DIVIDER_GRIP: f32 = 8.;
 
 impl ConvertView {
     /// Where the picture is drawn in `place`, and how the negative is shown in it.
@@ -110,7 +121,31 @@ impl ConvertView {
         geometry::grip_at(area, xy, near)
     }
 
+    /// In before and after, once the negative as shot is ready: the picture drawn at the
+    /// left of the line.
+    pub(super) fn split_before(&self) -> Option<&Picture> {
+        if !self.split_shown() {
+            return None;
+        }
+        let (_, turns, shot) = self.drawn_picture()?;
+        let id = self.room.current?;
+        (!shot && self.shot_key == Some((id, turns)))
+            .then_some(())
+            .and(self.shot.as_ref())
+    }
+
+    /// Whether a point is on the line of before and after, near enough to drag it.
+    fn on_divider(&self, place: Bounds<Pixels>, at: Point<Pixels>) -> bool {
+        let x = f32::from(place.origin.x) + f32::from(place.size.width) * self.split_at;
+        self.split_before().is_some()
+            && place.contains(&at)
+            && (f32::from(at.x) - x).abs() <= DIVIDER_GRIP
+    }
+
     fn cursor_at(&self, place: Bounds<Pixels>, at: Point<Pixels>) -> CursorStyle {
+        if self.split_drag || self.on_divider(place, at) {
+            return CursorStyle::ResizeLeftRight;
+        }
         if self.panning.is_some() {
             return CursorStyle::ClosedHand;
         }
@@ -143,6 +178,12 @@ impl ConvertView {
     ) {
         self.focus_handle.focus(window, cx);
         let at = event.position;
+        // the line of before and after is dragged, whatever tool is picked
+        if event.button == MouseButton::Left && self.on_divider(place, at) {
+            self.split_drag = true;
+            cx.notify();
+            return;
+        }
         // Space held, or the middle button, drags the picture around when it is zoomed
         // in: a press then draws nothing; with Move picked, a plain drag does too
         let left = event.button == MouseButton::Left;
@@ -218,6 +259,16 @@ impl ConvertView {
         hovered: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.split_drag {
+            if event.pressed_button.is_none() {
+                self.split_drag = false;
+            } else {
+                let x = f32::from(event.position.x - place.origin.x);
+                self.split_at = (x / f32::from(place.size.width).max(1.0)).clamp(0.02, 0.98);
+            }
+            cx.notify();
+            return;
+        }
         if let Some(from) = self.panning {
             if event.pressed_button.is_none() {
                 self.panning = None;
@@ -249,6 +300,11 @@ impl ConvertView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.split_drag {
+            self.split_drag = false;
+            cx.notify();
+            return;
+        }
         if self.panning.take().is_some() {
             cx.notify();
             return;
@@ -351,6 +407,10 @@ impl ConvertView {
             shown,
             cropped,
             outlines,
+            before: self
+                .split_before()
+                .map(|shot| (shot.image.clone(), self.split_at)),
+            overlay: self.overlay_shown().map(|o| o.image.clone()),
             cursor: self.cursor,
         })
     }
@@ -500,25 +560,71 @@ impl ConvertView {
                             .shadow_lg()
                             .text_sm()
                             .child(icon)
-                            .child(SelectableText::new("said", text)),
+                            // a long line wraps inside the box
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(SelectableText::new("said", text)),
+                            ),
                     ),
             );
         }
         if negative.is_none() {
             return v_flex().flex_1().min_h_0().child(stage);
         }
+        // before and after: which is which, at the top corners
+        if self.split_before().is_some() {
+            let chip = |text: &'static str| {
+                div()
+                    .px_2()
+                    .py_0p5()
+                    .rounded(radius)
+                    .bg(theme.background.opacity(0.85))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(text)
+            };
+            stage = stage
+                .child(div().absolute().top_3().left_3().child(chip("Before")))
+                .child(div().absolute().top_3().right_3().child(chip("After")));
+        }
+        let toolbar = self.render_toolbar(as_shot, cx);
+        // the picture alone: the tools beside it go, their keys still work
+        let rail = (!self.picture_only).then(|| self.render_rail(cx));
+        h_flex()
+            .flex_1()
+            .min_h_0()
+            .items_stretch()
+            .children(rail)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .child(stage)
+                    .child(toolbar),
+            )
+    }
+
+    /// Under the picture, as a photo editor has it: the frame's shape while drawing a
+    /// frame, what is shown, before and after, the clipping, the zoom and the panels. Never
+    /// on the picture: its edges stay in view and can be drawn on.
+    fn render_toolbar(&self, as_shot: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme().colors;
+        let radius = cx.theme().radius;
+        let converted = self.room.is_converted(self.room.current);
         let shape_shown = self.room.tool == Tool::Frame && !self.room.shows_crop();
-        // the zoom, the frame's shape and the label sit in a bar of their own over the
-        // picture, never on it: the picture's edges stay in view and can be drawn on
-        let bar = h_flex()
-            .id("picture-bar")
+        h_flex()
+            .id("toolbar")
             .flex_none()
-            .h(px(44.))
+            .h(px(40.))
             .px_3()
-            .gap_3()
+            .gap_2()
             .items_center()
-            .border_b_1()
+            .border_t_1()
             .border_color(theme.border)
+            .bg(theme.background)
             .text_sm()
             .when(shape_shown, |bar| {
                 bar.child(
@@ -531,7 +637,6 @@ impl ConvertView {
                         .child(div().w(px(200.)).child(Select::new(&self.shape).small())),
                 )
             })
-            .child(div().flex_1())
             .when(as_shot, |bar| {
                 bar.child(
                     div()
@@ -544,7 +649,64 @@ impl ConvertView {
                         .child("As shot"),
                 )
             })
+            .child(div().flex_1())
+            .child(
+                Button::new("split-view")
+                    .ghost()
+                    .small()
+                    .label("Before / after")
+                    .picked(self.split, cx)
+                    .disabled(!converted && !self.split)
+                    .tip_keys(
+                        "Before and after: the negative as shot at the left of a line, its positive at the right, placed alike. Drag the line to move it; V or Esc leaves.",
+                        &SplitView,
+                        CONTEXT,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_split(window, cx))),
+            )
+            .child(
+                Button::new("show-clipping")
+                    .ghost()
+                    .small()
+                    .icon(IconName::TriangleAlert)
+                    .label("Clipping")
+                    .picked(self.clipping, cx)
+                    .tip_keys(
+                        "Show the clipping: highlights at white in a channel painted red, shadows at black painted blue",
+                        &ShowClipping,
+                        CONTEXT,
+                    )
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.toggle_clipping(window, cx)),
+                    ),
+            )
             .child(self.render_zoom(cx))
+            .child(
+                Button::new("toggle-panels")
+                    .ghost()
+                    .small()
+                    .icon(if self.panels_hidden {
+                        IconName::PanelLeftOpen
+                    } else {
+                        IconName::PanelLeftClose
+                    })
+                    .accessibility_label(if self.panels_hidden {
+                        "Show the panels"
+                    } else {
+                        "Hide the panels"
+                    })
+                    .disabled(self.picture_only)
+                    .tip_keys(
+                        if self.panels_hidden {
+                            "Show the presets and the panel at the right again"
+                        } else {
+                            "Hide the presets and the panel at the right: the picture, its tools and the strip stay"
+                        },
+                        &TogglePanels,
+                        CONTEXT,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panels(cx))),
+            )
             .child(
                 Button::new("picture-only")
                     .ghost()
@@ -559,7 +721,7 @@ impl ConvertView {
                     } else {
                         "Show the picture alone"
                     })
-                    .selected(self.picture_only)
+                    .picked(self.picture_only, cx)
                     .tip_keys(
                         if self.picture_only {
                             "Show the panels again (Esc too)"
@@ -572,21 +734,6 @@ impl ConvertView {
                     .on_click(
                         cx.listener(|this, _, window, cx| this.toggle_picture_only(window, cx)),
                     ),
-            );
-        // the picture alone: the tools beside it go, their keys still work
-        let rail = (!self.picture_only).then(|| self.render_rail(cx));
-        h_flex()
-            .flex_1()
-            .min_h_0()
-            .items_stretch()
-            .children(rail)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .min_h_0()
-                    .child(bar)
-                    .child(stage),
             )
     }
 
@@ -781,8 +928,9 @@ impl ConvertView {
     }
 }
 
-/// The picture where the zoom puts it in `place`, cropped to the frame when asked, and
-/// the rectangles drawn on it.
+/// The picture where the zoom puts it in `place`, cropped to the frame when asked, the
+/// clipping over it, the negative as shot at the left of the line in before and after, and
+/// the rectangles drawn on it. Each picture is placed the same, so they line up.
 fn paint_scene(
     scene: &Scene,
     zoom: crate::app::picture::Zoom,
@@ -805,14 +953,36 @@ fn paint_scene(
     } else {
         placed
     };
-    let _ = window.paint_image(
-        placed.intersect(&place),
-        image_bounds,
-        Corners::default(),
-        scene.image.clone(),
-        0,
-        false,
-    );
+    let shown = placed.intersect(&place);
+    // before and after: the place cut in two at the line
+    let split = scene.before.as_ref().map(|(_, at)| {
+        let x = place.size.width * *at;
+        let left = Bounds::new(place.origin, size(x, place.size.height));
+        let right = Bounds::new(
+            point(place.origin.x + x, place.origin.y),
+            size(place.size.width - x, place.size.height),
+        );
+        (left, right)
+    });
+    let after = split.map_or(shown, |(_, right)| shown.intersect(&right));
+    let paint =
+        |window: &mut Window, bounds: Bounds<Pixels>, image: &std::sync::Arc<RenderImage>| {
+            let _ = window.paint_image(
+                bounds,
+                image_bounds,
+                Corners::default(),
+                image.clone(),
+                0,
+                false,
+            );
+        };
+    paint(window, after, &scene.image);
+    if let Some(overlay) = &scene.overlay {
+        paint(window, after, overlay);
+    }
+    if let (Some((before, _)), Some((left, _))) = (&scene.before, split) {
+        paint(window, shown.intersect(&left), before);
+    }
     for &(area, colour, dashed) in &scene.outlines {
         let bounds = in_placed(scene.shown.area_in_view(area));
         let style = if dashed {
@@ -827,6 +997,27 @@ fn paint_scene(
             px(2.),
             colour,
             style,
+        ));
+    }
+    if let Some((left, _)) = split {
+        let x = left.origin.x + left.size.width;
+        let white = Hsla::from(rgb(0xffffff)).opacity(0.9);
+        window.paint_quad(fill(
+            Bounds::new(
+                point(x - px(1.), place.origin.y),
+                size(px(2.), place.size.height),
+            ),
+            white,
+        ));
+        // a grip in its middle says it can be dragged
+        let middle = place.origin.y + place.size.height / 2.;
+        window.paint_quad(quad(
+            Bounds::new(point(x - px(7.), middle - px(18.)), size(px(14.), px(36.))),
+            px(7.),
+            rgb(theme::STAGE),
+            px(2.),
+            white,
+            BorderStyle::Solid,
         ));
     }
 }
