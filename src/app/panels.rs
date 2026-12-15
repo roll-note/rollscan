@@ -4,7 +4,8 @@
 //! each was left kept between runs in `window.json`.
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{Sizable as _, h_flex};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, h_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
@@ -196,6 +197,71 @@ pub fn toggles<V: 'static>(
             Which::Right,
         ))
 }
+
+/// The handle along the window's edge by a panel, as Lightroom has them: a click hides
+/// the panel, and the handle stays to bring it back. `what` says what the panel holds.
+pub fn edge<V: 'static>(
+    which: Which,
+    shown: bool,
+    what: &'static str,
+    context: &'static str,
+    cx: &Context<V>,
+    toggle: fn(&mut V, Which, &mut Context<V>),
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let (id, icon, action): (&str, IconName, &dyn Action) = match (which, shown) {
+        (Which::Left, true) => ("edge-left", IconName::ChevronLeft, &ToggleLeft),
+        (Which::Left, false) => ("edge-left", IconName::ChevronRight, &ToggleLeft),
+        (Which::Right, true) => ("edge-right", IconName::ChevronRight, &ToggleRight),
+        (Which::Right, false) => ("edge-right", IconName::ChevronLeft, &ToggleRight),
+        (_, true) => ("edge-strip", IconName::ChevronDown, &ToggleStrip),
+        (_, false) => ("edge-strip", IconName::ChevronUp, &ToggleStrip),
+    };
+    let across = which == Which::Strip;
+    let tip = format!("{} {what}", if shown { "Hide" } else { "Show" });
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .map(|bar| {
+            if across {
+                bar.h(px(EDGE)).w_full().border_t_1()
+            } else {
+                bar.w(px(EDGE)).h_full()
+            }
+        })
+        .when(which == Which::Left, |bar| bar.border_r_1())
+        .when(which == Which::Right, |bar| bar.border_l_1())
+        .border_color(theme.border)
+        .bg(theme.title_bar)
+        .text_color(theme.muted_foreground)
+        .cursor_pointer()
+        .hover(|bar| bar.bg(theme.secondary).text_color(theme.foreground))
+        // a tab in the middle of the bar, so that it reads as something to click
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme.radius)
+                .bg(theme.secondary)
+                .map(|tab| {
+                    if across {
+                        tab.w(px(56.)).h(px(EDGE - 4.))
+                    } else {
+                        tab.h(px(56.)).w(px(EDGE - 4.))
+                    }
+                })
+                .child(Icon::new(icon).small()),
+        )
+        .tip_keys(tip, action, context)
+        .on_click(cx.listener(move |view, _, _, cx| toggle(view, which, cx)))
+}
+
+/// How thick the handles along the window's edges are.
+const EDGE: f32 = 18.;
 
 #[cfg(test)]
 mod tests {

@@ -117,7 +117,7 @@ impl ScanView {
             .map(|p| snap.settings.start.saturating_add(p.n));
         let status = h_flex()
             .flex_1()
-            .min_w_0()
+            .min_w(px(160.))
             .gap_2()
             .text_sm()
             .when_some(scanning, |line, n| {
@@ -146,8 +146,8 @@ impl ScanView {
                 )))
             });
         let view = h_flex()
-            .flex_1()
-            .min_w_0()
+            .flex_none()
+            .ml_auto()
             .justify_end()
             .gap_2()
             .when(shown, |tools| {
@@ -186,7 +186,9 @@ impl ScanView {
             .child(
                 h_flex()
                     .min_h(px(40.))
-                    .gap_3()
+                    .flex_wrap()
+                    .gap_x_3()
+                    .gap_y_2()
                     .child(status)
                     .child(self.render_toolbar(controls, cx))
                     .child(view),

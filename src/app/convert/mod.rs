@@ -23,7 +23,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
-use gpui_kit::component::{IndexPath, WindowExt as _};
+use gpui_kit::component::{IndexPath, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -2211,6 +2211,21 @@ impl Render for ConvertView {
         let right = !picture_only && shown.right;
         let presets = left.then(|| self.render_presets(cx));
         let inspector = right.then(|| self.render_inspector(window, cx));
+        // a handle along each edge hides its panel, and stays to bring it back; none
+        // with the picture alone
+        let edge = |which, on, what| {
+            (!picture_only)
+                .then(|| panels::edge(which, on, what, CONTEXT, cx, ConvertView::toggle_panel))
+        };
+        let (left_edge, right_edge, strip_edge) = (
+            edge(panels::Which::Left, shown.left, "the presets"),
+            edge(panels::Which::Right, shown.right, "the panel at the right"),
+            edge(panels::Which::Strip, shown.strip, "the strip of negatives"),
+        );
+        let middle = v_flex()
+            .size_full()
+            .child(div().flex_1().min_h_0().child(middle))
+            .children(strip_edge);
         let range = px(panels::MIN)..px(panels::MAX);
         let panels = h_resizable("convert-panels")
             .with_state(&self.panel_widths)
@@ -2371,7 +2386,13 @@ impl Render for ConvertView {
                 this.toggle_panel(panels::Which::Strip, cx)
             }))
             .on_key_up(cx.listener(Self::on_key_up))
-            .child(panels)
+            .child(
+                h_flex()
+                    .size_full()
+                    .children(left_edge)
+                    .child(div().flex_1().min_w_0().h_full().child(panels))
+                    .children(right_edge),
+            )
     }
 }
 

@@ -20,7 +20,7 @@ use crate::app::alert;
 use gpui_kit::component::input::{InputEvent, InputState, NumberInputEvent, StepAction};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::select::{SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::{IndexPath, WindowExt as _, h_flex};
+use gpui_kit::component::{IndexPath, WindowExt as _, h_flex, v_flex};
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
@@ -1112,7 +1112,17 @@ impl ScanView {
                 }
             });
         let right = side(RIGHT, shown.right).child(self.render_right(snap, controls, cx));
-        h_resizable("scan-panels")
+        let edge =
+            |which, on, what| panels::edge(which, on, what, CONTEXT, cx, ScanView::toggle_panel);
+        let middle = v_flex()
+            .size_full()
+            .child(div().flex_1().min_h_0().child(middle))
+            .child(edge(
+                panels::Which::Strip,
+                shown.strip,
+                "the strip of the frames scanned",
+            ));
+        let sides = h_resizable("scan-panels")
             .with_state(&self.panel_sizes)
             .child(left)
             .child(resizable_panel().child(middle))
@@ -1125,7 +1135,13 @@ impl ScanView {
                         panels::keep(key, w);
                     }
                 }
-            })
+            });
+        // a handle along each edge hides its panel, and stays to bring it back
+        h_flex()
+            .size_full()
+            .child(edge(panels::Which::Left, shown.left, "the settings"))
+            .child(div().flex_1().min_w_0().h_full().child(sides))
+            .child(edge(panels::Which::Right, shown.right, "the scan's panel"))
     }
 }
 
