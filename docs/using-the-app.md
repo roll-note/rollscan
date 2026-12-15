@@ -382,7 +382,7 @@ In **Scan**:
 | Up, Down | Choose a longer or shorter length |
 | Shift + Left, Shift + Right | Move the film by one frame |
 | `+`, `-` | Zoom in or out of the picture |
-| `0` | Show the whole picture |
+| `0` (`à` on a French keyboard) | Show the whole picture |
 | `S` | Start the scan |
 | Esc | Stop the scan |
 | Enter | Shoot the frame a paused scan is waiting for |
@@ -406,11 +406,11 @@ In **Convert**:
 | `B`, held | Show the negative as shot, to compare |
 | `S` | Save the positive shown |
 | `H` | Move: a click draws nothing, a drag moves the picture once zoomed in |
-| `1`, `2`, `3` | Draw the film base, the frame or greys; Esc goes back to Move |
+| `1`, `2`, `3` (`&`, `é`, `"` on a French keyboard) | Draw the film base, the frame or greys; Esc goes back to Move |
 | `G` | Pick a grey; Esc stops |
 | `K`, `W` | Pick the black or the white point of each channel; Esc stops |
 | `[`, `]` | Turn the negative shown a quarter left or right |
-| `+`, `-`, `0` | Zoom in, out, or show the whole picture |
+| `+`, `-`, `0` (`à`) | Zoom in, out, or show the whole picture |
 | `?` | Show the list |
 
 On the picture, the mouse wheel zooms; with **Move**, Space held, or the middle button,

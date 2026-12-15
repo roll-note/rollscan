@@ -107,15 +107,21 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-=", ZoomIn, keys),
         KeyBinding::new("=", ZoomIn, keys),
         KeyBinding::new("-", ZoomOut, keys),
+        // The number row unshifted on a French keyboard: & é " … à. Linux names a key
+        // after its keysym when it types no ASCII ("eacute", "agrave"); the others after
+        // the character. Bound before the digits, whose keys the tooltips show.
+        KeyBinding::new("agrave", ZoomReset, keys),
+        KeyBinding::new("à", ZoomReset, keys),
         KeyBinding::new("0", ZoomReset, keys),
         KeyBinding::new("escape", Back, keys),
         KeyBinding::new("h", MoveTool, keys),
+        KeyBinding::new("&", DrawBase, keys),
+        KeyBinding::new("eacute", DrawFrame, keys),
+        KeyBinding::new("é", DrawFrame, keys),
+        KeyBinding::new("\"", DrawGreys, keys),
         KeyBinding::new("1", DrawBase, keys),
         KeyBinding::new("2", DrawFrame, keys),
         KeyBinding::new("3", DrawGreys, keys),
-        // the same keys unshifted on a French keyboard ("é" already comes as "2")
-        KeyBinding::new("&", DrawBase, keys),
-        KeyBinding::new("\"", DrawGreys, keys),
         KeyBinding::new("space", HoldSpace, keys),
     ]);
 }
@@ -149,7 +155,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
         "Move: a click draws nothing, a drag moves the picture once zoomed in",
     ),
     (
-        "1 2 3",
+        "1 2 3 (& é \")",
         "Draw the film base, the frame or greys; Esc goes back to Move",
     ),
     ("G", "Pick a grey; Esc stops"),
@@ -159,7 +165,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ),
     ("[ ]", "Turn the negative shown a quarter left or right"),
     ("+ -", "Zoom in or out of the picture"),
-    ("0", "Show the whole picture"),
+    ("0 (à)", "Show the whole picture"),
     ("?", "Show this list"),
 ];
 

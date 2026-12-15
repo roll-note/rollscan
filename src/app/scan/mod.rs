@@ -67,6 +67,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-=", ZoomIn, keys),
         KeyBinding::new("+", ZoomIn, keys),
         KeyBinding::new("-", ZoomOut, keys),
+        // "0" unshifted on a French keyboard, named after its keysym on Linux
+        KeyBinding::new("agrave", ZoomFit, keys),
+        KeyBinding::new("à", ZoomFit, keys),
         KeyBinding::new("0", ZoomFit, keys),
         KeyBinding::new("shift-s", StartScan, keys),
         KeyBinding::new("s", StartScan, keys),
@@ -85,7 +88,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("↑ ↓", "Choose a longer or shorter length"),
     ("Shift + ← →", "Move the film by one frame"),
     ("+ -", "Zoom in or out of the picture"),
-    ("0", "Show the whole picture"),
+    ("0 (à)", "Show the whole picture"),
     ("S", "Start the scan"),
     ("Esc", "Stop the scan"),
     ("Enter", "Shoot the frame a paused scan is waiting for"),
