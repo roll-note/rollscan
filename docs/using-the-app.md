@@ -43,9 +43,13 @@ holds beside its title (*35mm 36 × 24, negative*). The app remembers which are 
 **RollNote** starts folded; **Setup** opens by itself while the scanner needs
 calibrating.
 
-Like a photo editor's, the side panels make room for the picture: **Tab** hides them and
-brings them back, and dragging the edge between a side panel and the picture makes it
-wider or narrower. The widths are kept.
+Like a photo editor's, the panels make room for the picture. The three buttons at the
+right end of the toolbar under the picture hide and show the left panel, the strip under
+the picture and the right panel, each on its own, lit while shown; `F7`, `F6` and `F8` do
+the same, as in Lightroom. **Tab** hides both side panels and brings them back, and
+**Shift + Tab** every panel, the strip too. Drag the edge between a side panel and the
+picture to make it wider or narrower, and the top edge of the strip to make it higher,
+its pictures growing with it. The app remembers what shows and each size.
 
 A greyed-out button is waiting for the scanner, the camera, a calibration, or the current
 task to end. The checklist says which, with the button that does what is missing beside
@@ -357,8 +361,9 @@ the folder and the file type, TIFF or JPEG. Details in
 
 **Picture alone** (or `F`) puts the window full screen with only the picture and its
 toolbar: no panels, strip or tools. Their keys still work. `F`, `Esc` or the same button
-brings everything back. **Tab** only hides the side panels, as in Scan, and their inner
-edges are dragged to make them wider or narrower.
+brings everything back. The panels hide and show as in Scan, each on its own with the
+toolbar's buttons or `F7`, `F6` and `F8`, the sides with **Tab**, all of them with
+**Shift + Tab**, and their inner edges, the strip's too, are dragged to resize them.
 
 ![The positive alone, full screen, with only its toolbar under it](images/app-convert-alone.png)
 
@@ -426,7 +431,10 @@ In **Scan**:
 | `F` | Check the framing (cameras without a live view) |
 | `R` | Refresh: look for the camera and the scanner again |
 | `M` | Show or hide the marks of what the scanner found |
-| Tab | Hide or show the side panels |
+| Tab | Hide or show both side panels |
+| Shift + Tab | Hide or show every panel, the strip too |
+| `F7`, `F8` | Hide or show the left panel, or the right one |
+| `F6` | Hide or show the strip under the picture |
 | `?` | Show the list |
 
 On the picture, the mouse wheel zooms and dragging pans.
@@ -446,7 +454,10 @@ In **Convert**:
 | `V` | Before and after side by side, the line between them dragged; `V` or Esc leaves |
 | `J` | Show the clipped highlights red and the clipped shadows blue on the picture |
 | Ctrl + `C`, Ctrl + `V` | Copy the tone, colour and curves of the negative shown; paste them on the negatives selected, or the one shown |
-| Tab | Hide the presets and the right panel, or show them again |
+| Tab | Hide or show both side panels |
+| Shift + Tab | Hide or show every panel, the strip too |
+| `F7`, `F8` | Hide or show the presets, or the panel at the right |
+| `F6` | Hide or show the strip of negatives |
 | `S` | Save the positive shown |
 | `H` | Move: a click draws nothing, a drag moves the picture once zoomed in |
 | `1`, `2`, `3` (`&`, `é`, `"` on a French keyboard) | Draw the film base, the frame or greys; Esc goes back to Move |
