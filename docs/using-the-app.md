@@ -43,10 +43,12 @@ holds beside its title (*35mm 36 × 24, negative*). The app remembers which are 
 **RollNote** starts folded; **Setup** opens by itself while the scanner needs
 calibrating.
 
-Like a photo editor's, the panels make room for the picture. The three buttons at the
-right end of the toolbar under the picture hide and show the left panel, the strip under
-the picture and the right panel, each on its own, lit while shown; `F7`, `F6` and `F8` do
-the same, as in Lightroom. **Tab** hides both side panels and brings them back, and
+Like a photo editor's, the panels make room for the picture. Each has a button of its own
+along the window's edge, as in Lightroom: the small tab with an arrow at the left edge,
+the right edge and under the strip hides that panel, and stays there to bring it back.
+The three buttons at the right end of the toolbar under the picture do the same, lit
+while their panel shows; so do `F7`, `F6` and `F8`. **Tab** hides both side panels and
+brings them back, and
 **Shift + Tab** every panel, the strip too. Drag the edge between a side panel and the
 picture to make it wider or narrower, and the top edge of the strip to make it higher,
 its pictures growing with it. The app remembers what shows and each size.
