@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use crate::app::alert;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
+use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
 use gpui_kit::component::{IndexPath, WindowExt as _};
@@ -74,7 +74,6 @@ actions!(
         ShowClipping,
         CopySettings,
         PasteSettings,
-        TogglePanels,
     ]
 );
 
@@ -134,7 +133,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("space", HoldSpace, keys),
         KeyBinding::new("v", SplitView, keys),
         KeyBinding::new("j", ShowClipping, keys),
-        KeyBinding::new("tab", TogglePanels, keys),
     ]);
 }
 
@@ -177,10 +175,13 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
         "Ctrl + V",
         "Paste them on the negatives selected, or on the one shown",
     ),
+    ("Tab", "Hide or show both side panels"),
+    ("Shift + Tab", "Hide or show every panel, the strip too"),
     (
-        "Tab",
-        "Hide the presets and the right panel, or show them again",
+        "F7, F8",
+        "Hide or show the presets, or the panel at the right",
     ),
+    ("F6", "Hide or show the strip of negatives"),
     ("S", "Save the positive shown"),
     (
         "H",
@@ -280,9 +281,15 @@ const FOLDS: [(&str, bool); 9] = [
     ("saving", true),
 ];
 
-/// The side panels' widths at first: the presets, and the panel at the right.
+/// The side panels' widths at first (the presets, the panel at the right) and the
+/// strip's height, and their names for the sizes kept and which show.
 const LEFT_WIDTH: f32 = 260.;
 const RIGHT_WIDTH: f32 = 360.;
+const STRIP_HEIGHT: f32 = 170.;
+const VIEW: &str = "convert";
+const LEFT: &str = "convert-left";
+const RIGHT: &str = "convert-right";
+const STRIP: &str = "convert-strip";
 
 pub struct ConvertView {
     backend: Backend,
@@ -333,11 +340,11 @@ pub struct ConvertView {
     space_held: bool,
     /// The picture alone: no panels, no strip, no tools beside it.
     picture_only: bool,
-    /// The presets and the panel at the right hidden (Tab), and their widths.
-    panels_hidden: bool,
+    /// Which panels show (Tab, F6, F7, F8, the toolbar's buttons), and their sizes as
+    /// dragged: the sides' widths, the strip's height.
+    pub(super) shown: panels::Shown,
     panel_widths: Entity<ResizableState>,
-    left_width: f32,
-    right_width: f32,
+    strip_sizes: Entity<ResizableState>,
     /// The window was put full screen with the picture alone, and leaves it with it.
     made_fullscreen: bool,
     cursor: CursorStyle,
@@ -517,6 +524,9 @@ impl ConvertView {
             .unwrap_or_else(|| CopyPart::FIRST.to_vec());
         let mut room = Room::default();
         room.frame_shape = frame_shape;
+        // the strip's pictures follow its edge as it is dragged
+        let strip_sizes = cx.new(|_| ResizableState::default());
+        subscriptions.push(cx.observe(&strip_sizes, |_, _, cx| cx.notify()));
 
         ConvertView {
             backend,
@@ -553,10 +563,9 @@ impl ConvertView {
             panning: None,
             space_held: false,
             picture_only: false,
-            panels_hidden: false,
+            shown: panels::Shown::of(VIEW),
             panel_widths: cx.new(|_| ResizableState::default()),
-            left_width: panels::width("convert-left", LEFT_WIDTH),
-            right_width: panels::width("convert-right", RIGHT_WIDTH),
+            strip_sizes,
             made_fullscreen: false,
             cursor: CursorStyle::Arrow,
             said: None,
@@ -1381,10 +1390,23 @@ impl ConvertView {
         );
     }
 
-    /// The presets and the panel at the right hidden, or shown again.
-    fn toggle_panels(&mut self, cx: &mut Context<Self>) {
-        self.panels_hidden = !self.panels_hidden;
+    /// A panel, or the sides, or all of them, hidden or shown again.
+    pub(super) fn toggle_panel(&mut self, which: panels::Which, cx: &mut Context<Self>) {
+        self.shown.toggle(which, VIEW);
         cx.notify();
+    }
+
+    /// The strip's height: as being dragged, else as it was left.
+    fn strip_height(&self, cx: &App) -> f32 {
+        self.strip_sizes
+            .read(cx)
+            .sizes()
+            .get(1)
+            .map(|&h| f32::from(h))
+            .filter(|&h| h > 0.0)
+            .unwrap_or_else(|| {
+                panels::size(STRIP, STRIP_HEIGHT, panels::STRIP_MIN, panels::STRIP_MAX)
+            })
     }
 
     /// The layers typed: both fields empty measures them on each negative again; one
@@ -2158,38 +2180,66 @@ impl Focusable for ConvertView {
 impl Render for ConvertView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let picture_only = self.picture_only;
-        let mut stage = v_flex_full().child(self.render_stage(window, cx));
-        if !picture_only {
-            stage = stage.child(self.render_strip(cx));
-        }
-        // the panels each side: hidden with Tab, or with the picture alone
-        let sides = !picture_only && !self.panels_hidden;
-        let presets = sides.then(|| self.render_presets(cx));
-        let inspector = sides.then(|| self.render_inspector(window, cx));
+        let shown = self.shown;
+        let height = self.strip_height(cx);
+        // the strip under the picture, its top edge dragged; gone with the picture alone
+        let strip = (!picture_only && shown.strip).then(|| self.render_strip(height, cx));
+        let middle = v_resizable("convert-middle")
+            .with_state(&self.strip_sizes)
+            .child(resizable_panel().child(v_flex_full().child(self.render_stage(window, cx))))
+            .child(
+                resizable_panel()
+                    .size(px(height))
+                    .size_range(px(panels::STRIP_MIN)..px(panels::STRIP_MAX))
+                    .fixed()
+                    .visible(strip.is_some())
+                    .children(strip),
+            )
+            .on_resize(|state, _, cx| {
+                if let Some(&h) = state
+                    .read(cx)
+                    .sizes()
+                    .get(1)
+                    .filter(|h| f32::from(**h) > 0.0)
+                {
+                    panels::keep(STRIP, h);
+                }
+            });
+        // the panels each side, each hidden on its own, or both with Tab or the picture
+        // alone
+        let left = !picture_only && shown.left;
+        let right = !picture_only && shown.right;
+        let presets = left.then(|| self.render_presets(cx));
+        let inspector = right.then(|| self.render_inspector(window, cx));
         let range = px(panels::MIN)..px(panels::MAX);
         let panels = h_resizable("convert-panels")
             .with_state(&self.panel_widths)
             .child(
                 resizable_panel()
-                    .size(px(self.left_width))
+                    .size(px(panels::size(LEFT, LEFT_WIDTH, panels::MIN, panels::MAX)))
                     .size_range(range.clone())
                     .fixed()
-                    .visible(sides)
+                    .visible(left)
                     .children(presets),
             )
-            .child(resizable_panel().child(stage))
+            .child(resizable_panel().child(middle))
             .child(
                 resizable_panel()
-                    .size(px(self.right_width))
+                    .size(px(panels::size(
+                        RIGHT,
+                        RIGHT_WIDTH,
+                        panels::MIN,
+                        panels::MAX,
+                    )))
                     .size_range(range)
                     .fixed()
-                    .visible(sides)
+                    .visible(right)
                     .children(inspector),
             )
             .on_resize(|state, _, cx| {
                 // a hidden panel takes no room: its width stays as it was
                 let sizes = state.read(cx).sizes();
-                for (at, key) in [(0, "convert-left"), (2, "convert-right")] {
+                for (at, key) in [(0, LEFT), (2, RIGHT)] {
                     if let Some(&width) = sizes.get(at).filter(|w| f32::from(**w) > 0.0) {
                         panels::keep(key, width);
                     }
@@ -2305,7 +2355,21 @@ impl Render for ConvertView {
             .on_action(cx.listener(|this, _: &PasteSettings, window, cx| {
                 this.paste_settings(window, cx)
             }))
-            .on_action(cx.listener(|this, _: &TogglePanels, _, cx| this.toggle_panels(cx)))
+            .on_action(cx.listener(|this, _: &panels::ToggleSides, _, cx| {
+                this.toggle_panel(panels::Which::Sides, cx)
+            }))
+            .on_action(cx.listener(|this, _: &panels::ToggleAll, _, cx| {
+                this.toggle_panel(panels::Which::All, cx)
+            }))
+            .on_action(cx.listener(|this, _: &panels::ToggleLeft, _, cx| {
+                this.toggle_panel(panels::Which::Left, cx)
+            }))
+            .on_action(cx.listener(|this, _: &panels::ToggleRight, _, cx| {
+                this.toggle_panel(panels::Which::Right, cx)
+            }))
+            .on_action(cx.listener(|this, _: &panels::ToggleStrip, _, cx| {
+                this.toggle_panel(panels::Which::Strip, cx)
+            }))
             .on_key_up(cx.listener(Self::on_key_up))
             .child(panels)
     }

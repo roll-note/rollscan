@@ -18,9 +18,9 @@ use std::time::Duration;
 
 use crate::app::alert;
 use gpui_kit::component::input::{InputEvent, InputState, NumberInputEvent, StepAction};
-use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel};
+use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::select::{SelectEvent, SelectItem, SelectState};
-use gpui_kit::component::{IndexPath, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{IndexPath, WindowExt as _, h_flex};
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
@@ -51,8 +51,7 @@ actions!(
         ShootFrame,
         CheckFraming,
         Refresh,
-        ToggleMarks,
-        TogglePanels
+        ToggleMarks
     ]
 );
 
@@ -85,7 +84,6 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("shift-r", Refresh, keys),
         KeyBinding::new("r", Refresh, keys),
         KeyBinding::new("m", ToggleMarks, keys),
-        KeyBinding::new("tab", TogglePanels, keys),
     ]);
 }
 
@@ -102,7 +100,10 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("F", "Check the framing (cameras without a live view)"),
     ("R", "Refresh: look for the camera and the scanner again"),
     ("M", "Show or hide the marks of what the scanner found"),
-    ("Tab", "Hide or show the side panels"),
+    ("Tab", "Hide or show both side panels"),
+    ("Shift + Tab", "Hide or show every panel, the strip too"),
+    ("F7, F8", "Hide or show the left panel, or the right one"),
+    ("F6", "Hide or show the strip under the picture"),
     ("?", "Show this list"),
 ];
 
@@ -212,9 +213,11 @@ pub struct ScanView {
     strip_at: Option<(u32, u32)>,
     /// The marks of what the scanner found drawn over the picture.
     marks_shown: bool,
-    /// The side panels hidden (Tab), and their widths as dragged.
-    panels_hidden: bool,
+    /// Which panels show (Tab, F6, F7, F8, the toolbar's buttons), and their sizes as
+    /// dragged: the sides' widths, the strip's height.
+    shown: panels::Shown,
     panel_sizes: Entity<ResizableState>,
+    strip_sizes: Entity<ResizableState>,
     step_mm: f64,
     /// One move at a time: a key held down doesn't queue them up.
     moving: bool,
@@ -435,8 +438,9 @@ impl ScanView {
             marks_shown: prefs::get("marks")
                 .and_then(|on| on.as_bool())
                 .unwrap_or(true),
-            panels_hidden: false,
+            shown: panels::Shown::of(VIEW),
             panel_sizes: cx.new(|_| ResizableState::default()),
+            strip_sizes: cx.new(|_| ResizableState::default()),
             step_mm,
             moving: false,
             setting_up_camera: false,
@@ -463,6 +467,10 @@ impl ScanView {
         };
         view.follow(window, cx);
         view.read_strip(window, cx);
+        // the strip's pictures follow its edge as it is dragged
+        let strip_sizes = view.strip_sizes.clone();
+        view._subscriptions
+            .push(cx.observe(&strip_sizes, |_, _, cx| cx.notify()));
         view
     }
 
@@ -1013,9 +1021,20 @@ impl Render for ScanView {
             }))
             .on_action(cx.listener(|this, _: &Refresh, window, cx| this.refresh(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleMarks, _, cx| this.toggle_marks(cx)))
-            .on_action(cx.listener(|this, _: &TogglePanels, _, cx| {
-                this.panels_hidden = !this.panels_hidden;
-                cx.notify();
+            .on_action(cx.listener(|this, _: &panels::ToggleSides, _, cx| {
+                this.toggle_panel(panels::Which::Sides, cx)
+            }))
+            .on_action(cx.listener(|this, _: &panels::ToggleAll, _, cx| {
+                this.toggle_panel(panels::Which::All, cx)
+            }))
+            .on_action(cx.listener(|this, _: &panels::ToggleLeft, _, cx| {
+                this.toggle_panel(panels::Which::Left, cx)
+            }))
+            .on_action(cx.listener(|this, _: &panels::ToggleRight, _, cx| {
+                this.toggle_panel(panels::Which::Right, cx)
+            }))
+            .on_action(cx.listener(|this, _: &panels::ToggleStrip, _, cx| {
+                this.toggle_panel(panels::Which::Strip, cx)
             }))
             .child(self.render_panels(&snap, controls, window, cx))
     }
@@ -1028,7 +1047,25 @@ impl ScanView {
         cx.notify();
     }
 
-    /// The two side panels, their inner edges dragged, around the picture and its strip.
+    pub(super) fn toggle_panel(&mut self, which: panels::Which, cx: &mut Context<Self>) {
+        self.shown.toggle(which, VIEW);
+        cx.notify();
+    }
+
+    /// The strip's height: as being dragged, else as it was left.
+    fn strip_height(&self, cx: &App) -> f32 {
+        self.strip_sizes
+            .read(cx)
+            .sizes()
+            .get(1)
+            .map(|&h| f32::from(h))
+            .filter(|&h| h > 0.0)
+            .unwrap_or_else(|| {
+                panels::size(STRIP, STRIP_HEIGHT, panels::STRIP_MIN, panels::STRIP_MAX)
+            })
+    }
+
+    /// The two side panels and the strip, their inner edges dragged, around the picture.
     fn render_panels(
         &mut self,
         snap: &Snapshot,
@@ -1036,45 +1073,69 @@ impl ScanView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let shown = !self.panels_hidden;
-        let side = |key: &str| {
+        let shown = self.shown;
+        let side = |key: &str, on: bool| {
             resizable_panel()
-                .size(px(panels::width(key, 300.)))
+                .size(px(panels::size(key, 300., panels::MIN, panels::MAX)))
                 .size_range(px(panels::MIN)..px(panels::MAX))
                 .fixed()
-                .visible(shown)
+                .visible(on)
         };
-        let left = side(LEFT).child(self.render_left(snap, controls, cx));
-        let middle = resizable_panel().child(
-            v_flex()
-                .size_full()
-                .bg(rgb(super::theme::STAGE))
-                .child(
+        let left = side(LEFT, shown.left).child(self.render_left(snap, controls, cx));
+        let height = self.strip_height(cx);
+        let middle = v_resizable("scan-middle")
+            .with_state(&self.strip_sizes)
+            .child(
+                resizable_panel().child(
                     div()
-                        .flex_1()
-                        .min_h_0()
+                        .size_full()
+                        .bg(rgb(super::theme::STAGE))
                         .child(self.render_stage(snap, controls, window, cx)),
-                )
-                .child(self.render_strip(snap.settings.polarity, cx)),
-        );
-        let right = side(RIGHT).child(self.render_right(snap, controls, cx));
+                ),
+            )
+            .child(
+                resizable_panel()
+                    .size(px(height))
+                    .size_range(px(panels::STRIP_MIN)..px(panels::STRIP_MAX))
+                    .fixed()
+                    .visible(shown.strip)
+                    .child(self.render_strip(snap.settings.polarity, height, cx)),
+            )
+            .on_resize(|state, _, cx| {
+                if let Some(&h) = state
+                    .read(cx)
+                    .sizes()
+                    .get(1)
+                    .filter(|h| f32::from(**h) > 0.0)
+                {
+                    panels::keep(STRIP, h);
+                }
+            });
+        let right = side(RIGHT, shown.right).child(self.render_right(snap, controls, cx));
         h_resizable("scan-panels")
             .with_state(&self.panel_sizes)
             .child(left)
-            .child(middle)
+            .child(resizable_panel().child(middle))
             .child(right)
-            .on_resize(move |state, _, cx| {
-                if let [left, _, right] = state.read(cx).sizes().as_slice() {
-                    panels::keep(LEFT, *left);
-                    panels::keep(RIGHT, *right);
+            .on_resize(|state, _, cx| {
+                // a hidden panel takes no room: its width stays as it was
+                let sizes = state.read(cx).sizes();
+                for (at, key) in [(0, LEFT), (2, RIGHT)] {
+                    if let Some(&w) = sizes.get(at).filter(|w| f32::from(**w) > 0.0) {
+                        panels::keep(key, w);
+                    }
                 }
             })
     }
 }
 
-/// The side panels' names, for their widths kept.
+/// The panels' names, for their sizes kept and which show.
+const VIEW: &str = "scan";
 const LEFT: &str = "scan-left";
 const RIGHT: &str = "scan-right";
+const STRIP: &str = "scan-strip";
+/// The strip's height at first.
+const STRIP_HEIGHT: f32 = 140.;
 
 #[cfg(test)]
 mod tests {

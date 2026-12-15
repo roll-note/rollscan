@@ -15,10 +15,11 @@ use super::geometry::{self, Grip};
 use super::room::{Pick, Tool};
 use super::{
     CONTEXT, ConvertView, CropView, DrawBase, DrawFrame, DrawGreys, Drawing, Kind, MoveTool,
-    PickBlack, PickGrey, PickWhite, PictureOnly, Say, ShowClipping, SplitView, TogglePanels,
-    TurnLeft, TurnRight, ZoomIn, ZoomOut, ZoomReset,
+    PickBlack, PickGrey, PickWhite, PictureOnly, Say, ShowClipping, SplitView, TurnLeft, TurnRight,
+    ZoomIn, ZoomOut, ZoomReset,
 };
 use crate::app::alert;
+use crate::app::panels;
 use crate::app::picture::MAX_ZOOM;
 use crate::app::pixels::Picture;
 use crate::app::theme::{self, Picked as _};
@@ -682,32 +683,15 @@ impl ConvertView {
                     ),
             )
             .child(self.render_zoom(cx))
-            .child(
-                Button::new("toggle-panels")
-                    .ghost()
-                    .small()
-                    .icon(if self.panels_hidden {
-                        IconName::PanelLeftOpen
-                    } else {
-                        IconName::PanelLeftClose
-                    })
-                    .accessibility_label(if self.panels_hidden {
-                        "Show the panels"
-                    } else {
-                        "Hide the panels"
-                    })
-                    .disabled(self.picture_only)
-                    .tip_keys(
-                        if self.panels_hidden {
-                            "Show the presets and the panel at the right again"
-                        } else {
-                            "Hide the presets and the panel at the right: the picture, its tools and the strip stay"
-                        },
-                        &TogglePanels,
-                        CONTEXT,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_panels(cx))),
-            )
+            .when(!self.picture_only, |bar| {
+                bar.child(panels::toggles(
+                    self.shown,
+                    ("the presets", "the panel at the right"),
+                    CONTEXT,
+                    cx,
+                    ConvertView::toggle_panel,
+                ))
+            })
             .child(
                 Button::new("picture-only")
                     .ghost()

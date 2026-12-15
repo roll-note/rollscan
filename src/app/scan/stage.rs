@@ -11,6 +11,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::super::panels;
 use super::super::picture::{MAX_ZOOM, Zoom};
 use super::super::pixels::Picture;
 use super::super::status::Snapshot;
@@ -166,7 +167,14 @@ impl ScanView {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_marks(cx))),
                     )
                     .child(self.render_zoom_tools(cx))
-            });
+            })
+            .child(panels::toggles(
+                self.shown,
+                ("the settings at the left", "the scan's panel at the right"),
+                CONTEXT,
+                cx,
+                ScanView::toggle_panel,
+            ));
         v_flex()
             .size_full()
             .p_4()

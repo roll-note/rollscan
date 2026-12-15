@@ -184,6 +184,7 @@ pub fn run(port: u16, log_path: Option<&Path>, make_session: fn() -> Arc<Session
             root::init(cx);
             scan::init(cx);
             convert::init(cx);
+            panels::init(cx);
             // A scan under way stops after its frame; the camera and the Arduino are let go.
             let session = backend.session.clone();
             cx.on_app_quit(move |_| {

@@ -14,8 +14,11 @@ use crate::app::tips::Tip as _;
 use crate::camera::has_extension;
 use crate::detect::Polarity;
 
-const TILE_W: f32 = 120.;
-const THUMB_H: f32 = 72.;
+/// What the strip takes besides its pictures: its title line, its padding, and each
+/// picture's frame and name.
+const STRIP_CHROME: f32 = 74.;
+/// A picture's width over its height, a 36 × 24 frame with a little gap.
+const THUMB_RATIO: f32 = 1.6;
 
 /// A frame in the strip.
 pub(super) struct Shot {
@@ -97,10 +100,18 @@ impl ScanView {
         .detach();
     }
 
-    pub(super) fn render_strip(&self, polarity: Polarity, cx: &mut Context<Self>) -> Div {
+    /// The strip, `height` high: its pictures as big as it allows.
+    pub(super) fn render_strip(
+        &self,
+        polarity: Polarity,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let theme = cx.theme();
         let negative = polarity == Polarity::Negative;
         let count = self.strip.len();
+        let thumb_h = (height - STRIP_CHROME).max(24.);
+        let tile_w = thumb_h * THUMB_RATIO + 12.;
         let head = h_flex()
             .h(px(32.))
             .px_4()
@@ -143,7 +154,7 @@ impl ScanView {
             };
             v_flex()
                 .id(("shot", shot.n as usize))
-                .w(px(TILE_W))
+                .w(px(tile_w))
                 .flex_none()
                 .gap_1()
                 .p_1()
@@ -160,7 +171,7 @@ impl ScanView {
                 .tip(tip)
                 .child(
                     h_flex()
-                        .h(px(THUMB_H))
+                        .h(px(thumb_h))
                         .w_full()
                         .justify_center()
                         .rounded(theme.radius)
@@ -193,7 +204,7 @@ impl ScanView {
                 })
         });
         v_flex()
-            .flex_none()
+            .size_full()
             .border_t_1()
             .border_color(theme.border)
             .bg(theme.background)
@@ -201,7 +212,8 @@ impl ScanView {
             .child(
                 h_flex()
                     .id("scan-strip")
-                    .h(px(THUMB_H + 36.))
+                    .flex_1()
+                    .min_h_0()
                     .items_start()
                     .gap_2()
                     .px_4()
