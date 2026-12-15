@@ -20,6 +20,7 @@ use super::{
     Back, CONTEXT, CheckFraming, Controls, Drag, Forward, FrameBack, FrameForward, Move, ScanView,
     ZoomFit, ZoomIn, ZoomOut,
 };
+use crate::app::theme::{self, Picked as _};
 use crate::app::tips::Tip as _;
 use crate::session::Area;
 
@@ -50,7 +51,9 @@ impl ScanView {
             .min_h(px(256.))
             .rounded(cx.theme().radius_lg)
             .overflow_hidden()
-            .bg(gpui_kit::black())
+            .border_1()
+            .border_color(cx.theme().border)
+            .bg(rgb(theme::VIEWER))
             .child(self.render_picture(cx))
             .when(!shown, |area| area.child(self.render_empty(snap, cx)))
             .when_some(
@@ -83,28 +86,51 @@ impl ScanView {
                 area.child(self.render_pause(&waiting, cx))
             });
 
+        // what was found in the frame, said and coloured, with what the marks mean
+        let found = self
+            .found
+            .as_ref()
+            .filter(|_| self.showing_live && self.live_status.is_some())
+            .map(|found| {
+                !found.base_out_of_date && !matches!(found.status.as_str(), "none" | "empty")
+            });
+        let status = snap.live.then(|| {
+            let theme = cx.theme();
+            h_flex()
+                .gap_2()
+                .min_h(px(20.))
+                .text_sm()
+                .when_some(found, |line, found| {
+                    line.child(div().size(px(8.)).flex_none().rounded_full().bg(if found {
+                        theme.success
+                    } else {
+                        theme.warning
+                    }))
+                })
+                .child(SelectableText::new(
+                    "live-status",
+                    self.live_status.clone().unwrap_or_default(),
+                ))
+        });
         v_flex()
             .size_full()
             .p_5()
-            .gap_4()
+            .gap_3()
             .child(picture_area)
             .when_some(self.base_step, |stage, step| {
                 stage.child(self.render_base_step(step, snap, cx))
             })
-            .when(snap.live, |stage| {
+            .when(status.is_some() || shown, |stage| {
                 stage.child(
-                    div()
-                        .min_h(px(20.))
-                        .text_sm()
-                        .text_center()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(SelectableText::new(
-                            "live-status",
-                            self.live_status.clone().unwrap_or_default(),
-                        )),
+                    h_flex()
+                        .flex_wrap()
+                        .justify_between()
+                        .gap_x_5()
+                        .gap_y_2()
+                        .children(status)
+                        .when(shown, |row| row.child(legend(cx))),
                 )
             })
-            .when(shown, |stage| stage.child(legend(cx)))
             .child(self.render_toolbar(controls, cx))
     }
 
@@ -534,7 +560,7 @@ impl ScanView {
             .children(texts::STEPS_MM.iter().map(|&step| {
                 Button::new(SharedString::from(format!("step-{step}")))
                     .label(texts::step_label(step))
-                    .selected(step == mm)
+                    .picked(step == mm, cx)
                     .tip(format!("Move {step} mm at a time (↑ ↓)"))
             }))
             .on_click(cx.listener(|this, picked: &Vec<usize>, _, cx| {
@@ -548,6 +574,7 @@ impl ScanView {
             .rounded(cx.theme().radius_lg)
             .border_1()
             .border_color(cx.theme().border)
+            .bg(cx.theme().background)
             .child(
                 arrow("frame-back", IconName::ChevronFirst, Move::Frame(-1)).tip_keys(
                     "Back one frame",

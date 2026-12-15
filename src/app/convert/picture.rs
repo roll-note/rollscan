@@ -18,6 +18,7 @@ use super::{
 };
 use crate::app::alert;
 use crate::app::picture::MAX_ZOOM;
+use crate::app::theme::{self, Picked as _};
 use crate::app::tips::Tip as _;
 
 /// The colours of what is drawn: the film's base, the frame, the greys.
@@ -424,7 +425,7 @@ impl ConvertView {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .bg(theme.muted.opacity(0.3))
+            .bg(rgb(theme::VIEWER))
             .child(self.render_canvas(cx));
         if negative.is_none() {
             stage = stage.child(
@@ -627,7 +628,7 @@ impl ConvertView {
             // the same square for each, whether it shows an icon or a colour
             let button = Button::new(id)
                 .size_8()
-                .selected(room.tool == tool)
+                .picked(room.tool == tool, cx)
                 .tip_keys(tip, action, CONTEXT);
             let button = match tool {
                 Tool::Hand => button.icon(IconName::Hand).accessibility_label("Move"),
@@ -662,7 +663,7 @@ impl ConvertView {
                     .small()
                     .size_8()
                     .icon(IconName::Target)
-                    .selected(room.picking == Some(Pick::Grey))
+                    .picked(room.picking == Some(Pick::Grey), cx)
                     .disabled(locked)
                     .accessibility_label("Pick a grey").tip_keys("Pick a grey: then click on something that was grey in the scene, and warmth and tint are set to make it grey. Esc stops.", &PickGrey, CONTEXT)
                     .on_click(cx.listener(|this, _, window, cx| this.start_pick(Pick::Grey, window, cx))),
@@ -673,7 +674,7 @@ impl ConvertView {
                     .small()
                     .size_8()
                     .icon(IconName::Moon)
-                    .selected(room.picking == Some(Pick::Black))
+                    .picked(room.picking == Some(Pick::Black), cx)
                     .disabled(locked)
                     .accessibility_label("Pick the black point").tip_keys("Pick the black point: then click on the darkest part of the picture, which should be black. Each channel's black point is set from it, so it comes out neutral. Esc stops.", &PickBlack, CONTEXT)
                     .on_click(cx.listener(|this, _, window, cx| this.start_pick(Pick::Black, window, cx))),
@@ -684,7 +685,7 @@ impl ConvertView {
                     .small()
                     .size_8()
                     .icon(IconName::Sun)
-                    .selected(room.picking == Some(Pick::White))
+                    .picked(room.picking == Some(Pick::White), cx)
                     .disabled(locked)
                     .accessibility_label("Pick the white point").tip_keys("Pick the white point: then click on the brightest part of the picture, which should be white. Each channel's white point is set from it, so it comes out neutral. Esc stops.", &PickWhite, CONTEXT)
                     .on_click(cx.listener(|this, _, window, cx| this.start_pick(Pick::White, window, cx))),
@@ -715,7 +716,7 @@ impl ConvertView {
                     .small()
                     .size_8()
                     .icon(IconName::Crop)
-                    .selected(room.shows_crop())
+                    .picked(room.shows_crop(), cx)
                     .disabled(crop_off)
                     .accessibility_label("Show only the frame").tip_keys("Crop: show only the frame, as it is saved. Press again to draw on the whole picture.", &CropView, CONTEXT)
                     .on_click(cx.listener(|this, _, window, cx| this.toggle_crop_view(window, cx))),

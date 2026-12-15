@@ -1,10 +1,10 @@
-//! The left panel: what is being scanned (the film, the roll, where it goes), and the
-//! scanner's setup, folded away.
+//! The left panel: what is being scanned (the film, the roll, where it goes), the
+//! scanner's setup, and RollNote, in groups that fold as a photo editor's panels do,
+//! each saying what it holds once folded.
 use gpui_kit::assets::IconName;
-use gpui_kit::base::{Selectable as _, SelectableText};
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::collapsible::Collapsible;
 use gpui_kit::component::input::{Input, NumberInput};
 use gpui_kit::component::select::Select;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
@@ -12,27 +12,34 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
+use super::super::prefs;
 use super::super::status::Snapshot;
+use super::super::theme::Picked as _;
 use super::{Controls, ScanView, texts};
 use crate::app::tips::Tip as _;
 use crate::detect::Polarity;
 
-/// A group of the panel, under its title.
-pub(super) fn group(title: &'static str) -> Div {
-    v_flex().gap_3().child(
-        div()
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(SelectableText::new(title, title)),
-    )
+/// The groups of the panel that fold and are kept folded between runs, open at first or
+/// not. Setup opens by itself while a calibration is wanted.
+const FILM: &str = "film";
+const ROLL: &str = "roll";
+const ROLLNOTE: &str = "rollnote";
+
+fn open_at_first(name: &str) -> bool {
+    name != ROLLNOTE
 }
 
-/// What a control is, over it.
-pub(super) fn field_label(text: impl IntoElement) -> Div {
-    div().pt_1p5().text_sm().child(text)
+/// What a control is, over it: quieter than what is in the control.
+fn field_label(text: impl IntoElement, cx: &App) -> Div {
+    div()
+        .pt_1()
+        .text_sm()
+        .text_color(cx.theme().muted_foreground)
+        .child(text)
 }
 
 /// A line of help, small and quiet; `id` tells it from the other lines of its group.
-pub(super) fn hint(id: &'static str, text: impl Into<SharedString>, cx: &App) -> Div {
+fn hint(id: &'static str, text: impl Into<SharedString>, cx: &App) -> Div {
     div()
         .text_xs()
         .text_color(cx.theme().muted_foreground)
@@ -52,11 +59,6 @@ fn info(id: &'static str, text: &'static str, cx: &App) -> Stateful<Div> {
         .tip(text)
 }
 
-/// A group under a line that sets it apart from the one above.
-fn below_line(group: Div, cx: &App) -> Div {
-    group.pt_5().border_t_1().border_color(cx.theme().border)
-}
-
 /// Buttons of which one is picked: `options` are the value and what its button says;
 /// `key` is the setting saved when another is picked.
 fn segmented(
@@ -74,7 +76,7 @@ fn segmented(
         .children(options.iter().map(|&(value, label)| {
             Button::new(SharedString::from(format!("{id}-{value}")))
                 .label(label)
-                .selected(value == selected)
+                .picked(value == selected, cx)
         }))
         .on_click(cx.listener(move |this, picked: &Vec<usize>, window, cx| {
             let Some(&(value, _)) = picked.first().and_then(|&i| options.get(i)) else {
@@ -93,6 +95,74 @@ const POLARITIES: &[(&str, &str)] = &[("negative", "Negative"), ("positive", "Sl
 const SENDS: &[(&str, &str)] = &[("scans", "Scans"), ("positives", "Positives")];
 
 impl ScanView {
+    /// Whether the group `name` is open: as last left, else as at first.
+    fn is_open(&self, name: &str) -> bool {
+        self.folds
+            .get(name)
+            .copied()
+            .unwrap_or_else(|| open_at_first(name))
+    }
+
+    fn toggle_group(&mut self, name: &'static str, cx: &mut Context<Self>) {
+        let open = !self.is_open(name);
+        self.folds.insert(name.into(), open);
+        prefs::set("scan_folds", json!(self.folds));
+        cx.notify();
+    }
+
+    /// A group of the panel: a title to click that folds or opens it, what it holds
+    /// beside the title once folded, and its controls.
+    fn group(
+        &self,
+        title: &'static str,
+        open: bool,
+        summary: (String, Hsla),
+        body: impl IntoElement,
+        toggle: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let theme = cx.theme();
+        let (summary, colour) = summary;
+        let header = h_flex()
+            .id(SharedString::from(format!("group-{title}")))
+            .h(px(44.))
+            .flex_none()
+            .px_5()
+            .gap_2()
+            .cursor_pointer()
+            .hover(|row| row.bg(theme.secondary))
+            .child(
+                Icon::new(if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .small()
+                .text_color(theme.muted_foreground),
+            )
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .pl_2()
+                    .text_right()
+                    .text_sm()
+                    .truncate()
+                    .text_color(colour)
+                    .when(!open, |line| line.child(summary)),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| toggle(this, cx)));
+        v_flex()
+            .flex_none()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(header)
+            .when(open, |group| {
+                group.child(v_flex().px_5().pt_1().pb_5().gap_3().child(body))
+            })
+    }
+
     pub(super) fn render_left(
         &self,
         snap: &Snapshot,
@@ -103,9 +173,12 @@ impl ScanView {
         let locked = controls.locked;
         let polarity = json!(s.polarity);
         let film = v_flex()
-            .gap_3()
+            .gap_2()
             .child(segmented("film", "film", FILMS, &s.film, locked, cx))
-            .child(field_label(SelectableText::new("frame-size", "Frame size")))
+            .child(field_label(
+                SelectableText::new("frame-size", "Frame size"),
+                cx,
+            ))
             .child(
                 segmented(
                     "frame",
@@ -117,7 +190,10 @@ impl ScanView {
                 )
                 .flex_wrap(),
             )
-            .child(field_label(SelectableText::new("film-type", "Film type")))
+            .child(field_label(
+                SelectableText::new("film-type", "Film type"),
+                cx,
+            ))
             .child(segmented(
                 "polarity",
                 "polarity",
@@ -127,23 +203,19 @@ impl ScanView {
                 cx,
             ));
 
-        let muted = cx.theme().muted_foreground;
         let roll = v_flex()
             .gap_1p5()
-            .child(field_label(SelectableText::new("name", "Name")))
+            .child(field_label(SelectableText::new("name", "Name"), cx))
             .child(Input::new(&self.name).disabled(locked))
             .child(field_label(
                 h_flex()
                     .gap_1p5()
                     .child(SelectableText::new("file-name", "File name"))
-                    .child(
-                        div()
-                            .text_color(muted)
-                            .child(SelectableText::new("optional", "(optional)")),
-                    ),
+                    .child(SelectableText::new("optional", "(optional)")),
+                cx,
             ))
             .child(Input::new(&self.file_name).disabled(locked))
-            .child(field_label(SelectableText::new("saved-in", "Saved in")))
+            .child(field_label(SelectableText::new("saved-in", "Saved in"), cx))
             .child(
                 h_flex()
                     .gap_1p5()
@@ -183,36 +255,72 @@ impl ScanView {
                         v_flex()
                             .flex_1()
                             .gap_1p5()
-                            .child(field_label(SelectableText::new("frames", "Frames")))
+                            .child(field_label(SelectableText::new("frames", "Frames"), cx))
                             .child(NumberInput::new(&self.frames).disabled(locked)),
                     )
                     .child(
                         v_flex()
                             .flex_1()
                             .gap_1p5()
-                            .child(field_label(SelectableText::new(
-                                "first-number",
-                                "First number",
-                            )))
+                            .child(field_label(
+                                SelectableText::new("first-number", "First number"),
+                                cx,
+                            ))
                             .child(NumberInput::new(&self.start).disabled(locked)),
                     ),
             );
 
+        let theme = cx.theme();
+        let (quiet, warning) = (theme.muted_foreground, theme.warning);
+        let cal = texts::calibration_info(snap);
+        let rollnote = self.render_rollnote(snap, locked, cx);
+        let setup = self.render_setup(snap, controls, cx);
+        let film = self.group(
+            "Film",
+            self.is_open(FILM),
+            (texts::film_summary(snap), quiet),
+            film,
+            |this, cx| this.toggle_group(FILM, cx),
+            cx,
+        );
+        let roll = self.group(
+            "Roll",
+            self.is_open(ROLL),
+            (texts::roll_summary(snap), quiet),
+            roll,
+            |this, cx| this.toggle_group(ROLL, cx),
+            cx,
+        );
+        let setup = self.group(
+            "Setup",
+            self.setup_open,
+            (cal.short, if cal.ok { quiet } else { warning }),
+            setup,
+            |this, cx| {
+                this.setup_open = !this.setup_open;
+                this.setup_touched = true;
+                cx.notify();
+            },
+            cx,
+        );
+        let rollnote = self.group(
+            "RollNote",
+            self.is_open(ROLLNOTE),
+            (texts::rollnote_summary(snap), quiet),
+            rollnote,
+            |this, cx| this.toggle_group(ROLLNOTE, cx),
+            cx,
+        );
         v_flex()
             .id("scan-settings")
             .w(px(300.))
             .flex_none()
             .h_full()
             .overflow_y_scroll()
-            .p_5()
-            .gap_5()
-            .child(group("Film").child(film))
-            .child(below_line(group("Roll").child(roll), cx))
-            .child(self.render_setup(snap, controls, cx))
-            .child(below_line(
-                group("RollNote").child(self.render_rollnote(snap, locked, cx)),
-                cx,
-            ))
+            .child(film)
+            .child(roll)
+            .child(setup)
+            .child(rollnote)
     }
 
     /// Where the pictures go in RollNote: the key, the shoot, and what is sent.
@@ -288,11 +396,12 @@ impl ScanView {
                         "RollNote's API address. Leave it empty for RollNote itself; a self-hosted RollNote has its own, the one its web app talks to. It is kept with the key: remove the key to change it.",
                         cx,
                     )),
+                cx,
             ))
             .child(server)
-            .child(field_label(SelectableText::new("api-key", "API key")))
+            .child(field_label(SelectableText::new("api-key", "API key"), cx))
             .child(key)
-            .child(field_label(SelectableText::new("shoot", "Shoot")))
+            .child(field_label(SelectableText::new("shoot", "Shoot"), cx))
             .child(
                 Select::new(&self.rollnote_shoot)
                     .placeholder(placeholder)
@@ -324,6 +433,7 @@ impl ScanView {
                                 "Scans: the camera's pictures, sent as they are shot. Positives: converted in Convert, sent with its Send to RollNote button.",
                                 cx,
                             )),
+                        cx,
                     ))
                     .child(segmented(
                         "rollnote-sends",
@@ -344,12 +454,8 @@ impl ScanView {
             })
     }
 
-    fn render_setup(
-        &self,
-        snap: &Snapshot,
-        controls: Controls,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    /// The scanner's setup: the calibration, the hardware's test, the motor's way round.
+    fn render_setup(&self, snap: &Snapshot, controls: Controls, cx: &mut Context<Self>) -> Div {
         let theme = cx.theme();
         let cal = texts::calibration_info(snap);
         let note_color = if cal.ok {
@@ -357,38 +463,8 @@ impl ScanView {
         } else {
             theme.warning
         };
-        let open = self.setup_open;
-        let summary = h_flex()
-            .id("setup-summary")
+        v_flex()
             .gap_3()
-            .py_1p5()
-            .cursor_pointer()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child("Setup"))
-            .child(
-                div()
-                    .flex_1()
-                    .text_right()
-                    .text_sm()
-                    .text_color(note_color)
-                    .child(cal.short.clone()),
-            )
-            .child(
-                Icon::new(if open {
-                    IconName::ChevronUp
-                } else {
-                    IconName::ChevronDown
-                })
-                .small()
-                .text_color(theme.muted_foreground),
-            )
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.setup_open = !this.setup_open;
-                this.setup_touched = true;
-                cx.notify();
-            }));
-        let body = v_flex()
-            .gap_3()
-            .pt_1p5()
             .child(
                 div()
                     .text_sm()
@@ -454,13 +530,6 @@ impl ScanView {
                         "For film fed in from the sprocket's side, so that the sprocket holds a strip from its first frame. Forward stays forward in the app, and the calibration holds. The scanner's own buttons still turn the motor the usual way.",
                         cx,
                     )),
-            );
-        Collapsible::new()
-            .open(open)
-            .pt_5()
-            .border_t_1()
-            .border_color(theme.border)
-            .child(summary)
-            .content(body)
+            )
     }
 }

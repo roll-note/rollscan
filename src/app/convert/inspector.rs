@@ -2,7 +2,7 @@
 //! conversion found, its adjustments and curves), and what serves every negative (what is
 //! drawn, the colour layers, the clipping, where the files go).
 use gpui_kit::assets::IconName;
-use gpui_kit::base::{Selectable as _, SelectableText};
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::accordion::Accordion;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -21,6 +21,7 @@ use super::{
     AdjustWidgets, CONTEXT, ConvertSelected, ConvertView, Kind, PickBlack, PickWhite, SaveShown,
     Tab, ToggleConverted, adjusted_of,
 };
+use crate::app::theme::Picked as _;
 use crate::app::tips::Tip as _;
 
 /// The side of the curves' square.
@@ -256,7 +257,7 @@ impl ConvertView {
             .child(
                 Button::new("shown-shot")
                     .label("As shot")
-                    .selected(!converted)
+                    .picked(!converted, cx)
                     .disabled(!negative || room.busy)
                     .tip_keys(
                         "The negative as it was shot. Hold B to see it over the positive.",
@@ -267,7 +268,7 @@ impl ConvertView {
             .child(
                 Button::new("shown-positive")
                     .label("Positive")
-                    .selected(converted)
+                    .picked(converted, cx)
                     .disabled(!negative || room.busy)
                     .tip_keys(
                         "Converted to a positive, with what is set for it: then it can be adjusted",
@@ -549,7 +550,7 @@ impl ConvertView {
             .ghost()
             .xsmall()
             .icon(icon)
-            .selected(self.room.picking == Some(pick))
+            .picked(self.room.picking == Some(pick), cx)
             .disabled(locked)
             .accessibility_label(format!("Pick the {} point", name.to_lowercase()));
         let picker = if white {
@@ -684,7 +685,7 @@ impl ConvertView {
             group = group.child(
                 Button::new(SharedString::from(format!("curve-{}", c.short())))
                     .label(c.short())
-                    .selected(c == channel)
+                    .picked(c == channel, cx)
                     .disabled(locked || (grey && c != Channel::Master)),
             );
         }

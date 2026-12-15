@@ -7,6 +7,7 @@ mod stage;
 mod texts;
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -184,6 +185,9 @@ pub struct ScanView {
     /// it stays as they left it.
     setup_open: bool,
     setup_touched: bool,
+    /// The other groups of the left panel, open or folded as last left: kept between
+    /// runs.
+    folds: HashMap<String, bool>,
     step_mm: f64,
     /// One move at a time: a key held down doesn't queue them up.
     moving: bool,
@@ -393,6 +397,9 @@ impl ScanView {
             start,
             setup_open: false,
             setup_touched: false,
+            folds: prefs::get("scan_folds")
+                .and_then(|folds| serde_json::from_value(folds).ok())
+                .unwrap_or_default(),
             step_mm,
             moving: false,
             setting_up_camera: false,
@@ -968,6 +975,7 @@ impl Render for ScanView {
                     .min_w_0()
                     .border_x_1()
                     .border_color(cx.theme().border)
+                    .bg(rgb(super::theme::STAGE))
                     .child(self.render_stage(&snap, controls, window, cx)),
             )
             .child(self.render_right(&snap, controls, cx))

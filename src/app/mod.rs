@@ -14,6 +14,7 @@ mod prefs;
 mod root;
 mod scan;
 mod status;
+mod theme;
 mod tips;
 
 use std::path::Path;
@@ -177,6 +178,7 @@ pub fn run(port: u16, log_path: Option<&Path>, make_session: fn() -> Arc<Session
         .run(move |cx| {
             gpui_kit::init(cx);
             Theme::change(ThemeMode::Dark, None, cx);
+            theme::init(cx);
             alert::init(cx);
             root::init(cx);
             scan::init(cx);
