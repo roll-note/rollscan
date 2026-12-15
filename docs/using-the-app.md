@@ -33,13 +33,20 @@ center; the line under the picture says how far the frame is from the middle.*
 
 | Where | What is there |
 |---|---|
-| Top bar | **Scan** and **Convert**; **Camera** and **Scanner** (with a list of ports); **Refresh**, **Shortcuts**, **Quit**. **Version X.Y.Z is out** opens a newer version's download page ([updating](installation.md#updating)) |
+| Top bar | **Scan** and **Convert** at the left. At the right, **Camera** and **Scanner** (with a list of ports), each lit green when connected, and **Refresh**; then **Shortcuts** and **Quit**. **Version X.Y.Z is out** opens a newer version's download page ([updating](installation.md#updating)) |
 | Left | **Film**, **Roll** (name, file name, folder, number of frames, first number), **Setup** (calibration, hardware test) and **RollNote** (the shoot the pictures go to). Kept between sessions |
-| Middle | The live view, with what the scanner found drawn on it, and zoom buttons. Under it, the film controls, and **Check framing** for a camera without a live view |
+| Middle | The live view, with what the scanner found drawn on it, and zoom buttons. Under it, where the frame is, what the marks mean, the film controls, and **Check framing** for a camera without a live view |
 | Right | **Scan**: the frame counter, a checklist of what is missing, **Start scan**, the **Activity** log |
 
+Click a group's title on the left to fold it or open it again; folded, it says what it
+holds beside its title (*35mm 36 × 24, negative*). The app remembers which are folded.
+**RollNote** starts folded; **Setup** opens by itself while the scanner needs
+calibrating.
+
 A greyed-out button is waiting for the scanner, the camera, a calibration, or the current
-task to end. The checklist says which.
+task to end. The checklist says which, with the button that does what is missing beside
+its line: **Refresh** for the camera or the scanner, **Calibrate** for the calibration.
+What is picked (the film, the frame size, a length, a tool in Convert) is tinted blue.
 
 ---
 
@@ -129,7 +136,8 @@ The live view shows what the scanner finds (picture in [step 1](#1-the-window)):
 - **White line**: the middle of the picture.
 
 Under it: *Frame found, 12 px left of the center*, *Frame found, centered*, *Frame not
-found* or *No film in view*.
+found* or *No film in view*, after a green dot when a frame is found and an amber one
+when it isn't.
 
 Aim for the strip running left to right, the whole frame in view with a little gap each
 side, and a red box on each gap. No red boxes usually means the gaps are out of view or
@@ -167,10 +175,10 @@ you to change the file name or the first number.
 
 ### Send to RollNote
 
-Under **RollNote**, the scan's pictures go to a shoot in
-[RollNote](https://roll-note.com), in the order they are shot, each to the shoot's next
-frame without a picture. Rollscan never adds a frame and never replaces a picture: make
-the frames in RollNote first.
+Under **RollNote**, at the bottom of the left side (click its title to open it), the
+scan's pictures go to a shoot in [RollNote](https://roll-note.com), in the order they
+are shot, each to the shoot's next frame without a picture. Rollscan never adds a frame
+and never replaces a picture: make the frames in RollNote first.
 
 - **Server**: leave it empty for RollNote itself. A self-hosted RollNote has an API
   address of its own (the one its web app talks to, `https://api.example.org` say): type
@@ -207,7 +215,8 @@ again later: send them by hand in RollNote.
 Calibration measures how far the picture moves per motor step, how wide a frame is, and
 how clear this film's bare base is. **Start scan** stays greyed out until it is done.
 
-Open **Setup** and press **Calibrate**. Two steps follow, shown under the picture.
+Press **Calibrate**, beside *Not calibrated yet* in the checklist, or in **Setup**. Two
+steps follow, shown under the picture.
 
 **1. The film's base**, which the scanner uses to find the gaps. Show it bare film:
 
@@ -250,7 +259,7 @@ Each frame is found, nudged to the center, shot, and the film advances. With a l
 that costs one photo per frame. Without one, an off-center shot is deleted and retaken:
 about 12 seconds per frame on an X-T5.
 
-![A scan in progress: 16 frames of 36 saved, Stop scan in place of Start scan](images/app-scan.png)
+![A scan in progress: 21 frames of 36 saved, Stop scan in place of Start scan](images/app-scan.png)
 
 *The counter and **Activity** log follow each saved frame; the left side is locked.
 Frame 7 was lined up by hand.*
