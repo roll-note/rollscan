@@ -45,14 +45,11 @@ INSERT_HALF_W = 35.5
 FILM_GAP_X0, FILM_GAP_X1, FILM_GAP_Y = 97.0, 108.0, 33.0   # openings in the deck past each end of the insert
 GUIDE_X0, GUIDE_X1 = -90.0, -50.0    # the deck's two left guides, one each side of the insert
 GUIDE_W, GUIDE_H, GUIDE_GAP = 2.5, 2.0, 0.25   # their width and height, and their play to the insert
-LOCK_FLOOR = 1.0                     # plastic left under the locking pin holes in the deck
-# The insert must not slide back out. On 35mm two locking pins (1.75 mm filament) go through
-# the insert into the deck's blind holes at y = +/-LOCK_Y. 120 film is wider than those holes
-# are apart: a pin there stands in its path. So the 120 insert has an ear on each side instead:
-# a flat tab, as thick as the insert and as the deck's guides are high, that sits on the deck
-# right past the end of the guide. Sliding in, the ears ride on top of the guides and lift the
-# insert's left end; home, they drop behind the guides' ends. Lift that end to take it out.
-LOCK_X, LOCK_Y, LOCK_D = -80.0, 29.0, 2.2
+# The insert must not slide back out. It has an ear on each side: a flat tab, as thick as
+# the insert and as the deck's guides are high, that sits on the deck right past the end of
+# the guide. Sliding in, the ears ride on top of the guides and lift the insert's left end;
+# home, they drop behind the guides' ends. Lift that end to take it out. On the narrow 35mm
+# insert each ear is an arm that reaches out from the bed to the guide.
 LOCK_PLAY = 0.3                      # room between an ear and the end of its guide, with the insert home
 EAR_LEN, EAR_RAMP = 6.0, 1.5         # ears: length along the film, and the slope under their leading edge that climbs the guide
 INSERT_X0, INSERT_X1 = -95.0, 93.3
@@ -226,10 +223,6 @@ def deck():
     p = p.union(box(ROLLER_X - 7, ROLLER_X + 7, POST_Y0, POST_Y1, 0, SHAFT_Z + 6))
     p = p.cut(cyl_y(ROLLER_X, SHAFT_Z, STUB_R + STUB_GAP, POST_Y0 - 1, POST_Y1 + 1))
 
-    # locking pin holes: blind, a 1 mm floor stops the pin dropping through
-    for s in (1, -1):
-        p = p.cut(cyl_z(LOCK_X, s * LOCK_Y, LOCK_D / 2, -DECK_T + LOCK_FLOOR, 0.1))
-
     # leg peg holes
     for x in leg_peg_xs:
         for y in leg_peg_ys:
@@ -303,17 +296,12 @@ def insert(film):
             y0, y1 = sorted((s * (WHEEL_Y - LEAF_W / 2 - LEAF_GAP), s * (WHEEL_Y + LEAF_W / 2 + LEAF_GAP)))
             p = p.cut(box(x0, x1, y0, y1, -INSERT_T + LEDGE_T, 0.1))
             p = p.cut(box(x0 + LEDGE_LEN, x1 - LEDGE_LEN, y0, y1, -INSERT_T - 1, 0.1))
-    if rail_in + RAIL_W < LOCK_Y - LOCK_D / 2:
-        # locking pin holes, they line up with the ones in the deck when the insert is against its end stop
-        for s in (1, -1):
-            p = p.cut(cyl_z(LOCK_X, s * LOCK_Y, LOCK_D / 2, -INSERT_T - 1, 3))
-    else:
-        # locking ears, resting against the ends of the deck's guides
-        xa, xb = GUIDE_X1 + LOCK_PLAY, GUIDE_X1 + LOCK_PLAY + EAR_LEN
-        prof = [(xa, -INSERT_T), (xb - EAR_RAMP, -INSERT_T), (xb, -INSERT_T + EAR_RAMP), (xb, 0), (xa, 0)]
-        for s in (1, -1):
-            y0, y1 = sorted((s * INSERT_HALF_W, s * (INSERT_HALF_W + GUIDE_GAP + GUIDE_W)))
-            p = p.union(cq.Workplane("XZ").polyline(prof).close().extrude(-(y1 - y0)).translate((0, y0, 0)))
+    # locking ears, resting against the ends of the deck's guides
+    xa, xb = GUIDE_X1 + LOCK_PLAY, GUIDE_X1 + LOCK_PLAY + EAR_LEN
+    prof = [(xa, -INSERT_T), (xb - EAR_RAMP, -INSERT_T), (xb, -INSERT_T + EAR_RAMP), (xb, 0), (xa, 0)]
+    for s in (1, -1):
+        y0, y1 = sorted((s * body, s * (INSERT_HALF_W + GUIDE_GAP + GUIDE_W)))
+        p = p.union(cq.Workplane("XZ").polyline(prof).close().extrude(-(y1 - y0)).translate((0, y0, 0)))
     return p
 
 

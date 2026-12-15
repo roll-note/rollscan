@@ -27,7 +27,7 @@ Swapping formats takes a minute: slide the insert out, change the roller and the
 
 | File | Qty | Notes |
 |---|---|---|
-| `insert_35mm.stl` | 1 | Film bed. Print in a dark filament (see below) |
+| `insert_35mm.stl` | 1 | Film bed. Print in a dark filament (see below). Its locking ears are **not printed** yet; the bed before them, with pins, was |
 | `roller_35mm.stl` | 1 | 10-tooth sprocket, 47.5 mm of film per turn |
 | `frame_35mm_standard.stl` | 1 | 36 × 24 frames |
 | `frame_35mm_panoramic.stl` | optional | 65 × 24 frames (XPan and similar) |
@@ -52,12 +52,10 @@ springs for 2.5 mm O-rings are **not printed**):
 - **Fits:** the legs push firmly into the deck, the roller onto the motor shaft. Too
   tight or loose? Adjust `PEG_GAP` and `SHAFT_D` in the CadQuery script rather than
   forcing the parts.
-- **Locking pins (35mm):** 1.75 mm filament, a bit longer than the 5 mm deep holes so you
-  can pull them out. Through the insert into blind holes in the deck, they stop it
-  sliding out.
-- **Locking ears (120):** 120 film is wider than the pin holes are apart, so this insert
-  has a flat ear on each side instead. They ride over the deck's guides as it slides in,
-  then drop behind their ends at the end stop. Lift its left end a little to take it out.
+- **Locking ears:** each insert has a flat ear on each side, no pins. They ride over the
+  deck's guides as it slides in, then drop behind their ends at the end stop. Lift its
+  left end a little to take it out. An older deck still has the two pin holes; they are
+  no longer used.
 - **Leaf springs (120):** the pair for your O-rings' thickness, in PLA, on their side as
   exported, so the layers run along the spring and its thickness comes out exact. Lay
   one crown up in each slot of the insert. They take up the fraction of a millimetre the
@@ -66,7 +64,7 @@ springs for 2.5 mm O-rings are **not printed**):
 - **O-rings (120):** wipe them with alcohol first: they are often sold oiled, and then
   slip on film.
 - **A deck printed earlier** has an 8 mm shorter light opening. It only hides the two ends
-  of the 6x9 window; everything else fits, pin holes included.
+  of the 6x9 window; everything else fits.
 
 ## Changing the design
 
@@ -100,9 +98,7 @@ Move the files it writes next to the script into `../stl/` and `../step/`.
 |---|---|
 | ![Motor coupling](images/detail_motor_coupling.png) | ![Servo mount](images/detail_servo_mount.png) |
 | The roller pushes onto the stepper's shaft through the motor wall | The servo lies on its side in the U-shaped cut-out |
-| ![Locking pins](images/detail_lock_pin_overview.png) | ![Locking pin close-up](images/detail_lock_pin_closeup.png) |
-| 35mm: two pieces of 1.75 mm filament through the insert and the deck stop it sliding out | Push the insert against its end stop, then drop the pin in; pull it out to swap |
-| ![Locking ears](images/detail_lock_ear_120.png) | ![Leaf spring](images/detail_leaf_spring.png) |
-| 120: no pins. An ear on each side of the insert drops behind the end of the deck's guide | 120: under each O-ring the bed is cut away, and a leaf spring pushes the film up against it |
-| ![Hold-down lips](images/detail_holddown_lips.png) | |
-| The lips beside the sprocket stop the film following the teeth; their ramped ends guide the film's leading edge under | |
+| ![Locking ears, 35mm](images/detail_lock_ear_35mm.png) | ![Locking ears, 120](images/detail_lock_ear_120.png) |
+| 35mm: an arm on each side of the bed reaches out and drops behind the end of the deck's guide | 120: the same ears, on the full-width insert |
+| ![Leaf spring](images/detail_leaf_spring.png) | ![Hold-down lips](images/detail_holddown_lips.png) |
+| 120: under each O-ring the bed is cut away, and a leaf spring pushes the film up against it | The lips beside the sprocket stop the film following the teeth; their ramped ends guide the film's leading edge under |

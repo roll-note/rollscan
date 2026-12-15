@@ -34,7 +34,7 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 
 | Part | Status |
 |---|---|
-| Deck, legs, 35mm film bed, 35mm pressure frame, 35mm sprocket | Printed and assembled |
+| Deck, legs, 35mm film bed, 35mm pressure frame, 35mm sprocket | Printed and assembled. The 35mm film bed with locking ears instead of pins (#80) is **not printed** yet |
 | Electronics and firmware (stepper, servo, buttons) | Built and tested |
 | Camera control on a Fujifilm X-T5 (tethered over USB, from Arch Linux) | Tested |
 | Live view in the app on the X-T5 (about 20 frames a second, back after every shot) | Tested, during scans too, in the window before GPUI; the GPUI window draws it from the simulated scanner only |
