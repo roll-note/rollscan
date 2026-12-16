@@ -23,8 +23,7 @@ depth](scanner-in-depth.md).
 | Arduino Uno (or a clone) + USB cable | 1 | |
 | 28BYJ-48 5V stepper motor with ULN2003 driver board | 1 | Usually sold together |
 | SG90 micro servo | 1 | Comes with screws and horns |
-| Push buttons | 3 | Any momentary switch |
-| Jumper wires | ~15 | A small breadboard helps, but is optional |
+| Jumper wires | ~10 | A small breadboard helps, but is optional |
 | Screws + nuts for the motor's two ears | 2 | M3, about 10 mm |
 | 1.75 mm filament | 4 cm | The pressure frame's hinge pin |
 | O-rings, 10 mm inner diameter × 2 mm | 2 | **120 only** |
@@ -81,7 +80,7 @@ The servo horn goes on last, [once the Arduino runs](#test-the-transport).
 
 ## Wire the electronics
 
-![Wiring diagram](../hardware/images/wiring.png)
+![Wiring diagram: the stepper board on D4 to D7, the servo on D9](../hardware/images/wiring-minimal.png)
 
 | From | To Arduino Uno |
 |---|---|
@@ -89,15 +88,15 @@ The servo horn goes on last, [once the Arduino runs](#test-the-transport).
 | ULN2003 board `+` / `-` | 5V / GND |
 | Servo signal (orange or yellow wire) | D9 |
 | Servo power (red) / ground (brown or black) | 5V / GND |
-| BACK button | D10, other leg to GND |
-| FWD button | D11, other leg to GND |
-| FRAME button | D12, other leg to GND |
 
 - Plug the motor's 5-wire connector into the ULN2003 board, and keep the board's **power
   jumper** on.
-- On 4-legged buttons, use two **diagonally opposite** legs.
 - Push every **GND** wire in firmly: a loose ground is the most common cause of a servo
   or motor that silently does nothing.
+
+That is all a scan needs: the app moves the film. Three push buttons can also move it by
+hand, without the computer, which helps when testing: [the
+buttons](scanner-in-depth.md#the-buttons-optional).
 
 ---
 
@@ -113,14 +112,14 @@ arduino-cli](scanner-in-depth.md#flashing-with-arduino-cli).
 
 ## Test the transport
 
-Once powered, the Arduino moves the servo to its resting position.
+Once powered, the Arduino moves the servo to its resting position. **Fit the servo horn**
+just under the pressure frame's lift arm, without lifting it.
 
-1. **Fit the servo horn** just under the pressure frame's lift arm, without lifting it.
-2. **Try the buttons.** Hold **FWD** or **BACK**: the frame lifts and the film moves.
-   **FRAME** advances one frame.
-
-The frame lifts too little or too much: [adjust the servo](scanner-in-depth.md#adjusting-the-servo).
-Nothing moves: [troubleshooting](troubleshooting.md#the-scanner).
+Once the app is installed, **Test motor & servo**, in its **Setup**, lifts the pressure
+frame and moves the film a little ([testing the motor and
+servo](app-in-depth.md#testing-the-motor-and-servo)). The frame lifts too little or too
+much: [adjust the servo](scanner-in-depth.md#adjusting-the-servo). Nothing moves:
+[troubleshooting](troubleshooting.md#the-scanner).
 
 ---
 

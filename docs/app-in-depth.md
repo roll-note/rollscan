@@ -86,8 +86,8 @@ Forward takes the film towards the sprocket, so a strip laid in from the other s
 moves once its end reaches the teeth. To feed it in from the sprocket's side instead, so
 that the sprocket holds it from its first frame, open **Setup** and tick **Turn the motor
 the other way**. Forward is still forward in the app, and the calibration holds either
-way. The scanner's own **FWD**, **BACK** and **FRAME** buttons still turn the motor the
-usual way.
+way. The scanner's own **FWD**, **BACK** and **FRAME** buttons, if you wired them, still
+turn the motor the usual way.
 
 Each button under the picture lifts the pressure frame, moves the film, and lowers it.
 
@@ -103,8 +103,9 @@ Zoom with the mouse wheel, the **+** and **-** buttons at the right of the toolb
 the picture, or a double click. Drag to move around; the percentage between **-** and
 **+** shows the whole picture again.
 
-On the scanner, hold **FWD** or **BACK** to move the film, or press **FRAME** to advance
-one frame. Never press **FRAME** during a scan.
+With [the optional buttons](scanner-in-depth.md#the-buttons-optional) on the scanner,
+hold **FWD** or **BACK** to move the film, or press **FRAME** to advance one frame. Never
+press **FRAME** during a scan.
 
 ## What the live view shows
 

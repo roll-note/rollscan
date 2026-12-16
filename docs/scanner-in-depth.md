@@ -8,8 +8,6 @@ is needed for a first build.
 
 - **Motor screws.** M2 screws with nuts hold the motor (the prototype uses them), but are
   loose in its 4.2 mm holes; M3 or M4 fit better.
-- **Push buttons.** Small 6 × 6 mm tactile buttons are fine. On a 4-legged button, two
-  pairs of legs are joined inside: diagonally opposite legs always go through the switch.
 - **O-rings (120).** 10 mm inner diameter, 2 or 2.5 mm thick; 9 mm inner diameter works
   too. Print the leaf springs that match their thickness. Wipe them with alcohol: they are
   often sold oiled, and then slip on the film.
@@ -25,12 +23,34 @@ is needed for a first build.
 
 ## The wiring
 
-The diagram is also a [vector SVG](../hardware/wiring/wiring.svg), drawn by
-[`make_wiring.py`](../hardware/wiring/make_wiring.py): edit and re-run it to change it.
+The diagrams are also vector SVGs, [minimal](../hardware/wiring/wiring-minimal.svg) and
+[with the buttons](../hardware/wiring/wiring.svg), both drawn by
+[`make_wiring.py`](../hardware/wiring/make_wiring.py): edit and re-run it to change them.
 
-No resistors are needed: the firmware turns on the Arduino's own pull-ups for the three
-buttons. The ULN2003 board takes its power through its jumper: without it, the motor gets
-none.
+The ULN2003 board takes its power through its jumper: without it, the motor gets none.
+
+## The buttons (optional)
+
+Three push buttons move the film by hand, without the computer: handy to test the
+transport, or to load a strip, but the app does all of it during a scan. Without them the
+scanner works the same: an unwired button reads as not pressed.
+
+![Wiring diagram with the three buttons: BACK on D10, FWD on D11, FRAME on D12](../hardware/images/wiring.png)
+
+| Button | To Arduino Uno |
+|---|---|
+| BACK | D10, other leg to GND |
+| FWD | D11, other leg to GND |
+| FRAME | D12, other leg to GND |
+
+- Any momentary switch works; small 6 × 6 mm tactile buttons are fine.
+- On a 4-legged button, two pairs of legs are joined inside: use two **diagonally
+  opposite** legs, which always go through the switch.
+- No resistors are needed: the firmware turns on the Arduino's own pull-ups.
+
+Held, **FWD** and **BACK** lift the pressure frame and move the film, faster after a
+second. **FRAME** advances one frame. The app's **Turn the motor the other way** setting
+doesn't change them. Never press **FRAME** during a scan.
 
 ## Flashing with arduino-cli
 
@@ -55,11 +75,3 @@ port.
 degrees with the pressure frame lifted and lowered. The frame lifts too little or too
 much? Change them and upload the firmware again.
 
-## The scanner's buttons
-
-Held, **FWD** and **BACK** lift the pressure frame and move the film, faster after a
-second. **FRAME** advances one frame. They work without the computer; the app's **Turn the
-motor the other way** setting doesn't change them.
-
-Once the app is installed, **Test motor & servo**, in **Setup**, checks the motor and the
-servo from the computer ([the app, in depth](app-in-depth.md#testing-the-motor-and-servo)).

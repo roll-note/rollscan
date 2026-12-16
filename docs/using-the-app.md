@@ -84,7 +84,7 @@ Lift the pressure frame, lay the film with the sprocket's teeth in the perforati
 120, the roller's O-rings on the film's margins), and lower the frame.
 
 The buttons under the picture move the film: the outer pair by a whole frame, the inner
-pair by the length picked between them. Or use the scanner's own **FWD** and **BACK**.
+pair by the length picked between them.
 
 ---
 
