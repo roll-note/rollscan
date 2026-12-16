@@ -6,20 +6,15 @@ editUrl: false
 
 import { LinkCard, CardGrid } from '@astrojs/starlight/components';
 
-New to Rollscan? Start with the [build guide](/docs/build-guide/): it goes from a pile of parts to a first scanned roll.
+New to Rollscan? Start with the [build guide](/docs/build-guide/): it goes from a pile of parts to a scanner that moves film. Then install the app and scan your first roll.
 
-## Build it
+## Build the scanner
 
 <CardGrid>
 	<LinkCard
 		title="Build guide"
 		href="/docs/build-guide/"
-		description="Parts, printing, wiring, calibration and a first scan."
-	/>
-	<LinkCard
-		title="Installing the software"
-		href="/docs/installation/"
-		description="The app on Linux, Windows and macOS, or from source."
+		description="Parts, printing, assembly, wiring and flashing the Arduino."
 	/>
 	<LinkCard
 		title="Printed parts"
@@ -33,34 +28,39 @@ New to Rollscan? Start with the [build guide](/docs/build-guide/): it goes from 
 	/>
 </CardGrid>
 
-## Use it
+## Use the app
 
 <CardGrid>
 	<LinkCard
+		title="Installing the app"
+		href="/docs/installation/"
+		description="On Linux, Windows and macOS."
+	/>
+	<LinkCard
 		title="Using the app"
 		href="/docs/using-the-app/"
-		description="The window, a first roll step by step, and sending the pictures to RollNote."
+		description="Your first roll step by step: the camera, calibration, the scan, and sending the pictures to RollNote."
 	/>
 	<LinkCard
 		title="Negative to positive"
 		href="/docs/negative-conversion/"
-		description="Convert: the film's base and frame, black and white points, adjustments, TIFF or JPEG. And the rollscan convert command."
-	/>
-	<LinkCard
-		title="From the command line"
-		href="/docs/installation/#from-the-command-line"
-		description="Everything the buttons do, as the rollscan command."
+		description="Convert: the film's base and frame, black and white points, adjustments, TIFF or JPEG."
 	/>
 	<LinkCard
 		title="Troubleshooting"
 		href="/docs/troubleshooting/"
-		description="Transport, camera, detection and app problems, one by one."
+		description="Scanner, camera, calibration, scan and app problems, one by one."
 	/>
 </CardGrid>
 
 ## Under the hood
 
 <CardGrid>
+	<LinkCard
+		title="The command line"
+		href="/docs/command-line/"
+		description="Everything the buttons do, as the rollscan command."
+	/>
 	<LinkCard
 		title="How it works"
 		href="/docs/how-it-works/"
