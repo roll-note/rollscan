@@ -360,6 +360,38 @@ pre.shiki:hover .copy,
 .prose blockquote > * + * {
 	margin-top: var(--space-2xs);
 }
+/* "Need more?" under a step: a small pill that leads to the page with the details. The whole
+ * pill is the link. */
+.prose p.more {
+	position: relative;
+	display: inline-flex;
+	align-items: center;
+	gap: var(--space-2xs);
+	margin-top: var(--space-sm);
+	padding: 0.35rem 0.9rem 0.35rem 0.75rem;
+	border: 1px solid var(--color-rule-2);
+	border-radius: var(--radius-pill);
+	font-size: var(--text-sm);
+	line-height: 1.3;
+	transition: border-color var(--dur-short) var(--ease-out);
+}
+.prose p.more:hover {
+	border-color: var(--color-accent-rule);
+}
+.prose p.more strong {
+	color: var(--color-muted);
+	font-weight: 500;
+}
+.prose p.more a {
+	color: var(--color-link);
+	text-decoration: none;
+}
+.prose p.more a::before {
+	content: '';
+	position: absolute;
+	inset: 0;
+	border-radius: inherit;
+}
 .prose hr {
 	border: 0;
 	border-top: 1px solid var(--color-rule-2);

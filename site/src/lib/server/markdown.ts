@@ -138,6 +138,17 @@ export async function render(markdown: string, options: Options = {}): Promise<R
 			const code = el.children[0];
 			if (code?.type === 'element' && code.tagName === 'code') blocks.push({ code, index, parent });
 		}
+		// "**Need more?** [the guide](…)" under a step of the quick start: shown as a small link
+		// to the page that says more (global.css, .prose .more).
+		const first = el.children[0];
+		if (
+			el.tagName === 'p' &&
+			first?.type === 'element' &&
+			first.tagName === 'strong' &&
+			htmlText(first).trim() === 'Need more?'
+		) {
+			el.properties.className = ['more'];
+		}
 	});
 	await Promise.all(pictures);
 	await Promise.all(
