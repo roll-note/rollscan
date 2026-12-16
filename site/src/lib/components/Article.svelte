@@ -77,18 +77,22 @@
 </div>
 
 <style>
+	/* The text in the middle of the room beside the docs menu; on a wide screen its list of
+	 * sections sits on its left, and stays in sight while the page scrolls. */
 	.page {
 		display: grid;
-		grid-template-columns: minmax(0, 1fr);
+		grid-template-columns: minmax(0, var(--measure));
+		justify-content: center;
 		gap: var(--space-xl);
 		padding: var(--space-2xl) var(--space-xl) var(--space-3xl);
 	}
-	article {
-		min-width: 0;
-		max-width: var(--measure);
+	.page:has(article.wide) {
+		grid-template-columns: minmax(0, 64rem);
 	}
-	article.wide {
-		max-width: 64rem;
+	article {
+		grid-column: -2;
+		grid-row: 1;
+		min-width: 0;
 	}
 	header {
 		margin-bottom: var(--space-xl);
@@ -157,15 +161,24 @@
 		display: none;
 	}
 	@media (width >= 80rem) {
+		/* The text stays in the middle; the list takes the room on its left, and the room on
+		 * the right gives way first when there is not enough for both. */
 		.page.has-toc {
-			grid-template-columns: minmax(0, var(--measure)) var(--toc-w);
+			grid-template-columns: minmax(var(--toc-w), 1fr) minmax(0, var(--measure)) minmax(0, 1fr);
+		}
+		.page.has-toc article {
+			grid-column: 2;
 		}
 		.toc {
 			display: block;
+			grid-column: 1;
+			justify-self: end;
+			width: var(--toc-w);
+			grid-row: 1;
 			position: sticky;
-			top: calc(var(--nav-h) + var(--space-xl));
+			top: calc(var(--nav-h) + var(--space-2xl));
 			align-self: start;
-			max-height: calc(100dvh - var(--nav-h) - 2 * var(--space-xl));
+			max-height: calc(100dvh - var(--nav-h) - 2 * var(--space-2xl));
 			overflow-y: auto;
 		}
 	}
