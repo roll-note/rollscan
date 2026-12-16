@@ -3,10 +3,16 @@ import { Image } from 'astro:assets';
 
 import Site from '../layouts/Site.astro';
 import ModelStage from '../components/ModelStage.astro';
+import { downloadable } from '../lib/forgejo';
 import { repoImage } from '../lib/images';
-import { formats, status, version } from '../lib/repo';
+import { formats, status } from '../lib/repo';
 
-const v = version();
+// The version the download page offers, not Cargo.toml's: most releases, and every
+// pre-release, have no files to download.
+const [offered] = await downloadable();
+if (!offered)
+	throw new Error('No Forgejo release, other than a pre-release, has any file to download.');
+const v = offered.tag.replace(/^v/, '');
 
 // README.md's Status table, one line per proof level. Each row gets a short name; a row
 // added to the table shows under its own name until it is given one here.

@@ -2,14 +2,15 @@
 import { Code } from '@astrojs/starlight/components';
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
 
-import { fileSize, releases, type Asset } from '../lib/forgejo';
+import { downloadable, fileSize, releases, type Asset } from '../lib/forgejo';
 import { REPO_URL } from '../lib/nav';
 import { SITE_URL } from '../../scripts/docs-map.mjs';
 import { platforms } from '../lib/repo';
 
 const all = await releases();
-const latest = all.find((r) => r.assets.length);
-if (!latest) throw new Error('No Forgejo release has any file to download.');
+const [latest, ...older] = await downloadable();
+if (!latest)
+	throw new Error('No Forgejo release, other than a pre-release, has any file to download.');
 const asset = (test: RegExp) => latest.assets.find((a) => test.test(a.name));
 const deb = asset(/\.deb$/);
 const appImage = asset(/\.AppImage$/);
@@ -18,8 +19,7 @@ const exe = asset(/-setup\.exe$/);
 // No installer in this release: the newest release that has one is still worth offering.
 const olderExe = exe
 	? undefined
-	: all
-			.filter((r) => r.date < latest.date)
+	: older
 			.map((r) => ({ tag: r.tag, file: r.assets.find((a) => /-setup\.exe$/.test(a.name)) }))
 			.find((r) => r.file);
 

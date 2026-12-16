@@ -26,6 +26,8 @@ export interface Release {
 	url: string;
 	html: string;
 	assets: Asset[];
+	/** A release candidate or a test build: in the changelog, never offered as the download. */
+	prerelease: boolean;
 }
 
 interface ApiRelease {
@@ -67,10 +69,19 @@ export function releases(): Promise<Release[]> {
 						size: a.size,
 						url: a.browser_download_url,
 					})),
+					prerelease: r.prerelease,
 				})),
 		);
 	})();
 	return releasesOnce;
+}
+
+/**
+ * What the download page offers, newest first: the releases that are not pre-releases and
+ * have files (most releases have none). The install scripts pick the same one.
+ */
+export async function downloadable(): Promise<Release[]> {
+	return (await releases()).filter((r) => !r.prerelease && r.assets.length);
 }
 
 export interface Issue {
