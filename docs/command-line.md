@@ -119,7 +119,7 @@ Areas are in pixels of the RAW file: `x0,x1,y0,y1`.
 | `--black r,g,b`, `--white r,g,b` | Black and white points by hand, as the command prints them |
 | `--black-at`, `--white-at` | An area of the negative to show as black or white, each channel its own. Refused when black would land above white |
 | `--grey-at x0,x1,y0,y1` | An area to come out grey: sets warmth and tint |
-| `--black-point`, `--white-point`, `--shadow-warmth`, `--shadow-tint`, `--highlight-warmth`, `--highlight-tint`, `--warmth`, `--tint`, `--saturation`, `--contrast`, `--brightness`, `--exposure` | Adjust the positive, -1 to 1; 0 changes nothing. [Adjusting the positive](negative-conversion.md#adjusting-the-positive) says what each does |
+| `--black-point`, `--white-point`, `--shadow-warmth`, `--shadow-tint`, `--highlight-warmth`, `--highlight-tint`, `--warmth`, `--tint`, `--saturation`, `--contrast`, `--brightness`, `--exposure` | Adjust the positive, -1 to 1; 0 changes nothing. [Adjusting the positive](how-convert-works.md#adjusting-the-positive) says what each does |
 | `--curve 0:0,0.5:0.6,1:1` | A curve through points `x:y`, 0 to 1, on the three channels, flat before its first point and after its last. `--curve-red`, `--curve-green`, `--curve-blue` act on one |
 | `--black-and-white` | A grey TIFF |
 | `--rotate 90` | Turn the saved positive clockwise: 90, 180 or 270 degrees |

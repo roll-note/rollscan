@@ -233,8 +233,10 @@ another. Opening Rollscan twice just shows the running copy.
 
 ### The window doesn't open
 
-The window is drawn by the graphics card: it needs a graphics driver with **Vulkan** on
-Linux (or at least OpenGL), **DirectX 11** on Windows, **Metal** on macOS. Without one,
+**The cause: no working graphics driver.** Rollscan's window is drawn by the graphics
+card, so the computer needs a working graphics driver: with **Vulkan** on Linux (Mesa for
+Intel and AMD, the NVIDIA driver; OpenGL stands in when there is no Vulkan), **DirectX
+11** on Windows, **Metal** on macOS. Most computers have one already. Without one,
 Rollscan starts and stops at once, and the error (such as *"No GPU adapters found"*) is
 in the log above or in the terminal it was started from.
 

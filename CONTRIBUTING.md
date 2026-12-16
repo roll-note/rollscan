@@ -17,7 +17,7 @@ the problem: your system, camera, lens, film, printer and filament.
 
 ## Development
 
-The app is written in Rust; [building it yourself](docs/installation.md#building-it-yourself)
+The app is written in Rust; [building it yourself](docs/installing-in-depth.md#building-it-yourself)
 says what to install first.
 
 ```bash

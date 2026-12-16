@@ -56,6 +56,9 @@ welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Get started
 
+**[Quick start](docs/quick-start.md):** from a pile of parts to a scanned roll, on one
+page. Each step in more detail:
+
 1. **[Build the scanner](docs/build-guide.md):** parts list, printing, assembly, wiring
    and flashing the Arduino. [Which parts to print](hardware/README.md) for your film.
 2. **[Install the app](docs/installation.md)** on Linux, Windows or macOS.
