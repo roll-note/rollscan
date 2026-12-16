@@ -5,7 +5,7 @@ Run from the repository root after changing hardware/cad/film_scanner_parts.py:
 
     uv run --no-project --python 3.12 --with cadquery python site/scripts/assembly_glb.py
 
-Writes site/public/models/assembly_35mm.glb and assembly_120.glb. The parts are the
+Writes site/static/models/assembly_35mm.glb and assembly_120.glb. The parts are the
 same as in hardware/step/assembly_*.step, coloured like the renders in hardware/images/:
 grey for the universal base, teal for the insert, blue for the frame, the roller and the
 120 leaf springs.
@@ -28,7 +28,7 @@ COLOURS = {
     "leaf": (0.20, 0.33, 0.70),
 }
 
-out = os.path.join(ROOT, "site", "public", "models")
+out = os.path.join(ROOT, "site", "static", "models")
 os.makedirs(out, exist_ok=True)
 for film, frame_name in (("35mm", "35mm_standard"), ("120", "120_6x6")):
     asm = cq.Assembly()

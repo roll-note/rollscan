@@ -28,9 +28,9 @@
         return
     }
 
-    # The newest release that has an installer: releases come newest first, and one can
-    # have no files at all.
-    $releases = Invoke-RestMethod -UseBasicParsing -Uri "$api/releases?limit=20"
+    # The newest release that has an installer: releases come newest first, without
+    # pre-releases (the download page offers the same), and one can have no files at all.
+    $releases = Invoke-RestMethod -UseBasicParsing -Uri "$api/releases?limit=20&pre-release=false"
     $asset = $null
     foreach ($release in $releases) {
         $asset = $release.assets | Where-Object { $_.name -like '*_x64-setup.exe' } | Select-Object -First 1

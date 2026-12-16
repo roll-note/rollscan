@@ -1,30 +1,44 @@
-/* Hallmark · tokens · Rollscan's own (brand/tokens.css), plus what a website needs on top.
- * Rollscan's identity: neutral darkroom greys, one blue accent, Geist.
- * Change a colour or a font in brand/tokens.css and the site follows.
+/* Hallmark · tokens · Rollscan's own (brand/tokens.css, the app's colours and fonts), plus what
+ * a website needs on top. Change a colour or a font in brand/tokens.css and the site follows.
  */
 @import '../../../brand/tokens.css';
 
 :root {
+	/* The page is the app's viewer black; panels and code sit a step up, on its #171717. */
+	--color-page: var(--color-viewer);
+	--color-surface: var(--color-paper-2);
+	--color-bar: rgb(10 10 10 / 0.82);
+	--color-stage: var(--color-viewer);
+	--color-stage-grid: #1f1f1f;
+	/* the backlight the scanner shoots the film on: a cold glow under the 3D model, the
+	   light behind the film in the live view, and the white the renders are drawn on */
+	--color-glow: rgb(59 130 246 / 0.2);
+	--color-glow-soft: rgb(59 130 246 / 0.08);
+	--color-light-table: #f6f6f8;
+	--color-film-base: #d9d9dc;
+	/* the app's detection overlay on the live view (src/app: gaps red, frame green) */
+	--color-mark-gap: #ff453a;
+	--color-mark-frame: #30d158;
+	/* links, as in the app (theme.json "link", "link.hover") */
+	--color-link: #93c5fd;
+	--color-link-hi: #bfdbfe;
+	/* a picked row: the app's list.active.background */
+	--color-picked: rgb(59 130 246 / 0.18);
+
 	--text-3xl: 2.5rem;
-	--text-display: clamp(2.5rem, 3.5vw + 1rem, 4rem);
+	--text-hero: clamp(3.25rem, 8.6vw, 8.75rem);
+	--text-statement: clamp(2.5rem, 5.4vw, 5rem);
+	--text-number: clamp(2.75rem, 4.5vw, 4rem);
 
 	--space-2xl: 4.5rem;
 	--space-3xl: 7rem;
+	--space-4xl: 10rem;
 
-	--measure: 38rem;
-	--page-w: 72rem;
+	--measure: 42rem;
+	--page-w: 82rem;
+	--sidebar-w: 15.5rem;
+	--toc-w: 13rem;
 
-	/* the header, the same on every page (components/SiteHeader.astro) */
-	--nav-h: 4rem;
-	--nav-pad-x: 1rem;
-	--nav-pad-y: 0.5rem;
-
-	/* the 3D views: the parts on a dark stage, coloured like the renders in hardware/images */
-	--color-stage: #0d0d0d;
-	--color-stage-grid: #1f1f1f;
-}
-@media (min-width: 50rem) {
-	:root {
-		--nav-pad-x: 1.5rem;
-	}
+	--nav-h: 4.5rem;
+	--btn-h: 2.75rem;
 }

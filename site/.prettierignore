@@ -1,7 +1,5 @@
-dist/
-.astro/
+build/
+.svelte-kit/
 node_modules/
 pnpm-lock.yaml
-public/
-src/content/docs/docs/*.md
-src/assets/repo/
+static/

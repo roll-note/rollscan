@@ -27,7 +27,7 @@ COPY . /repo
 RUN pnpm build
 
 # Pre-compress text assets; nginx serves the .gz siblings (gzip_static).
-RUN find dist -type f -size +1k \
+RUN find build -type f -size +1k \
     \( -name '*.js' -o -name '*.css' -o -name '*.html' -o -name '*.svg' -o -name '*.json' \
        -o -name '*.txt' -o -name '*.xml' -o -name '*.stl' -o -name '*.glb' \) \
     -exec gzip -9 -k {} +
@@ -44,7 +44,7 @@ RUN apk upgrade --no-cache
 USER 101
 
 COPY site/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /repo/site/dist /usr/share/nginx/html
+COPY --from=build /repo/site/build /usr/share/nginx/html
 
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

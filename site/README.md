@@ -2,32 +2,36 @@
 
 [scan.roll-note.com](https://scan.roll-note.com): a presentation of the project, the
 documentation with search, the printed parts in 3D, the downloads and the changelog.
-Astro with Starlight, built to static files and served by nginx.
+SvelteKit, built to static files and served by nginx. It looks like the app: the same
+greys, blue and fonts (`brand/tokens.css`), flat panels divided by hairlines.
 
 ## Where the content comes from
 
 The website has almost no content of its own: it shows the repository's files, so that
 the two never disagree.
 
-| On the website                | Read from                                                                                                      |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| The documentation pages       | `docs/*.md`, `hardware/README.md`, `CONTRIBUTING.md`, listed in [`scripts/docs-map.mjs`](scripts/docs-map.mjs) |
-| Their pictures                | `docs/images/`, `hardware/images/` (resized at build time)                                                     |
-| The parts in 3D               | `hardware/stl/`, and the table "What to print" in `hardware/README.md`                                         |
-| The assembled scanner in 3D   | [`public/models/`](public/models/), made from the CAD script (see below)                                       |
-| The frame sizes               | `FORMATS` in `src/formats.rs`                                                                                  |
-| What has been proven          | The "Status" table in `README.md`                                                                              |
-| Platforms and their status    | The table in `docs/installation.md`                                                                            |
-| Colours and fonts             | The brand's `brand/tokens.css` and `brand/fonts/`                                                              |
-| Downloads, changelog, roadmap | Forgejo's API: releases and open issues, read at build time                                                    |
+| On the website                | Read from                                                                                            |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
+| The documentation pages       | `docs/*.md`, `hardware/README.md`, `CONTRIBUTING.md`, listed in [`docs-map.ts`](src/lib/docs-map.ts) |
+| Their pictures                | `docs/images/`, `hardware/images/`, resized to WebP at build time                                    |
+| The parts in 3D               | `hardware/stl/`, and the table "What to print" in `hardware/README.md`                               |
+| The assembled scanner in 3D   | [`static/models/`](static/models/), made from the CAD script (see below)                             |
+| The frame sizes               | `FORMATS` in `src/formats.rs`                                                                        |
+| What has been proven          | The "Status" table in `README.md`                                                                    |
+| Platforms and their status    | The table in `docs/installation.md`                                                                  |
+| Colours and fonts             | The brand's `brand/tokens.css` and `brand/fonts/`                                                    |
+| The install scripts           | `packaging/install.sh`, `packaging/windows/install.ps1`, served at `/install.sh` and `/install.ps1`  |
+| Downloads, changelog, roadmap | Forgejo's API: releases and open issues, read at build time                                          |
 
-[`scripts/sync.mjs`](scripts/sync.mjs) copies the documentation into `src/content/docs/docs/`
-before each build (those copies are not committed) and rewrites its links: a link to
-another page goes to that page on the website, a link to any other file of the repository
-goes to that file on Forgejo. The build stops, naming the file, when:
+Every page is written to a file when the site is built. The docs are read from the
+repository as they are ([`src/lib/server/docs.ts`](src/lib/server/docs.ts)), and their
+links rewritten: a link to another page goes to that page on the website, a link to any
+other file of the repository goes to that file on Forgejo. The build stops, naming the
+file, when:
 
-- a `docs/*.md` is not listed in `scripts/docs-map.mjs` (add it to a group there);
-- a link or a picture in the docs points to a file that does not exist;
+- a `docs/*.md` is not listed in `src/lib/docs-map.ts` (add it to a group there);
+- a link or a picture in the docs points to a file that does not exist, or a link to a
+  section points to a heading that is not there;
 - a table the website reads (`README.md` "Status", `hardware/README.md` "What to print",
   `docs/installation.md` "Platform") can no longer be found, or an STL file is not in
   "What to print".
@@ -42,14 +46,19 @@ Node 24 and pnpm (the version is pinned in `package.json`).
 ```bash
 cd site
 pnpm install
-pnpm dev        # http://localhost:4321/, reloads when a doc changes
+pnpm dev        # http://localhost:5173/, a changed doc shows on the next reload
 pnpm check      # types
 pnpm lint       # formatting (pnpm format fixes it)
-pnpm build      # dist/, with the search index
-pnpm preview    # dist/, served: the search only works here, not in pnpm dev
+pnpm build      # build/, with the search index
+pnpm preview    # build/, served: the search only works here, not in pnpm dev
 ```
 
-The build reads Forgejo's API, so it needs the network.
+The build reads Forgejo's API, so it needs the network. The download page and the home
+page offer the newest release that is not a pre-release and has files.
+
+Where things are: `src/routes/` holds the pages (`(docs)/` those with the docs menu),
+`src/lib/components/` the bar, the search and the 3D views, `src/lib/server/` what is
+read from the repository and from Forgejo, `src/styles/` the tokens and the shared styles.
 
 ### The 3D model of the assembled scanner
 
@@ -80,8 +89,8 @@ when the image is built (Forgejo's API cannot be read from a browser on another 
 ## Visits
 
 The project's self-hosted Umami counts page views, the download buttons and the copied
-commands. Its script and website id are in [`scripts/analytics.mjs`](scripts/analytics.mjs),
+commands. Its script and website id are in [`src/lib/analytics.ts`](src/lib/analytics.ts),
 and it only counts visits on `scan.roll-note.com`, not `pnpm dev` or `pnpm preview`. The
 reverse proxy's Content Security Policy must allow `https://umami.eliottbidault.fr` in
 `script-src` and `connect-src`. What is counted is told to visitors on the
-[privacy page](src/pages/privacy.astro): change both together.
+[privacy page](src/routes/privacy/+page.svelte): change both together.
