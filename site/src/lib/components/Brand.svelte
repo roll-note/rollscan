@@ -9,7 +9,7 @@
 	.brand {
 		display: inline-flex;
 		align-items: center;
-		height: 1.375rem;
+		height: 1.625rem;
 	}
 	.brand :global(svg) {
 		height: 100%;

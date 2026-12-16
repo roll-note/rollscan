@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { track } from '#lib/analytics.js';
-	import Article from '#lib/components/Article.svelte';
+	import Page from '#lib/components/Page.svelte';
 	import { copyButtons } from '#lib/copy.js';
 
 	let { data } = $props();
@@ -16,10 +16,9 @@
 	const counted = (system: string) => () => track('copy-command', { system });
 </script>
 
-<Article
+<Page
 	title="Download"
 	description={`Rollscan ${data.latest.tag} for Debian, Ubuntu, other Linux and Windows, and how to build it yourself.`}
-	wide
 >
 	{#snippet lede()}
 		<p>
@@ -75,7 +74,7 @@
 			<li><a href={r.url}>{r.tag}</a></li>
 		{/each}
 	</ul>
-</Article>
+</Page>
 
 <style>
 	.measure {
@@ -93,7 +92,7 @@
 	 * spans the same rows, so names, notes, buttons and links line up. */
 	.systems {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+		grid-template-columns: repeat(2, minmax(0, 1fr));
 		border-top: 1px solid var(--color-rule-2);
 		border-left: 1px solid var(--color-rule-2);
 	}
@@ -101,16 +100,23 @@
 		display: grid;
 		grid-row: span 5;
 		grid-template-rows: subgrid;
+		grid-template-columns: minmax(0, 1fr);
 		row-gap: var(--space-xs);
 		min-width: 0;
-		padding: var(--space-md);
+		padding: var(--space-lg);
 		border-right: 1px solid var(--color-rule-2);
 		border-bottom: 1px solid var(--color-rule-2);
 		font-size: var(--text-sm);
 	}
+	@media (width < 48rem) {
+		.systems {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
 	.system h2 {
 		margin: 0;
-		font-size: var(--text-lg);
+		font-size: var(--text-xl);
+		letter-spacing: -0.025em;
 	}
 	.system .proof {
 		align-items: flex-start;

@@ -1,12 +1,16 @@
 <script lang="ts">
 	// The assembled scanner in 3D, from the CAD model (site/static/models, made by
-	// site/scripts/assembly_glb.py), on the app's viewer black with its toolbar under it.
-	// Without WebGL or JavaScript, the render from hardware/images stands in for it.
+	// site/scripts/assembly_glb.py). `float`: no frame, the model over the light it scans on,
+	// for the home page. Without WebGL or JavaScript, the render from hardware/images stands in.
 	import { onMount } from 'svelte';
 
 	import type { Picture } from '#lib/server/images.js';
 
-	let { fallback, wide = false }: { fallback: Picture; wide?: boolean } = $props();
+	let {
+		fallback,
+		wide = false,
+		float = false,
+	}: { fallback: Picture; wide?: boolean; float?: boolean } = $props();
 
 	const MODELS = [
 		{ label: '35mm', src: '/models/assembly_35mm.glb' },
@@ -57,7 +61,7 @@
 	});
 </script>
 
-<figure class="stage" class:wide data-state={phase} bind:this={stage}>
+<figure class="stage" class:wide class:float data-state={phase} bind:this={stage}>
 	<div class="view" bind:this={view}>
 		<canvas
 			aria-label="The assembled scanner in 3D. Drag to turn it, Ctrl and scroll or pinch to zoom."
@@ -187,5 +191,44 @@
 		.wide .view {
 			aspect-ratio: 4 / 3;
 		}
+	}
+
+	/* ------------------------------------------------------------ floating */
+	/* The scanner sits over its light: a cold glow from under it, the edges of the view fading
+	 * into the page, and the film choice under it, quiet. */
+	.float {
+		--color-stage: transparent;
+		position: relative;
+		border: 0;
+		border-radius: 0;
+		overflow: visible;
+		background: none;
+	}
+	.float::before {
+		content: '';
+		position: absolute;
+		inset: 10% 5% 18%;
+		background: radial-gradient(
+			ellipse 50% 45% at 50% 55%,
+			var(--color-glow),
+			var(--color-glow-soft) 55%,
+			transparent 75%
+		);
+		pointer-events: none;
+	}
+	.float .view {
+		aspect-ratio: 5 / 4;
+		mask-image: radial-gradient(ellipse 62% 60% at 50% 52%, #000 60%, transparent 100%);
+	}
+	.float figcaption {
+		position: relative;
+		justify-content: center;
+		gap: var(--space-md);
+		border: 0;
+		background: none;
+	}
+	.float .fallback {
+		object-fit: contain;
+		background: none;
 	}
 </style>

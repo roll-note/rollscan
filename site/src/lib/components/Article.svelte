@@ -81,7 +81,7 @@
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-xl);
-		padding: var(--space-xl) var(--space-xl) var(--space-2xl);
+		padding: var(--space-2xl) var(--space-xl) var(--space-3xl);
 	}
 	article {
 		min-width: 0;
@@ -91,11 +91,15 @@
 		max-width: 64rem;
 	}
 	header {
-		margin-bottom: var(--space-lg);
+		margin-bottom: var(--space-xl);
+		padding-bottom: var(--space-lg);
+		border-bottom: 1px solid var(--color-rule-2);
 	}
 	h1 {
-		font-size: var(--text-2xl);
-		letter-spacing: -0.025em;
+		font-size: clamp(2.25rem, 3.4vw, 3.25rem);
+		font-weight: 650;
+		letter-spacing: -0.04em;
+		line-height: 1;
 	}
 	.lede {
 		max-width: var(--measure);

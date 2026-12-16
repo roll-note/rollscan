@@ -4,14 +4,21 @@
 @import '../../../brand/tokens.css';
 
 :root {
-	/* the page is the app's window: panels #171717 (theme.json "background"), the bar above
-	   them #111111 ("title_bar"), and the picture on #0a0a0a ("viewer") */
-	--color-page: var(--color-paper-2);
-	--color-bar: var(--color-paper);
+	/* The page is the app's viewer black; panels and code sit a step up, on its #171717. */
+	--color-page: var(--color-viewer);
+	--color-surface: var(--color-paper-2);
+	--color-bar: rgb(10 10 10 / 0.82);
 	--color-stage: var(--color-viewer);
 	--color-stage-grid: #1f1f1f;
-	/* the renders and the wiring diagram are drawn on white: a light table under them */
+	/* the backlight the scanner shoots the film on: a cold glow under the 3D model, the
+	   light behind the film in the live view, and the white the renders are drawn on */
+	--color-glow: rgb(59 130 246 / 0.2);
+	--color-glow-soft: rgb(59 130 246 / 0.08);
 	--color-light-table: #f6f6f8;
+	--color-film-base: #d9d9dc;
+	/* the app's detection overlay on the live view (src/app: gaps red, frame green) */
+	--color-mark-gap: #ff453a;
+	--color-mark-frame: #30d158;
 	/* links, as in the app (theme.json "link", "link.hover") */
 	--color-link: #93c5fd;
 	--color-link-hi: #bfdbfe;
@@ -19,22 +26,19 @@
 	--color-picked: rgb(59 130 246 / 0.18);
 
 	--text-3xl: 2.5rem;
-	--text-display: clamp(2.5rem, 2.6vw + 1.5rem, 3.75rem);
+	--text-hero: clamp(3.25rem, 8.6vw, 8.75rem);
+	--text-statement: clamp(2.5rem, 5.4vw, 5rem);
+	--text-number: clamp(2.75rem, 4.5vw, 4rem);
 
 	--space-2xl: 4.5rem;
 	--space-3xl: 7rem;
+	--space-4xl: 10rem;
 
 	--measure: 42rem;
-	--page-w: 78rem;
+	--page-w: 82rem;
 	--sidebar-w: 15.5rem;
 	--toc-w: 13rem;
 
-	/* the bar on top of every page, the app's height */
-	--nav-h: var(--bar-h);
-	--btn-h: 2.5rem;
-}
-@media (pointer: coarse) {
-	:root {
-		--btn-h: var(--control-h);
-	}
+	--nav-h: 4.5rem;
+	--btn-h: 2.75rem;
 }

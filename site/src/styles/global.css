@@ -1,11 +1,12 @@
-/* Hallmark · genre: modern-minimal · macrostructure: Product Window · theme: custom (the app's tokens)
- * vibe: "the app's own window: flat panels, hairlines, the picture on black" · page #171717 · bar #111111
+/* Hallmark · genre: modern-minimal · macrostructure: Statement Rows · theme: custom (the app's tokens)
+ * vibe: "roll-note.com's dark sibling: huge statements, the scanner's own pictures" · page #0a0a0a
  * accent #3b82f6 · Geist + Geist Mono · axes: dark / grotesk-sans / neutral
- * enrichment: the scanner's own CAD model in 3D (three.js) · nav: one bar on every page · footer: one line
+ * enrichment: the CAD model in 3D over its light, the live view centering a negative, a real
+ * negative and its positive · nav: roll-note.com's bar · footer: roll-note.com's two rows
  *
- * Principles: the site looks like the app it documents. No cards and no shadows: surfaces
- * are told apart by a hairline and a step of grey, as the app's panels are. Blue only for
- * the main action, what is picked and where you are.
+ * Principles: the same family as roll-note.com (its scale, its pill buttons, its numbered rows),
+ * in the app's black and blue. Each section says one thing in large type, then shows it with
+ * the scanner's own pictures. Blue only for the main action, what is picked, and the light.
  */
 @import './tokens.css';
 
@@ -86,7 +87,7 @@ pre {
 }
 
 .wrap {
-	width: min(100% - 2 * var(--space-lg), var(--page-w));
+	width: min(100% - 2 * var(--space-xl), var(--page-w));
 	margin-inline: auto;
 }
 @media (max-width: 40rem) {
@@ -96,39 +97,49 @@ pre {
 }
 
 /* ------------------------------------------------------------------ buttons */
-/* The app's: the main action in blue, the others on a step of grey. */
+/* Pills, as on roll-note.com: the main action filled in blue, the others outlined. */
 .btn {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	gap: var(--space-2xs);
 	min-height: var(--btn-h);
-	padding: 0 var(--space-sm);
-	border: 0;
-	border-radius: var(--radius-sm);
-	background: var(--color-paper-3);
+	padding: 0 1.25rem;
+	border: 1px solid var(--color-rule);
+	border-radius: var(--radius-pill);
+	background: transparent;
 	color: var(--color-ink);
-	font: 500 var(--text-sm) / 1 var(--font-body);
+	font: 500 var(--text-md) / 1 var(--font-body);
 	text-decoration: none;
 	white-space: nowrap;
 	cursor: pointer;
-	transition: background-color var(--dur-short) var(--ease-out);
+	transition:
+		background-color var(--dur-short) var(--ease-out),
+		border-color var(--dur-short) var(--ease-out);
 }
 .btn:hover {
-	background: var(--color-paper-4);
+	border-color: var(--color-muted);
+	background: var(--color-paper-2);
 	color: var(--color-ink);
 }
 .btn:active {
 	transform: translateY(1px);
 }
 .btn--primary {
+	border-color: var(--color-accent);
 	background: var(--color-accent);
 	color: var(--color-accent-ink);
 	font-weight: 600;
 }
 .btn--primary:hover {
+	border-color: var(--color-accent-hi);
 	background: var(--color-accent-hi);
 	color: var(--color-accent-ink);
+}
+.btn--sm {
+	min-height: 2.25rem;
+	padding: 0 var(--space-sm);
+	font-size: var(--text-sm);
 }
 
 /* A row of stand-alone links under a block of text: "How it works", "Install step by step" */
@@ -226,8 +237,8 @@ pre.shiki {
 	padding: var(--space-sm);
 	overflow-x: auto;
 	border: 1px solid var(--color-rule-2);
-	border-radius: var(--radius-sm);
-	background: var(--color-stage);
+	border-radius: var(--radius-md);
+	background: var(--color-surface);
 	color: var(--color-ink-2);
 	font-size: var(--text-sm);
 	line-height: 1.6;
@@ -241,7 +252,7 @@ pre.shiki {
 	padding: 0 var(--space-2xs);
 	border: 1px solid var(--color-rule-2);
 	border-radius: var(--radius-sm);
-	background: var(--color-paper-2);
+	background: var(--color-paper-3);
 	color: var(--color-muted);
 	font: 500 var(--text-ui) / 1 var(--font-body);
 	cursor: pointer;
@@ -330,7 +341,7 @@ pre.shiki:hover .copy,
 .prose img {
 	border: 1px solid var(--color-rule-2);
 	border-radius: var(--radius-md);
-	background: var(--color-stage);
+	background: var(--color-surface);
 }
 /* "*The caption.*" under a picture, as the docs write it */
 .prose p:has(> img) + p:has(> em:only-child) {

@@ -34,12 +34,14 @@ export function createViewer(host: HTMLElement): Viewer {
 	const canvas = host.querySelector('canvas');
 	if (!canvas) throw new Error('The 3D view needs a <canvas> inside its element.');
 
-	const renderer = new WebGLRenderer({ canvas, antialias: true });
+	// See-through, so a stage can show its own light behind the model (--color-stage: transparent).
+	const renderer = new WebGLRenderer({ canvas, antialias: true, alpha: true });
 	renderer.outputColorSpace = SRGBColorSpace;
 	renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 
 	const scene = new Scene();
-	scene.background = new Color(css(host, '--color-stage') || '#0d0d0d');
+	const stage = css(host, '--color-stage');
+	if (stage && stage !== 'transparent') scene.background = new Color(stage);
 	scene.add(new HemisphereLight(0xffffff, 0x303030, 1.6));
 	scene.add(new AmbientLight(0xffffff, 0.25));
 	const key = new DirectionalLight(0xffffff, 2.2);

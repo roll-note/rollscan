@@ -28,13 +28,33 @@ export function servable(file: string): boolean {
 	);
 }
 
-/** The URL of `file` at `width` pixels wide. */
-export const sized = (file: string, width: number) => `/img/${width}/${file}.webp`;
+/** A part of a picture, in its own pixels: the photo inside a screenshot of the app. */
+export interface Crop {
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+}
+
+/** The path a crop adds before the file in the URL, as in "crop-206-68-1193-753/". */
+const cropPath = (c?: Crop) => (c ? `crop-${c.left}-${c.top}-${c.width}-${c.height}/` : '');
+
+/** Reads a crop back from the path of the URL: `[crop, file]`. */
+export function parseCrop(path: string): [Crop | undefined, string] {
+	const m = path.match(/^crop-(\d+)-(\d+)-(\d+)-(\d+)\/(.+)$/);
+	if (!m) return [undefined, path];
+	const [left, top, width, height] = m.slice(1, 5).map(Number);
+	return [{ left, top, width, height }, m[5]];
+}
+
+/** The URL of `file` (or part of it) at `width` pixels wide. */
+const sized = (file: string, width: number, crop?: Crop) =>
+	`/img/${width}/${cropPath(crop)}${file}.webp`;
 
 const sizes = new Map<string, Promise<{ width: number; height: number }>>();
 
 /** `file` is the path from the repository root, as in "docs/images/app.png". */
-export async function picture(file: string): Promise<Picture> {
+export async function picture(file: string, crop?: Crop): Promise<Picture> {
 	if (!servable(file))
 		throw new Error(`The website shows ${file}, which is not in the repository.`);
 	let size = sizes.get(file);
@@ -44,14 +64,18 @@ export async function picture(file: string): Promise<Picture> {
 			.then(({ width, height }) => ({ width, height }));
 		sizes.set(file, size);
 	}
-	const { width, height } = await size;
+	const whole = await size;
+	if (crop && (crop.left + crop.width > whole.width || crop.top + crop.height > whole.height)) {
+		throw new Error(`The website crops ${file} beyond its edges.`);
+	}
+	const { width, height } = crop ?? whole;
 	// No size wider than the picture itself: the largest one is the picture as it is.
 	const widths = [
 		...new Set([...WIDTHS.filter((w) => w < width), Math.min(width, WIDTHS.at(-1)!)]),
 	];
 	return {
-		src: sized(file, widths[Math.min(1, widths.length - 1)]),
-		srcset: widths.map((w) => `${sized(file, w)} ${w}w`).join(', '),
+		src: sized(file, widths[Math.min(1, widths.length - 1)], crop),
+		srcset: widths.map((w) => `${sized(file, w, crop)} ${w}w`).join(', '),
 		width,
 		height,
 	};

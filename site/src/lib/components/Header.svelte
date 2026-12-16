@@ -1,7 +1,7 @@
 <script lang="ts">
-	// The bar on top of every page, the app's title bar: the lockup, the site's places as the
-	// app's tabs, the search and the source. On a narrow screen the places, and the docs menu
-	// on the pages that have one, go in a menu.
+	// The bar on top of every page, laid out as roll-note.com's: the lockup, the site's places in
+	// the middle, the search, the source and the download on the right. On a narrow screen the
+	// places, and the docs menu on the pages that have one, go in a menu.
 	import { afterNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import { NAV, REPO_URL } from '#lib/docs-map.js';
@@ -11,43 +11,46 @@
 
 	let search: Search;
 	let menuOpen = $state(false);
+	let scrolled = $state(false);
 	const here = (href: string) => (page.url.pathname.startsWith(href) ? 'page' : undefined);
 
 	afterNavigate(() => (menuOpen = false));
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && (menuOpen = false)} />
+<svelte:window
+	onkeydown={(e) => e.key === 'Escape' && (menuOpen = false)}
+	onscroll={() => (scrolled = scrollY > 8)}
+/>
 
-<header class="bar">
+<header class="bar" class:scrolled>
 	<a href="/" class="brand" aria-label="Rollscan, home"><Brand /></a>
 
-	<nav class="tabs" aria-label="Site">
-		{#each NAV as l (l.href)}
+	<nav class="places" aria-label="Site">
+		{#each NAV.filter((l) => l.href !== '/download/') as l (l.href)}
 			<a href={l.href} aria-current={here(l.href)}>{l.label}</a>
 		{/each}
 	</nav>
 
 	<div class="end">
 		<button
-			class="search"
+			class="round"
 			type="button"
 			aria-label="Search the docs"
 			aria-keyshortcuts="Control+K /"
+			title="Search the docs (Ctrl K)"
 			onclick={() => search.open()}
 		>
 			<svg viewBox="0 0 24 24" aria-hidden="true">
 				<circle cx="11" cy="11" r="7"></circle>
 				<path d="m20 20-3.5-3.5"></path>
 			</svg>
-			<span class="search__text">Search the docs</span>
-			<kbd>Ctrl K</kbd>
 		</button>
-		<a class="source" href={REPO_URL} aria-label="Source code on Forgejo">
+		<a class="round source" href={REPO_URL} aria-label="Source code on Forgejo" title="Source code">
 			<ForgejoIcon />
-			<span>Source</span>
 		</a>
+		<a class="btn btn--primary btn--sm download" href="/download/">Download</a>
 		<button
-			class="menu-button"
+			class="round menu-button"
 			type="button"
 			aria-expanded={menuOpen}
 			aria-controls="menu"
@@ -57,7 +60,7 @@
 				{#if menuOpen}
 					<path d="M6 6l12 12M18 6 6 18"></path>
 				{:else}
-					<path d="M4 7h16M4 12h16M4 17h16"></path>
+					<path d="M4 8h16M4 16h16"></path>
 				{/if}
 			</svg>
 			<span class="sr-only">Menu</span>
@@ -97,118 +100,86 @@
 		position: sticky;
 		top: 0;
 		z-index: 20;
-		display: flex;
-		align-items: stretch;
+		display: grid;
+		grid-template-columns: 1fr auto 1fr;
+		align-items: center;
 		gap: var(--space-lg);
 		height: var(--nav-h);
-		padding: 0 var(--space-md);
-		border-bottom: 1px solid var(--color-rule-2);
+		padding: 0 var(--space-xl);
+		border-bottom: 1px solid transparent;
+		background: var(--color-page);
+		transition:
+			border-color var(--dur-mid) var(--ease-out),
+			background-color var(--dur-mid) var(--ease-out);
+	}
+	/* Once the page moves under it, the bar lets it show through, behind a hairline. */
+	.bar.scrolled {
+		border-bottom-color: var(--color-rule-2);
 		background: var(--color-bar);
+		backdrop-filter: blur(14px);
 	}
 	.brand {
 		display: flex;
 		align-items: center;
-		flex: none;
+		justify-self: start;
 		text-decoration: none;
 	}
-	/* The app's tabs ("Scan", "Convert"): the one you are on is underlined in blue. */
-	.tabs {
+	.places {
 		display: flex;
-		gap: var(--space-md);
+		gap: var(--space-xl);
 	}
-	.tabs a {
-		display: flex;
-		align-items: center;
+	.places a {
 		color: var(--color-muted);
-		font-size: var(--text-sm);
-		font-weight: 500;
+		font-size: var(--text-md);
 		text-decoration: none;
 		white-space: nowrap;
-		box-shadow: inset 0 -2px 0 transparent;
-		transition:
-			color var(--dur-short) var(--ease-out),
-			box-shadow var(--dur-short) var(--ease-out);
+		transition: color var(--dur-short) var(--ease-out);
 	}
-	.tabs a:hover {
+	.places a:hover,
+	.places a[aria-current='page'] {
 		color: var(--color-ink);
-	}
-	.tabs a[aria-current='page'] {
-		color: var(--color-ink);
-		box-shadow: inset 0 -2px 0 var(--color-accent);
 	}
 	.end {
 		display: flex;
 		align-items: center;
-		gap: var(--space-sm);
-		margin-inline-start: auto;
-	}
-	.search {
-		display: flex;
-		align-items: center;
+		justify-self: end;
 		gap: var(--space-2xs);
-		width: 15rem;
-		height: 2.25rem;
-		padding: 0 var(--space-2xs) 0 var(--space-xs);
-		border: 1px solid var(--color-rule-2);
-		border-radius: var(--radius-sm);
-		background: var(--color-paper-2);
-		color: var(--color-muted);
-		font: 400 var(--text-sm) / 1 var(--font-body);
-		cursor: pointer;
 	}
-	.search:hover {
-		border-color: var(--color-rule);
+	.round {
+		display: grid;
+		place-items: center;
+		width: var(--btn-h);
+		height: var(--btn-h);
+		border: 1px solid var(--color-rule-2);
+		border-radius: 50%;
+		background: transparent;
 		color: var(--color-ink-2);
+		cursor: pointer;
+		transition:
+			border-color var(--dur-short) var(--ease-out),
+			color var(--dur-short) var(--ease-out);
+	}
+	.round:hover {
+		border-color: var(--color-rule);
+		color: var(--color-ink);
+	}
+	.download {
+		margin-inline-start: var(--space-2xs);
 	}
 	svg {
 		width: 1.125rem;
 		height: 1.125rem;
-		flex: none;
 		fill: none;
 		stroke: currentColor;
 		stroke-width: 2;
 		stroke-linecap: round;
 	}
-	.search__text {
-		flex: 1;
-		text-align: start;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	kbd {
-		padding: 0.2rem 0.35rem;
-		border: 1px solid var(--color-rule-2);
-		border-radius: 4px;
-		font: 500 var(--text-ui-sm) / 1 var(--font-mono);
-		white-space: nowrap;
-	}
-	.source {
-		display: inline-flex;
-		align-items: center;
-		gap: var(--space-2xs);
-		min-height: var(--btn-h);
-		color: var(--color-muted);
-		font-size: var(--text-sm);
-		font-weight: 500;
-		text-decoration: none;
-	}
-	.source:hover {
-		color: var(--color-ink);
-	}
 	.menu-button {
 		display: none;
-		place-items: center;
-		width: var(--control-h);
-		height: var(--control-h);
-		border: 0;
-		border-radius: var(--radius-sm);
-		background: transparent;
-		color: var(--color-ink);
-		cursor: pointer;
 	}
 	.menu-button[aria-expanded='true'] {
-		background: var(--color-paper-3);
+		border-color: var(--color-rule);
+		color: var(--color-ink);
 	}
 
 	/* The menu on narrow screens: below the bar, the whole width, scrolled on its own. */
@@ -217,7 +188,7 @@
 		inset: var(--nav-h) 0 0;
 		z-index: 19;
 		overflow-y: auto;
-		padding: var(--space-sm) var(--space-md) var(--space-xl);
+		padding: var(--space-md) var(--space-md) var(--space-xl);
 		background: var(--color-page);
 	}
 	.menu ul {
@@ -226,12 +197,13 @@
 		list-style: none;
 	}
 	.menu__site {
-		padding-bottom: var(--space-sm);
+		padding-bottom: var(--space-md);
 		border-bottom: 1px solid var(--color-rule-2);
 	}
 	.menu__site a {
-		font-size: var(--text-lg);
+		font-size: var(--text-xl);
 		font-weight: 600;
+		letter-spacing: -0.02em;
 	}
 	.menu section {
 		margin-top: var(--space-md);
@@ -253,38 +225,29 @@
 		color: var(--color-link);
 	}
 
-	/* Below 64rem the search shrinks to its icon; below 48rem the places go in the menu. */
 	@media (width < 64rem) {
-		.search {
-			width: var(--control-h);
-			height: var(--control-h);
-			justify-content: center;
-			padding: 0;
-			border-color: transparent;
-			background: transparent;
-			color: var(--color-ink);
+		.bar {
+			padding: 0 var(--space-md);
 		}
-		.search__text,
-		kbd {
-			display: none;
+		.places {
+			gap: var(--space-md);
 		}
 	}
-	@media (width < 48rem) {
+	@media (width < 52rem) {
 		.bar {
-			padding: 0 var(--space-2xs) 0 var(--space-sm);
+			grid-template-columns: 1fr auto;
+			padding: 0 var(--space-sm);
 		}
-		.tabs,
-		.source {
+		.places,
+		.source,
+		.download {
 			display: none;
 		}
 		.menu-button {
 			display: grid;
 		}
-		.end {
-			gap: 0;
-		}
 	}
-	@media (width >= 48rem) {
+	@media (width >= 52rem) {
 		.menu {
 			display: none;
 		}
