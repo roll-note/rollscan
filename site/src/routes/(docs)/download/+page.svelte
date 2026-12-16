@@ -141,14 +141,22 @@
 	.or {
 		color: var(--color-muted);
 	}
+	/* One column that can shrink: a long command scrolls inside its block instead of
+	 * widening the column past the cell's padding. */
 	.action {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-xs);
 		align-content: start;
 		min-width: 0;
 	}
 	.action .btn {
 		width: 100%;
+	}
+	/* The one command wraps, so all of it shows in the narrow column. */
+	.action :global(pre.shiki) {
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
 	}
 	.system .links {
 		align-self: end;
