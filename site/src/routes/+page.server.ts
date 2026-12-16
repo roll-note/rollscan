@@ -70,7 +70,7 @@ export const load = async () => {
 		},
 		{
 			title: 'Wire it. No soldering.',
-			text: 'An Arduino Uno, a stepper, a servo and three buttons, joined with jumper wires. Then flash the Arduino.',
+			text: 'An Arduino Uno, a stepper and a servo, joined with jumper wires. Then flash the Arduino.',
 			links: [{ label: 'Wiring and flashing', href: '/docs/build-guide/#wire-the-electronics' }],
 		},
 		{
