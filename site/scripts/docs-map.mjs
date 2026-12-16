@@ -32,6 +32,7 @@ export const DOC_PAGES = [
 		group: 'Scanning',
 	},
 	{ source: 'docs/troubleshooting.md', slug: 'troubleshooting', group: 'Scanning' },
+	{ source: 'docs/command-line.md', slug: 'command-line', group: 'Under the hood' },
 	{ source: 'docs/how-it-works.md', slug: 'how-it-works', group: 'Under the hood' },
 	{
 		source: 'docs/frame-detection.md',
