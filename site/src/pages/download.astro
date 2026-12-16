@@ -59,7 +59,7 @@ const download = (label: string, file: Asset, primary = true) => ({
 });
 const fromSource = {
 	label: 'Build it from source',
-	href: '/docs/installation/#building-it-yourself',
+	href: '/docs/installing-in-depth/#building-it-yourself',
 	primary: false,
 };
 
@@ -164,14 +164,14 @@ const systems: System[] = [
 	</div>
 
 	<p class="measure">
-		<a href="/docs/build-guide/#5-flash-the-arduino">Flashing the Arduino</a> also needs arduino-cli
-		or the Arduino IDE.
+		<a href="/docs/build-guide/#flash-the-arduino">Flashing the Arduino</a> also needs the Arduino
+		IDE or arduino-cli.
 	</p>
 
 	<h2 id="source">From source</h2>
 	<p class="measure">
 		You need Rust and, on Linux, the libraries the window is drawn with:{' '}
-		<a href="/docs/installation/#building-it-yourself">building it yourself</a>.
+		<a href="/docs/installing-in-depth/#building-it-yourself">building it yourself</a>.
 	</p>
 	<Code
 		code={`git clone ${REPO_URL}.git

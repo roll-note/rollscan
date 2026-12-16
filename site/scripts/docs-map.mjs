@@ -12,39 +12,67 @@
 export const REPO_URL = 'https://forgejo.eliottbidault.fr/RollNote/rollscan';
 export const SITE_URL = 'https://scan.roll-note.com';
 
-export const GROUPS = ['Start here', 'Hardware', 'Scanning', 'Under the hood', 'Project'];
+export const GROUPS = ['Get started', 'Guides', 'In depth', 'Project'];
 
 /** @type {DocPage[]} */
 export const DOC_PAGES = [
-	{ source: 'docs/build-guide.md', slug: 'build-guide', group: 'Start here' },
-	{ source: 'docs/installation.md', slug: 'installation', group: 'Start here' },
-	{ source: 'docs/using-the-app.md', slug: 'using-the-app', group: 'Start here' },
+	{ source: 'docs/quick-start.md', slug: 'quick-start', group: 'Get started' },
+	{ source: 'docs/build-guide.md', slug: 'build-guide', group: 'Guides' },
+	{ source: 'docs/installation.md', slug: 'installation', group: 'Guides' },
+	{ source: 'docs/using-the-app.md', slug: 'using-the-app', group: 'Guides' },
+	{ source: 'docs/negative-conversion.md', slug: 'negative-conversion', group: 'Guides' },
+	{
+		source: 'docs/troubleshooting.md',
+		slug: 'troubleshooting',
+		label: 'Fix a problem',
+		group: 'Guides',
+	},
 	{
 		source: 'hardware/README.md',
 		slug: 'printed-parts',
 		title: 'Printed parts',
-		group: 'Hardware',
+		label: 'Print the parts',
+		group: 'Guides',
 	},
 	{
-		source: 'docs/negative-conversion.md',
-		slug: 'negative-conversion',
-		label: 'Negative to positive',
-		group: 'Scanning',
+		source: 'docs/scanner-in-depth.md',
+		slug: 'scanner-in-depth',
+		label: 'The scanner',
+		group: 'In depth',
 	},
-	{ source: 'docs/troubleshooting.md', slug: 'troubleshooting', group: 'Scanning' },
-	{ source: 'docs/how-it-works.md', slug: 'how-it-works', group: 'Under the hood' },
+	{ source: 'docs/app-in-depth.md', slug: 'app-in-depth', label: 'The app', group: 'In depth' },
+	{
+		source: 'docs/installing-in-depth.md',
+		slug: 'installing-in-depth',
+		label: 'Installing',
+		group: 'In depth',
+	},
+	{
+		source: 'docs/how-it-works.md',
+		slug: 'how-it-works',
+		label: 'How scanning works',
+		group: 'In depth',
+	},
+	{ source: 'docs/how-convert-works.md', slug: 'how-convert-works', group: 'In depth' },
 	{
 		source: 'docs/frame-detection.md',
 		slug: 'frame-detection',
 		label: 'Frame detection',
-		group: 'Under the hood',
+		group: 'In depth',
 	},
-	{ source: 'CONTRIBUTING.md', slug: 'contributing', title: 'Contributing', group: 'Project' },
+	{ source: 'docs/command-line.md', slug: 'command-line', group: 'In depth' },
+	{
+		source: 'CONTRIBUTING.md',
+		slug: 'contributing',
+		title: 'Contributing',
+		label: 'Contribute',
+		group: 'Project',
+	},
 ];
 
 /** Pages of the site that are not Markdown from the repository, by sidebar group. */
 export const SITE_PAGES = [
-	{ label: 'Parts in 3D', link: '/hardware/', group: 'Hardware' },
+	{ label: 'Parts in 3D', link: '/hardware/', group: 'Guides' },
 	{ label: 'Download', link: '/download/', group: 'Project' },
 	{ label: 'Changelog', link: '/changelog/', group: 'Project' },
 	{ label: 'Status and roadmap', link: '/status/', group: 'Project' },

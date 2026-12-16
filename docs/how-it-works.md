@@ -21,6 +21,12 @@ The Arduino speaks a tiny serial protocol (9600 baud), answering each command wi
 | `F<steps>` | Set how far the FRAME button advances |
 | `+` / `-` | Nudge the film about 0.5 mm |
 
+To try it by hand, close the app and open a serial monitor at 9600 baud
+(`arduino-cli monitor -p /dev/ttyACM0 -c baudrate=9600`, or the Arduino IDE's). Wait two
+seconds (opening the port restarts the Arduino), then type `+` and Enter: the frame lifts,
+the film moves about 0.5 mm, the frame drops, and the Arduino answers `OK`. `M1630`
+advances one 35mm frame. Close the monitor afterwards: the app needs the port.
+
 With **Turn the motor the other way** (`--reverse-motor`), the computer turns the sign of
 every `M` round before sending it, and everything else stays in the film's own steps:
 forwards is still forwards, and the last motion of a move still forwards. A calibration
@@ -69,8 +75,13 @@ base stops and asks before guessing.
 
 ## Centering
 
-[`calibrate`](build-guide.md#9-calibrate) measures how many pixels the picture moves per
+[Calibration](using-the-app.md#calibrate) measures how many pixels the picture moves per
 motor step. An offset of +40 px then becomes a correction of `-40 / px_per_step` steps.
+
+To measure it, it looks at the film (through the live view if there is one, no picture
+taken) while moving it 200 steps, 600 more, then 200 back. The forward moves give the
+scale and the loss at the start of each move; the move back, the play on turning round.
+It then brings the film back near where it was.
 
 Calibration also measures the play in the 28BYJ-48's gearbox and between sprocket teeth
 and perforations:
