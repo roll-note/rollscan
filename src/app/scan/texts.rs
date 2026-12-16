@@ -1,5 +1,6 @@
 //! What the Scan side says: each text worked out from the session's snapshot, the same
 //! words as the page had.
+use crate::detect::Polarity;
 use crate::rollnote::{Cause, Shoot, free_frames, numbers_text};
 use crate::session::{CANT_REACH, State};
 
@@ -142,40 +143,77 @@ pub fn calibration_info(snap: &Snapshot) -> CalibrationInfo {
     }
 }
 
-/// The list over Start scan: what is ready, what is still to do.
-pub fn ready_items(snap: &Snapshot, cal: &CalibrationInfo) -> Vec<(bool, String)> {
-    let camera = snap.camera.is_some();
-    let scanner = snap.arduino.is_some();
+/// What a line of the checklist offers to do about itself, as a button beside it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fix {
+    Refresh,
+    Calibrate,
+}
+
+/// A line of the checklist over Start scan.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ready {
+    pub ok: bool,
+    pub text: String,
+    pub fix: Option<Fix>,
+}
+
+/// The list over Start scan: what is ready, what is still to do, and how.
+pub fn ready_items(snap: &Snapshot, cal: &CalibrationInfo) -> Vec<Ready> {
+    let device = |on: bool, connected: &str, missing: &str| Ready {
+        ok: on,
+        text: if on { connected } else { missing }.into(),
+        fix: (!on).then_some(Fix::Refresh),
+    };
     let mut items = vec![
-        (
-            camera,
-            if camera {
-                "Camera connected"
-            } else {
-                "Connect the camera, then Refresh"
-            }
-            .into(),
+        device(
+            snap.camera.is_some(),
+            "Camera connected",
+            "Connect the camera in tethered USB mode",
         ),
-        (
-            scanner,
-            if scanner {
-                "Scanner connected"
-            } else {
-                "Connect the scanner, then Refresh"
-            }
-            .into(),
+        device(
+            snap.arduino.is_some(),
+            "Scanner connected",
+            "Connect the scanner",
         ),
-        (
-            cal.ok,
-            if cal.ok {
-                cal.text.clone()
-            } else {
-                format!("{}. Open Setup.", cal.text)
-            },
-        ),
+        Ready {
+            ok: cal.ok,
+            text: cal.text.clone(),
+            fix: (!cal.ok).then_some(Fix::Calibrate),
+        },
     ];
-    items.extend(rollnote_line(snap));
+    items.extend(rollnote_line(snap).map(|(ok, text)| Ready {
+        ok,
+        text,
+        fix: None,
+    }));
     items
+}
+
+/// What a folded group of the left panel says beside its title: what it holds.
+pub fn film_summary(snap: &Snapshot) -> String {
+    let s = &snap.settings;
+    let kind = match s.polarity {
+        Polarity::Negative => "negative",
+        Polarity::Positive => "slide",
+    };
+    format!("{}, {kind}", format_name(&s.format()))
+}
+
+pub fn roll_summary(snap: &Snapshot) -> String {
+    let s = &snap.settings;
+    format!("{}, {} frame{}", s.name, s.frames, plural(s.frames))
+}
+
+pub fn rollnote_summary(snap: &Snapshot) -> String {
+    let s = &snap.settings;
+    if snap.rollnote.key.is_none() {
+        "No key".into()
+    } else if s.sends_now().is_some() {
+        s.rollnote_shoot_name.clone()
+    } else {
+        "Not sending".into()
+    }
 }
 
 /// The checklist's RollNote line: what the scan's pictures will do to the shoot picked,
@@ -641,11 +679,18 @@ mod tests {
             calibration_info(&unsaid).text,
             "Calibrated on 3 Nov, film base measured"
         );
-        let none = snap(json!({ "calibration": null }));
+        let none = snap(json!({ "calibration": null, "camera": null }));
+        let ready = ready_items(&none, &calibration_info(&none));
         assert_eq!(
-            ready_items(&none, &calibration_info(&none))[2],
-            (false, "Not calibrated yet. Open Setup.".to_string())
+            ready[2],
+            Ready {
+                ok: false,
+                text: "Not calibrated yet".into(),
+                fix: Some(Fix::Calibrate)
+            }
         );
+        assert_eq!(ready[0].fix, Some(Fix::Refresh));
+        assert_eq!(ready[1].fix, None);
     }
 
     /// What a snapshot holds while sending to Paris, a shoot of `count` frames, those in
@@ -690,7 +735,11 @@ mod tests {
         let snap = snap(paris(36, &[]));
         assert_eq!(
             ready_items(&snap, &calibration_info(&snap))[3],
-            (true, "RollNote: sent to Paris, frames 1 to 36".to_string())
+            Ready {
+                ok: true,
+                text: "RollNote: sent to Paris, frames 1 to 36".into(),
+                fix: None
+            }
         );
     }
 

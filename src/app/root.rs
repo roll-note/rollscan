@@ -100,6 +100,12 @@ impl Rollscan {
                 window,
                 |this, _, event: &ScanEvent, window, cx| match event {
                     ScanEvent::OpenConvert => this.show(Mode::Convert, window, cx),
+                    ScanEvent::OpenFrame(path) => {
+                        this.show(Mode::Convert, window, cx);
+                        let path = path.clone();
+                        this.convert
+                            .update(cx, |convert, cx| convert.show_file(path, window, cx));
+                    }
                 },
             ),
             cx.subscribe_in(
@@ -364,9 +370,10 @@ impl Rollscan {
             cx,
         )
         .child(
-            div().w(px(160.)).child(
+            div().w(px(150.)).child(
                 Select::new(&self.port)
                     .small()
+                    .appearance(false)
                     .placeholder(placeholder)
                     .disabled(snap.ports.is_empty() || !snap.idle()),
             ),
@@ -379,18 +386,15 @@ fn chip(id: &'static str, icon: IconName, name: &'static str, on: bool, cx: &App
     let theme = cx.theme();
     h_flex()
         .id(id)
-        .gap_3()
-        .px_4()
-        .h(px(32.))
-        .rounded(theme.radius)
-        .border_1()
-        .border_color(theme.border)
+        .gap_2()
+        .px_3()
+        .h_full()
         .text_sm()
-        .child(Icon::new(icon).small().text_color(if on {
-            theme.success
-        } else {
-            theme.muted_foreground
-        }))
+        .child(
+            Icon::new(icon)
+                .small()
+                .text_color(if on { theme.success } else { theme.warning }),
+        )
         .child(
             div()
                 .font_weight(FontWeight::MEDIUM)
@@ -405,19 +409,47 @@ impl Focusable for Rollscan {
 }
 
 impl Render for Rollscan {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // photo editors set their panels small: every rem-sized text and space follows
+        window.set_rem_size(cx.theme().font_size);
         let theme = cx.theme();
         let idle = self.status.read(cx).snap().idle();
         let mode = self.mode;
+        // the window's identity and its two sides at the left, as a photo editor's
+        // modules; the devices and the app's own buttons at the right
+        let devices = h_flex()
+            .h(px(32.))
+            .rounded(theme.radius)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.background)
+            .child(self.camera_chip(cx))
+            .child(div().w(px(1.)).h(px(18.)).bg(theme.border))
+            .child(self.scanner_chip(cx))
+            .child(div().w(px(1.)).h(px(18.)).bg(theme.border))
+            .child(
+                Button::new("refresh")
+                    .ghost()
+                    .small()
+                    .mx_0p5()
+                    .icon(IconName::RefreshCw)
+                    .label("Refresh")
+                    .disabled(!idle)
+                    .tip("Look for the camera and the scanner again (R)")
+                    .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
+            );
         let bar = h_flex()
+            .h(px(52.))
+            .flex_none()
             .gap_4()
             .px_4()
-            .py_3()
+            .bg(theme.title_bar)
             .border_b_1()
-            .border_color(theme.border)
+            .border_color(theme.title_bar_border)
             .child(
                 h_flex()
-                    .gap_3()
+                    .gap_2p5()
+                    .pr_2()
                     .child(
                         img(ImageSource::Image(std::sync::Arc::new(Image::from_bytes(
                             ImageFormat::Png,
@@ -433,7 +465,7 @@ impl Render for Rollscan {
             )
             .child(
                 TabBar::new("mode")
-                    .segmented()
+                    .underline()
                     .selected_index(match mode {
                         Mode::Scan => 0,
                         Mode::Convert => 1,
@@ -449,19 +481,8 @@ impl Render for Rollscan {
                         this.show(mode, window, cx);
                     })),
             )
-            .child(self.camera_chip(cx))
-            .child(self.scanner_chip(cx))
-            .child(
-                Button::new("refresh")
-                    .ghost()
-                    .small()
-                    .icon(IconName::RefreshCw)
-                    .label("Refresh")
-                    .disabled(!idle)
-                    .tip("Look for the camera and the scanner again (R)")
-                    .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
-            )
             .child(div().flex_1())
+            .child(devices)
             .when_some(self.newer.clone(), |bar, newer| {
                 bar.child(
                     Button::new("new-version")

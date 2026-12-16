@@ -1,7 +1,7 @@
 //! What Convert holds, without the window: the negatives, what is drawn on them (the film's
 //! base, the frame, greys), what is set on each one, and what follows from it: the recipe
 //! each is converted with, what the strip and the panel say, the selection, the copy of
-//! one negative's settings to others.
+//! one negative's settings to others, and a look pasted or a preset put on them.
 use std::collections::{HashMap, HashSet};
 
 use super::curves::{Channel, is_straight};
@@ -171,6 +171,24 @@ impl Slider {
             }
         }
     }
+
+    /// As kept between runs, in a preset.
+    pub fn key(self) -> &'static str {
+        match self {
+            Slider::Black => "black",
+            Slider::White => "white",
+            Slider::Exposure => "exposure",
+            Slider::Contrast => "contrast",
+            Slider::Brightness => "brightness",
+            Slider::Warmth => "warmth",
+            Slider::Tint => "tint",
+            Slider::ShadowWarmth => "shadow-warmth",
+            Slider::ShadowTint => "shadow-tint",
+            Slider::HighlightWarmth => "highlight-warmth",
+            Slider::HighlightTint => "highlight-tint",
+            Slider::Saturation => "saturation",
+        }
+    }
 }
 
 /// What is changed on a negative's positive: the sliders from -100 to 100, black and
@@ -225,6 +243,31 @@ impl Adjusted {
     /// How many curves are changed.
     pub fn curves_changed(&self) -> usize {
         self.curves.iter().filter(|c| !c.is_empty()).count()
+    }
+
+    /// The parts of `from` among `parts` that are tone, colour or curves put on this one:
+    /// they replace these, "none" included. The rotation and the frame are not kept here.
+    pub fn take_parts(&mut self, from: &Adjusted, parts: &[CopyPart]) {
+        for &part in parts {
+            match part {
+                CopyPart::Tone => {
+                    for s in Slider::TONE {
+                        self.set(s, from.get(s));
+                    }
+                    // colours of the negative: the same black and white on the same film
+                    self.black_point = from.black_point;
+                    self.white_point = from.white_point;
+                }
+                CopyPart::Colour => {
+                    self.black_and_white = from.black_and_white;
+                    for s in Slider::COLOUR {
+                        self.set(s, from.get(s));
+                    }
+                }
+                CopyPart::Curves => self.curves = from.curves.clone(),
+                CopyPart::Turn | CopyPart::Frame => {}
+            }
+        }
     }
 
     /// As the conversion counts them, from -1 to 1.
@@ -287,6 +330,10 @@ impl CopyPart {
         CopyPart::Curves,
         CopyPart::Turn,
     ];
+
+    /// What a paste and a preset set: what a negative looks like, not how it is turned or
+    /// framed.
+    pub const LOOK: [CopyPart; 3] = [CopyPart::Tone, CopyPart::Colour, CopyPart::Curves];
 
     /// Beside its box.
     pub fn label(self) -> &'static str {
@@ -904,23 +951,10 @@ impl Room {
         let mine = self.adjusted(from);
         for &id in to {
             let mut theirs = self.adjusted(id);
+            theirs.take_parts(&mine, parts);
             for &part in parts {
                 match part {
-                    CopyPart::Tone => {
-                        for s in Slider::TONE {
-                            theirs.set(s, mine.get(s));
-                        }
-                        // colours of the negative: the same black and white on the same film
-                        theirs.black_point = mine.black_point;
-                        theirs.white_point = mine.white_point;
-                    }
-                    CopyPart::Colour => {
-                        theirs.black_and_white = mine.black_and_white;
-                        for s in Slider::COLOUR {
-                            theirs.set(s, mine.get(s));
-                        }
-                    }
-                    CopyPart::Curves => theirs.curves = mine.curves.clone(),
+                    CopyPart::Tone | CopyPart::Colour | CopyPart::Curves => {}
                     CopyPart::Turn => match self.turns_of(from) {
                         0 => {
                             self.turns.remove(&id);
@@ -953,6 +987,39 @@ impl Room {
             self.name_of(Some(from)).unwrap_or("this negative"),
             plural(to.len(), "negative")
         )
+    }
+
+    /// What the buttons under the panel, a paste and a preset act on: the negatives
+    /// selected, or the one shown.
+    pub fn chosen(&self) -> Vec<u64> {
+        let picked = self.picked_ids();
+        if picked.is_empty() {
+            self.current.into_iter().collect()
+        } else {
+            picked
+        }
+    }
+
+    /// The tone, colour and curves copied put on `to`: they replace theirs, "none"
+    /// included, as Copy settings does.
+    pub fn paste(&mut self, copied: &Adjusted, to: &[u64]) {
+        for &id in to {
+            let mut theirs = self.adjusted(id);
+            theirs.take_parts(copied, &CopyPart::LOOK);
+            self.set_adjusted(id, theirs);
+        }
+    }
+
+    /// A preset's look put on `to`: its tone, colour and curves replace theirs, but the
+    /// black and white points picked on each stay, being colours of that film.
+    pub fn put_look(&mut self, look: &Adjusted, to: &[u64]) {
+        for &id in to {
+            let mut theirs = self.adjusted(id);
+            let points = (theirs.black_point, theirs.white_point);
+            theirs.take_parts(look, &CopyPart::LOOK);
+            (theirs.black_point, theirs.white_point) = points;
+            self.set_adjusted(id, theirs);
+        }
     }
 }
 
@@ -1184,5 +1251,52 @@ mod tests {
         assert_eq!(room.layers.as_ref().unwrap().rgb, [2.0, 1.0, 1.2]);
         room.layers_typed(" ", "", None);
         assert!(room.layers.is_none());
+    }
+
+    #[test]
+    fn a_paste_puts_the_look_on_the_negatives_selected_or_the_one_shown() {
+        let mut room = room(3);
+        assert_eq!(room.chosen(), [1]);
+        room.selected.extend([3, 2]);
+        assert_eq!(room.chosen(), [2, 3], "in the strip's order");
+        let mut copied = Adjusted::default();
+        copied.set(Slider::Contrast, 30);
+        copied.black_point = Some([0.5, 0.3, 0.2]);
+        copied.set_curve(Channel::Red, vec![[0.0, 0.0], [0.5, 0.6], [1.0, 1.0]]);
+        let mut theirs = Adjusted::default();
+        theirs.set(Slider::Warmth, 40);
+        room.set_adjusted(2, theirs);
+        room.turn(2, 1);
+        room.paste(&copied, &room.chosen());
+        let pasted = room.adjusted(2);
+        assert_eq!(pasted.get(Slider::Contrast), 30);
+        assert_eq!(pasted.get(Slider::Warmth), 0, "replaced by none");
+        assert_eq!(pasted.black_point, Some([0.5, 0.3, 0.2]));
+        assert_eq!(pasted.curve(Channel::Red).len(), 3);
+        assert_eq!(room.turns_of(2), 1, "the rotation is not pasted");
+        assert_eq!(room.adjusted(3), pasted);
+        assert!(room.adjusted(1).is_empty());
+    }
+
+    #[test]
+    fn a_look_keeps_the_points_picked_on_each_negative() {
+        let mut room = room(1);
+        let mine = Adjusted {
+            white_point: Some([0.9, 0.8, 0.7]),
+            ..Adjusted::default()
+        };
+        room.set_adjusted(1, mine);
+        let mut look = Adjusted::default();
+        look.set(Slider::Saturation, -100);
+        look.black_and_white = true;
+        room.put_look(&look, &[1]);
+        let now = room.adjusted(1);
+        assert_eq!(now.white_point, Some([0.9, 0.8, 0.7]));
+        assert_eq!(now.get(Slider::Saturation), -100);
+        assert!(now.black_and_white);
+        // a look of nothing leaves the points alone, and nothing else
+        room.put_look(&Adjusted::default(), &[1]);
+        assert_eq!(room.adjusted(1).points_picked(), 1);
+        assert_eq!(room.adjusted(1).changed(&Slider::ALL), 0);
     }
 }

@@ -1,8 +1,76 @@
-//! The histogram of the frame of the positive shown, with how much of it is clipped.
+//! The histogram of the frame of the positive shown, with how much of it is clipped, and
+//! the clipped pixels themselves, to paint over the picture.
 use gpui_kit::*;
 
-use super::geometry::Area;
+use super::geometry::{Area, turned};
+use crate::app::pixels::Picture;
 use crate::operations::Rgb;
+
+/// The share of the frame clipped at one end above which its mark over the histogram
+/// lights up: the black and the white points clip a little by design.
+pub const LIT: f32 = 0.01;
+
+/// The clipped highlights, painted red over the picture, and the shadows, blue: the
+/// histogram's red and blue.
+const HIGHLIGHTS: [u8; 3] = [0xff, 0x45, 0x3a];
+const SHADOWS: [u8; 3] = [0x0a, 0x84, 0xff];
+
+/// The end of the range a pixel is clipped at: a channel at 255, or else one at 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clipped {
+    Shadows,
+    Highlights,
+}
+
+pub fn clipped(p: [u8; 3]) -> Option<Clipped> {
+    if p.contains(&255) {
+        Some(Clipped::Highlights)
+    } else if p.contains(&0) {
+        Some(Clipped::Shadows)
+    } else {
+        None
+    }
+}
+
+/// The pixels of `picture` that are clipped, red and blue, the others see-through: turned
+/// as the picture is shown, to be painted over it in the same place.
+pub fn overlay(picture: &Rgb, turns: u8) -> Picture {
+    let marks = Rgb {
+        w: picture.w,
+        h: picture.h,
+        px: picture
+            .px
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .flat_map(|&p| match clipped(p) {
+                Some(Clipped::Highlights) => HIGHLIGHTS,
+                Some(Clipped::Shadows) => SHADOWS,
+                None => [0; 3],
+            })
+            .collect(),
+    };
+    let marks = if turns.is_multiple_of(4) {
+        marks
+    } else {
+        turned(&marks, None, turns, 1.0)
+    };
+    // black is no mark: neither colour is black
+    let bgra = marks
+        .px
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b]| {
+            if [r, g, b] == [0; 3] {
+                [0; 4]
+            } else {
+                [b, g, r, 255]
+            }
+        })
+        .collect();
+    Picture::from_bgra(marks.w as u32, marks.h as u32, bgra)
+}
 
 /// The longest side the frame is counted at: enough to see its shape.
 const SIDE: f32 = 512.0;
@@ -106,7 +174,7 @@ pub fn paint(bounds: Bounds<Pixels>, histogram: &Histogram, window: &mut Window)
 
 #[cfg(test)]
 mod tests {
-    use super::{Histogram, share};
+    use super::{Clipped, Histogram, clipped, overlay, share};
     use crate::operations::Rgb;
 
     #[test]
@@ -163,5 +231,33 @@ mod tests {
             );
             assert_eq!(counted.black, 0.25);
         }
+    }
+
+    #[test]
+    fn a_pixel_is_clipped_when_a_channel_is_at_an_end_of_the_range() {
+        assert_eq!(clipped([255, 120, 30]), Some(Clipped::Highlights));
+        assert_eq!(clipped([0, 120, 30]), Some(Clipped::Shadows));
+        assert_eq!(
+            clipped([0, 255, 30]),
+            Some(Clipped::Highlights),
+            "white is said first"
+        );
+        assert_eq!(clipped([1, 254, 128]), None);
+    }
+
+    #[test]
+    fn the_clipping_is_painted_red_and_blue_and_turned_as_the_picture() {
+        // white, mid-grey, black, left to right; turned a quarter right: top to bottom
+        let picture = Rgb {
+            w: 3,
+            h: 1,
+            px: vec![255, 255, 255, 128, 128, 128, 0, 0, 0],
+        };
+        let shown = overlay(&picture, 1);
+        assert_eq!((shown.w, shown.h), (1, 3));
+        assert_eq!(
+            shown.image.as_bytes(0).unwrap(),
+            [0x3a, 0x45, 0xff, 255, 0, 0, 0, 0, 0xff, 0x84, 0x0a, 255]
+        );
     }
 }

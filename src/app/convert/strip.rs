@@ -14,11 +14,27 @@ use super::room::plural;
 use crate::app::tips::Tip as _;
 use crate::darkroom::Added;
 
-const TILE_W: f32 = 132.;
-const THUMB_H: f32 = 88.;
+/// What the strip takes besides its pictures: its title line, its padding, and each
+/// picture's frame, checkbox and name.
+const STRIP_CHROME: f32 = 100.;
+/// A picture's width over its height, a negative's with a little room.
+const THUMB_RATIO: f32 = 1.5;
+
+/// How big a picture of the strip is, for the strip's height: its height, and its tile's
+/// width.
+fn tile_size(height: f32) -> (f32, f32) {
+    let thumb_h = (height - STRIP_CHROME).max(24.);
+    (thumb_h, thumb_h * THUMB_RATIO + 16.)
+}
 
 impl ConvertView {
-    pub(super) fn render_strip(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// The strip, `height` high: its pictures as big as it allows.
+    pub(super) fn render_strip(
+        &self,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (thumb_h, tile_w) = tile_size(height);
         let theme = cx.theme().colors;
         let radius = cx.theme().radius;
         let room = &self.room;
@@ -80,17 +96,17 @@ impl ConvertView {
             // as tall as the negatives beside it, the strip's row stretching it; alone, a
             // small picture's height
             .h_auto()
-            .min_h(px(THUMB_H))
+            .min_h(px(thumb_h))
             .tip("Add RAW files, or drop them anywhere on the window. The files themselves are never changed.")
             .on_click(cx.listener(|this, _, window, cx| this.pick_files(window, cx)));
         let tiles = room
             .negatives
             .iter()
-            .map(|n| self.render_tile(n, cx).into_any_element())
+            .map(|n| self.render_tile(n, height, cx).into_any_element())
             .chain(room.loading.iter().enumerate().map(|(i, name)| {
                 v_flex()
                     .id(("loading", i))
-                    .w(px(TILE_W))
+                    .w(px(tile_w))
                     .flex_none()
                     .gap_1p5()
                     // a negative's frame, so the pictures line up
@@ -99,7 +115,7 @@ impl ConvertView {
                     .border_color(transparent_black())
                     .child(
                         h_flex()
-                            .h(px(THUMB_H))
+                            .h(px(thumb_h))
                             .justify_center()
                             .rounded(radius)
                             .bg(theme.muted)
@@ -115,13 +131,15 @@ impl ConvertView {
                     .into_any_element()
             }));
         v_flex()
-            .flex_none()
+            .size_full()
             .border_t_1()
             .border_color(theme.border)
             .child(head)
             .child(
                 h_flex()
                     .id("negatives")
+                    .flex_1()
+                    .min_h_0()
                     .items_stretch()
                     .gap_3()
                     .px_4()
@@ -133,7 +151,13 @@ impl ConvertView {
             )
     }
 
-    fn render_tile(&self, n: &Added, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn render_tile(
+        &self,
+        n: &Added,
+        height: f32,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let (thumb_h, tile_w) = tile_size(height);
         let theme = cx.theme().colors;
         let radius = cx.theme().radius;
         let room = &self.room;
@@ -155,7 +179,7 @@ impl ConvertView {
         let picture = h_flex()
             .id(("pick", id))
             .relative()
-            .h(px(THUMB_H))
+            .h(px(thumb_h))
             .w_full()
             .justify_center()
             .rounded(radius)
@@ -193,7 +217,7 @@ impl ConvertView {
         v_flex()
             .id(("tile", id))
             .relative()
-            .w(px(TILE_W))
+            .w(px(tile_w))
             .flex_none()
             .gap_1p5()
             .p_1p5()

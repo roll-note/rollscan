@@ -210,10 +210,24 @@ struct Shown {
     progress: Option<(u32, u32)>, // frames saved, frames asked for
     /// The RAW files the latest scan of negatives saved, until the Convert tab takes them.
     scanned: Vec<PathBuf>,
+    /// The frames the latest scan saved, in order, for the window's filmstrip.
+    saved: Vec<Saved>,
     jpeg: Option<Arc<Vec<u8>>>,
     image_version: u64,
     pause: Option<Pause>,
 }
+
+/// A frame a scan saved: its number, its files, and a small picture of it.
+#[derive(Clone, Debug)]
+pub struct Saved {
+    pub n: u32,
+    pub files: Vec<PathBuf>,
+    /// A JPEG about `THUMB_WIDTH` wide, of what the scanner last looked at for it.
+    pub thumb: Option<Arc<Vec<u8>>>,
+}
+
+/// How wide the filmstrip's pictures are made.
+const THUMB_WIDTH: usize = 320;
 
 /// How often a wait for a live frame looks at whether the live view is still running.
 const LIVE_STATE_CHECK: Duration = Duration::from_millis(100);
@@ -337,6 +351,7 @@ impl Session {
                 ports: Vec::new(),
                 progress: None,
                 scanned: Vec::new(),
+                saved: Vec::new(),
                 jpeg: None,
                 image_version: 0,
                 pause: None,
@@ -647,6 +662,11 @@ impl Session {
         std::mem::take(&mut lock(&self.status).scanned)
     }
 
+    /// The frames the latest scan saved, in order: kept until the next scan starts.
+    pub fn saved(&self) -> Vec<Saved> {
+        lock(&self.status).saved.clone()
+    }
+
     /// The live view's newest frame after number `seq`, with what is found in it, waiting
     /// up to `timeout` for one. No frame when none came, or the live view isn't running:
     /// the state says which. Refused when the camera has no live view.
@@ -750,6 +770,7 @@ impl Session {
             let mut status = lock(&self.status);
             status.progress = Some((0, frames));
             status.scanned.clear();
+            status.saved.clear();
         }
         self.set_state(op.running(), "");
         let session = self.clone();
@@ -1252,6 +1273,10 @@ impl ScanEvents for ScanReport<'_> {
     }
 
     fn on_frame(&mut self, n: u32, files: &[PathBuf], result: &CenterResult) {
+        // made before the lock: the window reads the status meanwhile
+        let thumb = operations::thumbnail(&result.image, THUMB_WIDTH)
+            .ok()
+            .map(Arc::new);
         let of = {
             let mut status = lock(&self.session.status);
             status.progress = status.progress.map(|(saved, of)| (saved + 1, of));
@@ -1259,6 +1284,11 @@ impl ScanEvents for ScanReport<'_> {
                 let raws = files.iter().filter(|f| !has_extension(f, &["jpg", "jpeg"]));
                 status.scanned.extend(raws.cloned());
             }
+            status.saved.push(Saved {
+                n,
+                files: files.to_vec(),
+                thumb,
+            });
             status.progress.map(|(_, of)| of)
         };
         if let Some(rollnote) = &self.rollnote {
@@ -2539,6 +2569,22 @@ pub(crate) mod tests {
         assert_eq!(names, ["roll_01.RAF", "roll_02.RAF", "roll_03.RAF"]);
         assert_eq!(s.snapshot()["scanned_negatives"], 0);
         assert!(s.take_scanned().is_empty());
+    }
+
+    #[test]
+    fn the_frames_a_scan_saved_stay_listed_with_their_pictures_until_the_next_scan() {
+        let rig = strip_of(3, &[]);
+        let s = scan_session(&rig, 3);
+        s.start("scan").unwrap();
+        wait_for(&s, State::Idle);
+        let _ = s.take_scanned(); // Convert taking the files leaves the strip as it is
+        let saved = s.saved();
+        assert_eq!(saved.iter().map(|f| f.n).collect::<Vec<_>>(), [1, 2, 3]);
+        assert!(saved.iter().all(|f| f.thumb.is_some()));
+        assert!(saved[0].files.iter().any(|f| f.ends_with("roll_01.RAF")));
+        s.start("scan").unwrap();
+        assert!(s.saved().is_empty());
+        wait_for(&s, State::Idle);
     }
 
     /// A scan whose camera saves JPEGs, of a session sending to the shoot `s` ("Paris")

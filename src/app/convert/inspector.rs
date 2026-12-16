@@ -2,7 +2,7 @@
 //! conversion found, its adjustments and curves), and what serves every negative (what is
 //! drawn, the colour layers, the clipping, where the files go).
 use gpui_kit::assets::IconName;
-use gpui_kit::base::{Selectable as _, SelectableText};
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::accordion::Accordion;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -19,8 +19,9 @@ use super::picture::key_square;
 use super::room::{Pick, Slider};
 use super::{
     AdjustWidgets, CONTEXT, ConvertSelected, ConvertView, Kind, PickBlack, PickWhite, SaveShown,
-    Tab, ToggleConverted, adjusted_of,
+    ShowClipping, Tab, ToggleConverted, adjusted_of,
 };
+use crate::app::theme::Picked as _;
 use crate::app::tips::Tip as _;
 
 /// The side of the curves' square.
@@ -58,7 +59,6 @@ impl ConvertView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let theme = cx.theme().colors;
         let tabs = TabBar::new("cv-tabs")
             .underline()
             .selected_index(if self.tab == Tab::This { 0 } else { 1 })
@@ -78,12 +78,9 @@ impl ConvertView {
             Tab::This => self.render_this(cx).into_any_element(),
             Tab::Roll => self.render_roll(cx).into_any_element(),
         };
+        // the panel it sits in sets its width, and its edge is the line dragged
         v_flex()
-            .w(px(360.))
-            .flex_none()
-            .h_full()
-            .border_l_1()
-            .border_color(theme.border)
+            .size_full()
             .child(div().key_context("Tabs").px_3().pt_3().child(tabs))
             .child(
                 div()
@@ -167,7 +164,7 @@ impl ConvertView {
                             .icon(IconName::Copy)
                             .accessibility_label("Copy settings to others")
                             .disabled(room.current.is_none() || !others || busy)
-                            .tip("Copy settings of the negative shown to others: you choose what (tone, colour, curves, rotation, frame) and to which")
+                            .tip("Copy settings of the negative shown to others: you choose what (tone, colour, curves, rotation, frame) and to which. Ctrl + C and Ctrl + V copy and paste the tone, colour and curves.")
                             .on_click(cx.listener(|this, _, window, cx| this.open_copy(window, cx))),
                     )
                     .child(save.on_click(cx.listener(|this, _, window, cx| {
@@ -203,10 +200,32 @@ impl ConvertView {
         body: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> Div {
+        let theme = cx.theme().colors;
+        let note = (!note.is_empty()).then(|| {
+            div()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(note)
+                .into_any_element()
+        });
+        self.fold_with(name, title, title_tip, note, body, cx)
+    }
+
+    /// A group that folds, with something after its title: what it holds, or a button.
+    pub(super) fn fold_with(
+        &self,
+        name: &'static str,
+        title: &'static str,
+        title_tip: &'static str,
+        after: Option<AnyElement>,
+        body: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let open = !self.folded(name);
         let theme = cx.theme().colors;
         let title = h_flex()
             .id(SharedString::from(format!("fold-{name}")))
+            .flex_1()
             .gap_3()
             .tip(title_tip)
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
@@ -215,14 +234,7 @@ impl ConvertView {
                     .xsmall()
                     .text_color(theme.muted_foreground),
             )
-            .when(!note.is_empty(), |t| {
-                t.child(
-                    div()
-                        .text_xs()
-                        .text_color(theme.muted_foreground)
-                        .child(note),
-                )
-            });
+            .children(after);
         // a line over each group sets it apart from the one before
         div()
             .border_t_1()
@@ -256,7 +268,7 @@ impl ConvertView {
             .child(
                 Button::new("shown-shot")
                     .label("As shot")
-                    .selected(!converted)
+                    .picked(!converted, cx)
                     .disabled(!negative || room.busy)
                     .tip_keys(
                         "The negative as it was shot. Hold B to see it over the positive.",
@@ -267,7 +279,7 @@ impl ConvertView {
             .child(
                 Button::new("shown-positive")
                     .label("Positive")
-                    .selected(converted)
+                    .picked(converted, cx)
                     .disabled(!negative || room.busy)
                     .tip_keys(
                         "Converted to a positive, with what is set for it: then it can be adjusted",
@@ -301,21 +313,33 @@ impl ConvertView {
             .when_some(self.histogram_shown(), |head, histogram| {
                 let black = share(histogram.black);
                 let white = share(histogram.white);
+                let marks = [
+                    (false, histogram.black > histogram::LIT),
+                    (true, histogram.white > histogram::LIT),
+                ]
+                .map(|(white, lit)| self.clip_mark(white, lit, cx));
+                let [shadows, highlights] = marks;
                 head.child(
                     v_flex()
                         .id("histogram")
                         .gap_1p5().tip("The frame's red, green and blue, from black at the left to white at the right, and the share of it clipped to black and to white")
                         .child(
-                            canvas(
-                                |_, _, _| {},
-                                move |bounds, _, window, _| {
-                                    histogram::paint(bounds, &histogram, window)
-                                },
-                            )
-                            .w_full()
-                            .h(px(96.))
-                            .rounded(radius)
-                            .bg(theme.muted.opacity(0.5)),
+                            div()
+                                .relative()
+                                .child(
+                                    canvas(
+                                        |_, _, _| {},
+                                        move |bounds, _, window, _| {
+                                            histogram::paint(bounds, &histogram, window)
+                                        },
+                                    )
+                                    .w_full()
+                                    .h(px(96.))
+                                    .rounded(radius)
+                                    .bg(theme.muted.opacity(0.5)),
+                                )
+                                .child(div().absolute().top_1().left_1().child(shadows))
+                                .child(div().absolute().top_1().right_1().child(highlights)),
                         )
                         .child(
                             h_flex()
@@ -513,6 +537,62 @@ impl ConvertView {
         (Some(made.id) == self.room.current).then(|| made.histogram.clone())
     }
 
+    /// The mark at an end of the histogram, black's (`white` false) or white's: lit when
+    /// that end clips more than a little of the frame. A click shows the pixels clipped on
+    /// the picture, or no longer.
+    fn clip_mark(&self, white: bool, lit: bool, cx: &mut Context<Self>) -> Button {
+        let colour: Hsla = match (lit, white) {
+            (false, _) => cx.theme().muted_foreground.opacity(0.5),
+            (true, true) => rgb(0xff453a).into(),
+            (true, false) => rgb(0x0a84ff).into(),
+        };
+        let over = histogram::LIT * 100.0;
+        let (id, tip) = if white {
+            (
+                "clip-white",
+                format!(
+                    "Highlights clipped: lit when more than {over}% of the frame is white in a channel. A click shows them on the picture, red."
+                ),
+            )
+        } else {
+            (
+                "clip-black",
+                format!(
+                    "Shadows clipped: lit when more than {over}% of the frame is black in a channel. A click shows them on the picture, blue."
+                ),
+            )
+        };
+        let triangle = canvas(
+            |_, _, _| {},
+            move |bounds, _, window, _| {
+                let (o, s) = (bounds.origin, bounds.size);
+                let mut shape = PathBuilder::fill();
+                shape.move_to(point(o.x + s.width / 2., o.y));
+                shape.line_to(point(o.x + s.width, o.y + s.height));
+                shape.line_to(point(o.x, o.y + s.height));
+                shape.close();
+                if let Ok(path) = shape.build() {
+                    window.paint_path(path, colour);
+                }
+            },
+        )
+        .w(px(10.))
+        .h(px(8.));
+        Button::new(id)
+            .ghost()
+            .xsmall()
+            .size_6()
+            .picked(self.clipping, cx)
+            .accessibility_label(if white {
+                "Show the highlights clipped"
+            } else {
+                "Show the shadows clipped"
+            })
+            .tip_keys(tip, &ShowClipping, CONTEXT)
+            .child(triangle)
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_clipping(window, cx)))
+    }
+
     /// The black (`white` false) or the white point: measured or picked, the picker, and
     /// the button that measures it again.
     fn point_row(
@@ -549,7 +629,7 @@ impl ConvertView {
             .ghost()
             .xsmall()
             .icon(icon)
-            .selected(self.room.picking == Some(pick))
+            .picked(self.room.picking == Some(pick), cx)
             .disabled(locked)
             .accessibility_label(format!("Pick the {} point", name.to_lowercase()));
         let picker = if white {
@@ -684,7 +764,7 @@ impl ConvertView {
             group = group.child(
                 Button::new(SharedString::from(format!("curve-{}", c.short())))
                     .label(c.short())
-                    .selected(c == channel)
+                    .picked(c == channel, cx)
                     .disabled(locked || (grey && c != Channel::Master)),
             );
         }
