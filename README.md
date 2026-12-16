@@ -34,16 +34,16 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 
 | Part | Status |
 |---|---|
-| Deck, legs, 35mm film bed, 35mm pressure frame, 35mm sprocket | Printed and assembled. The 35mm film bed with locking ears instead of pins (#80) is **not printed** yet |
+| Deck, legs, 35mm film bed, 35mm pressure frame, 35mm sprocket | Printed, assembled and run on the real scanner |
 | Electronics and firmware (stepper, servo, buttons) | Built and tested |
 | Camera control on a Fujifilm X-T5 (tethered over USB, from Arch Linux) | Tested |
-| Live view in the app on the X-T5 (about 20 frames a second, back after every shot) | Tested, during scans too, in the window before GPUI; the GPUI window draws it from the simulated scanner only |
+| Live view in the app on the X-T5 (about 20 frames a second, back after every shot) | Tested on the real camera, during scans too, in the GPUI window as in the one before it |
 | Centering and calibrating through the live view, with every photo checked | Run on the real scanner (X-T5, 35mm negatives) |
 | The film's base measured at the calibration (blank frame, or a gap drawn on the live view) | Run on the real scanner (X-T5, 35mm negatives) |
 | Frame detection and centering | Run on the real scanner (X-T5, 35mm negatives, thin ones included, and 120 negatives); slides tested in a simulated scanner |
 | A full roll scanned end to end | Run end to end on a full roll (X-T5, 35mm negatives) |
 | 120 parts (film bed, frames, O-ring roller and its leaf springs) | Printed and tested: with 10×2 mm O-rings and their leaf springs the film advances and scans correctly. The first version did not work: the film ran into the locking pins, the roller slipped on it, and the windows hid the gaps between frames. The leaf springs for 2.5 mm O-rings are **not printed** |
-| The app | Drawn with GPUI since #62, laid out as a photo editor since #78 (darkroom greys, panels that fold, hide and resize, a filmstrip in Scan, presets and a before/after view in Convert). Run against the simulated scanner on Arch Linux (Wayland): calibration, scans with a pause, Check framing, and conversion of X-T5 RAW files. **Not yet run with the real camera and Arduino**; the window before it was, on Arch Linux and Windows 11 |
+| The app | Drawn with GPUI since #62, laid out as a photo editor since #78 (darkroom greys, panels that fold, hide and resize, a filmstrip in Scan, presets and a before/after view in Convert). Run end to end with the real camera and Arduino |
 | Linux packages (`.deb`, AppImage) | Built with cargo-packager on Debian 13. Tested: the `.deb` and the AppImage install and run the app |
 | macOS app | Written, **never run** |
 | Windows installer (gphoto2 included, the camera set up from the app) | Made by cargo-packager. Tested: installs and runs the app on Windows, gphoto2 included |
