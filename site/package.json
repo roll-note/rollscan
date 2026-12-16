@@ -7,26 +7,47 @@
 	"engines": {
 		"node": ">=24"
 	},
+	"imports": {
+		"#lib/*": "./src/lib/*"
+	},
 	"scripts": {
-		"dev": "astro dev",
-		"build": "astro build",
-		"preview": "astro preview",
-		"check": "astro check",
+		"dev": "vite dev",
+		"build": "vite build && pagefind --site build",
+		"preview": "pagefind --site build --serve",
+		"prepare": "svelte-kit sync || echo ''",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"lint": "prettier --check .",
 		"format": "prettier --write ."
 	},
-	"dependencies": {
-		"@astrojs/markdown-remark": "^7.3.9",
-		"@astrojs/starlight": "^0.43.1",
-		"astro": "^7.4.12",
-		"sharp": "^0.35.5",
-		"three": "^0.187.0"
-	},
 	"devDependencies": {
-		"@astrojs/check": "^0.9.12",
+		"@sveltejs/adapter-static": "^4.0.1",
+		"@sveltejs/kit": "^3.5.3",
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"@types/hast": "^3.0.5",
+		"@types/mdast": "^4.0.4",
+		"@types/node": "^26.6.12",
 		"@types/three": "^0.187.0",
-		"prettier": "^3.10.1",
-		"prettier-plugin-astro": "^1.1.2",
-		"typescript": "^5.9.3"
+		"pagefind": "^1.6.0",
+		"prettier": "^3.10.3",
+		"prettier-plugin-svelte": "^4.2.0",
+		"svelte": "^5.61.1",
+		"svelte-check": "^4.8.1",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.4"
+	},
+	"dependencies": {
+		"github-slugger": "^2.0.0",
+		"hast-util-to-string": "^3.0.1",
+		"mdast-util-to-string": "^4.0.0",
+		"rehype-slug": "^6.0.0",
+		"rehype-stringify": "^10.0.1",
+		"remark-gfm": "^4.0.1",
+		"remark-parse": "^11.0.0",
+		"remark-rehype": "^11.1.2",
+		"sharp": "^0.35.6",
+		"shiki": "^4.6.1",
+		"three": "^0.187.0",
+		"unified": "^11.0.5",
+		"unist-util-visit": "^5.2.0"
 	}
 }

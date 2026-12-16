@@ -9,12 +9,13 @@ The repository lives on Forgejo at `forgejo.eliottbidault.fr/RollNote/rollscan`.
 
 ## The website
 
-`site/` is the website, [scan.roll-note.com](https://scan.roll-note.com) (Astro +
-Starlight, see `site/README.md`). It shows the repository's own files: the docs, the
-hardware files, `README.md`'s status table, `src/formats.rs`, `brand/tokens.css`. So:
+`site/` is the website, [scan.roll-note.com](https://scan.roll-note.com) (SvelteKit,
+built to static files, see `site/README.md`). It shows the repository's own files: the
+docs, the hardware files, `README.md`'s status table, `src/formats.rs`, `brand/tokens.css`.
+So:
 
 - Docs are written in `docs/` as plain Markdown that reads well on Forgejo; never copy
-  them into `site/`. A new `docs/*.md` goes into `site/scripts/docs-map.mjs`, or the
+  them into `site/`. A new `docs/*.md` goes into `site/src/lib/docs-map.ts`, or the
   site's build fails.
 - After changing the docs, the tables the site reads, or anything in `site/`, run
   `pnpm install && pnpm build` in `site/`: it fails on a broken link or picture.

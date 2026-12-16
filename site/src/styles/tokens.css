@@ -1,30 +1,40 @@
-/* Hallmark · tokens · Rollscan's own (brand/tokens.css), plus what a website needs on top.
- * Rollscan's identity: neutral darkroom greys, one blue accent, Geist.
- * Change a colour or a font in brand/tokens.css and the site follows.
+/* Hallmark · tokens · Rollscan's own (brand/tokens.css, the app's colours and fonts), plus what
+ * a website needs on top. Change a colour or a font in brand/tokens.css and the site follows.
  */
 @import '../../../brand/tokens.css';
 
 :root {
+	/* the page is the app's window: panels #171717 (theme.json "background"), the bar above
+	   them #111111 ("title_bar"), and the picture on #0a0a0a ("viewer") */
+	--color-page: var(--color-paper-2);
+	--color-bar: var(--color-paper);
+	--color-stage: var(--color-viewer);
+	--color-stage-grid: #1f1f1f;
+	/* the renders and the wiring diagram are drawn on white: a light table under them */
+	--color-light-table: #f6f6f8;
+	/* links, as in the app (theme.json "link", "link.hover") */
+	--color-link: #93c5fd;
+	--color-link-hi: #bfdbfe;
+	/* a picked row: the app's list.active.background */
+	--color-picked: rgb(59 130 246 / 0.18);
+
 	--text-3xl: 2.5rem;
-	--text-display: clamp(2.5rem, 3.5vw + 1rem, 4rem);
+	--text-display: clamp(2.5rem, 2.6vw + 1.5rem, 3.75rem);
 
 	--space-2xl: 4.5rem;
 	--space-3xl: 7rem;
 
-	--measure: 38rem;
-	--page-w: 72rem;
+	--measure: 42rem;
+	--page-w: 78rem;
+	--sidebar-w: 15.5rem;
+	--toc-w: 13rem;
 
-	/* the header, the same on every page (components/SiteHeader.astro) */
-	--nav-h: 4rem;
-	--nav-pad-x: 1rem;
-	--nav-pad-y: 0.5rem;
-
-	/* the 3D views: the parts on a dark stage, coloured like the renders in hardware/images */
-	--color-stage: #0d0d0d;
-	--color-stage-grid: #1f1f1f;
+	/* the bar on top of every page, the app's height */
+	--nav-h: var(--bar-h);
+	--btn-h: 2.5rem;
 }
-@media (min-width: 50rem) {
+@media (pointer: coarse) {
 	:root {
-		--nav-pad-x: 1.5rem;
+		--btn-h: var(--control-h);
 	}
 }

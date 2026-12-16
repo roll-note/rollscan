@@ -1,0 +1,391 @@
+/* Hallmark · genre: modern-minimal · macrostructure: Product Window · theme: custom (the app's tokens)
+ * vibe: "the app's own window: flat panels, hairlines, the picture on black" · page #171717 · bar #111111
+ * accent #3b82f6 · Geist + Geist Mono · axes: dark / grotesk-sans / neutral
+ * enrichment: the scanner's own CAD model in 3D (three.js) · nav: one bar on every page · footer: one line
+ *
+ * Principles: the site looks like the app it documents. No cards and no shadows: surfaces
+ * are told apart by a hairline and a step of grey, as the app's panels are. Blue only for
+ * the main action, what is picked and where you are.
+ */
+@import './tokens.css';
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+html,
+body {
+	overflow-x: clip;
+}
+html {
+	-webkit-text-size-adjust: 100%;
+	scroll-padding-top: calc(var(--nav-h) + var(--space-md));
+}
+body {
+	margin: 0;
+	background: var(--color-page);
+	color: var(--color-ink-2);
+	font: 400 1rem/1.6 var(--font-body);
+	-webkit-font-smoothing: antialiased;
+}
+img,
+svg,
+canvas {
+	display: block;
+	max-width: 100%;
+}
+img {
+	height: auto;
+}
+[hidden] {
+	display: none !important;
+}
+h1,
+h2,
+h3,
+h4 {
+	margin: 0;
+	color: var(--color-ink);
+	font-weight: 600;
+	font-style: normal;
+	letter-spacing: -0.02em;
+	line-height: 1.2;
+	overflow-wrap: anywhere;
+	min-width: 0;
+	text-wrap: balance;
+}
+p {
+	margin: 0;
+	text-wrap: pretty;
+}
+a {
+	color: var(--color-link);
+	text-underline-offset: 0.2em;
+	text-decoration-thickness: 1px;
+}
+a:hover {
+	color: var(--color-link-hi);
+}
+code,
+kbd,
+pre {
+	font-family: var(--font-mono);
+}
+:focus-visible {
+	outline: 2px solid var(--color-focus);
+	outline-offset: 2px;
+}
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
+
+.wrap {
+	width: min(100% - 2 * var(--space-lg), var(--page-w));
+	margin-inline: auto;
+}
+@media (max-width: 40rem) {
+	.wrap {
+		width: calc(100% - 2 * var(--space-sm));
+	}
+}
+
+/* ------------------------------------------------------------------ buttons */
+/* The app's: the main action in blue, the others on a step of grey. */
+.btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--space-2xs);
+	min-height: var(--btn-h);
+	padding: 0 var(--space-sm);
+	border: 0;
+	border-radius: var(--radius-sm);
+	background: var(--color-paper-3);
+	color: var(--color-ink);
+	font: 500 var(--text-sm) / 1 var(--font-body);
+	text-decoration: none;
+	white-space: nowrap;
+	cursor: pointer;
+	transition: background-color var(--dur-short) var(--ease-out);
+}
+.btn:hover {
+	background: var(--color-paper-4);
+	color: var(--color-ink);
+}
+.btn:active {
+	transform: translateY(1px);
+}
+.btn--primary {
+	background: var(--color-accent);
+	color: var(--color-accent-ink);
+	font-weight: 600;
+}
+.btn--primary:hover {
+	background: var(--color-accent-hi);
+	color: var(--color-accent-ink);
+}
+
+/* A row of stand-alone links under a block of text: "How it works", "Install step by step" */
+.links {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0 var(--space-md);
+}
+.links a {
+	display: inline-flex;
+	align-items: center;
+	min-height: var(--btn-h);
+	font-size: var(--text-sm);
+	font-weight: 500;
+	text-decoration: none;
+	white-space: nowrap;
+}
+.links a:hover {
+	text-decoration: underline;
+}
+
+/* A segmented choice, the app's "As shot | Positive": one of two or three */
+.segmented {
+	display: inline-flex;
+	padding: 2px;
+	gap: 2px;
+	border-radius: var(--radius-sm);
+	background: var(--color-paper);
+	border: 1px solid var(--color-rule-2);
+}
+.segmented button {
+	min-height: 2rem;
+	padding: 0 var(--space-sm);
+	border: 0;
+	border-radius: 4px;
+	background: transparent;
+	color: var(--color-muted);
+	font: 500 var(--text-sm) / 1 var(--font-body);
+	cursor: pointer;
+}
+.segmented button:hover {
+	color: var(--color-ink);
+}
+.segmented button[aria-pressed='true'] {
+	background: var(--color-picked);
+	color: var(--color-ink);
+	box-shadow: inset 0 0 0 1px var(--color-accent-rule);
+}
+@media (pointer: coarse) {
+	.segmented button {
+		min-height: var(--control-h);
+	}
+}
+
+/* ------------------------------------------------------------------ proof */
+/* How far something has been tried on the real scanner: always a symbol and words. The
+ * symbols are drawn, not typed: no font has all three at the same size. */
+.proof {
+	display: inline-flex;
+	align-items: baseline;
+	/* in a grid row taller than it, it keeps its own height, so the mark stays by the words */
+	align-self: start;
+	gap: 0.4em;
+	font-weight: 500;
+}
+.proof::before {
+	content: '';
+	flex: none;
+	align-self: center;
+	width: 0.9em;
+	height: 0.9em;
+	background: currentColor;
+	-webkit-mask: var(--proof-mark) center / contain no-repeat;
+	mask: var(--proof-mark) center / contain no-repeat;
+}
+.proof--proven {
+	--proof-mark: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><path d='M2.5 8.5l3.5 3.5 7.5-8' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+	color: var(--color-ok);
+}
+.proof--partial {
+	--proof-mark: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6.5' fill='none' stroke='black' stroke-width='2'/><path d='M8 1.5a6.5 6.5 0 0 1 0 13z'/></svg>");
+	color: var(--color-warn);
+}
+.proof--unproven {
+	--proof-mark: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><circle cx='8' cy='8' r='6.5' fill='none' stroke='black' stroke-width='2'/></svg>");
+	color: var(--color-muted);
+}
+
+/* ------------------------------------------------------------------ code */
+/* Every block of code, from the docs or a page: on the viewer's black, copied with a button
+ * (lib/copy.ts adds it). */
+pre.shiki {
+	position: relative;
+	margin: 0;
+	padding: var(--space-sm);
+	overflow-x: auto;
+	border: 1px solid var(--color-rule-2);
+	border-radius: var(--radius-sm);
+	background: var(--color-stage);
+	color: var(--color-ink-2);
+	font-size: var(--text-sm);
+	line-height: 1.6;
+	tab-size: 4;
+}
+.copy {
+	position: absolute;
+	top: var(--space-2xs);
+	right: var(--space-2xs);
+	min-height: 1.75rem;
+	padding: 0 var(--space-2xs);
+	border: 1px solid var(--color-rule-2);
+	border-radius: var(--radius-sm);
+	background: var(--color-paper-2);
+	color: var(--color-muted);
+	font: 500 var(--text-ui) / 1 var(--font-body);
+	cursor: pointer;
+	opacity: 0;
+	transition: opacity var(--dur-short) var(--ease-out);
+}
+pre.shiki:hover .copy,
+.copy:focus-visible,
+.copy[data-copied] {
+	opacity: 1;
+}
+.copy:hover {
+	color: var(--color-ink);
+}
+@media (hover: none) {
+	.copy {
+		opacity: 1;
+	}
+}
+
+/* ------------------------------------------------------------------ prose */
+/* The docs and the release notes: Markdown, read at length. */
+.prose {
+	color: var(--color-ink-2);
+	font-size: 1rem;
+	line-height: 1.7;
+}
+.prose > * + * {
+	margin-top: var(--space-sm);
+}
+.prose :is(h2, h3, h4) a {
+	color: inherit;
+	text-decoration: none;
+}
+.prose :is(h2, h3, h4) a:hover {
+	text-decoration: underline;
+	text-decoration-color: var(--color-rule);
+}
+/* A section starts on a hairline, as the app's groups do. */
+.prose h2 {
+	margin-top: var(--space-xl);
+	padding-top: var(--space-lg);
+	border-top: 1px solid var(--color-rule-2);
+	font-size: 1.375rem;
+}
+.prose h3 {
+	margin-top: var(--space-lg);
+	font-size: 1.0625rem;
+}
+.prose h4 {
+	margin-top: var(--space-md);
+	font-size: 1rem;
+}
+.prose :is(h2, h3, h4) + * {
+	margin-top: var(--space-xs);
+}
+.prose :is(ul, ol) {
+	padding-inline-start: 1.4em;
+}
+.prose li + li,
+.prose li > :is(ul, ol) {
+	margin-top: var(--space-3xs);
+}
+.prose li::marker {
+	color: var(--color-muted);
+}
+.prose strong {
+	color: var(--color-ink);
+	font-weight: 600;
+}
+.prose :not(pre) > code {
+	padding: 0.1em 0.35em;
+	border-radius: 4px;
+	background: var(--color-paper-3);
+	color: var(--color-ink);
+	font-size: 0.875em;
+	overflow-wrap: anywhere;
+}
+.prose kbd {
+	padding: 0.1em 0.4em;
+	border: 1px solid var(--color-rule);
+	border-radius: 4px;
+	font-size: 0.85em;
+}
+/* Screenshots of the dark app, and renders on white: both framed by a hairline. */
+.prose img {
+	border: 1px solid var(--color-rule-2);
+	border-radius: var(--radius-md);
+	background: var(--color-stage);
+}
+/* "*The caption.*" under a picture, as the docs write it */
+.prose p:has(> img) + p:has(> em:only-child) {
+	margin-top: var(--space-2xs);
+	color: var(--color-muted);
+	font-size: var(--text-sm);
+}
+/* The docs' notes ("> **Untested**: ...") */
+.prose blockquote {
+	margin-inline: 0;
+	padding: var(--space-xs) var(--space-sm);
+	border-inline-start: 2px solid var(--color-warn);
+	border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+	background: var(--color-warn-bg);
+}
+.prose blockquote > * + * {
+	margin-top: var(--space-2xs);
+}
+.prose hr {
+	border: 0;
+	border-top: 1px solid var(--color-rule-2);
+}
+/* A rule the doc draws before a section already has the section's own. */
+.prose hr:has(+ h2) {
+	display: none;
+}
+/* Tables: the parts, the settings, the shortcuts. They scroll on their own on a phone. */
+.prose table {
+	display: block;
+	max-width: 100%;
+	overflow-x: auto;
+	border-collapse: collapse;
+	font-size: var(--text-sm);
+	line-height: 1.5;
+}
+.prose :is(th, td) {
+	padding: var(--space-2xs) var(--space-sm) var(--space-2xs) 0;
+	border-bottom: 1px solid var(--color-rule-2);
+	text-align: start;
+	vertical-align: top;
+}
+.prose th {
+	color: var(--color-muted);
+	font-weight: 500;
+}
+.prose tr > :last-child {
+	padding-inline-end: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		transition-duration: 1ms !important;
+		animation-duration: 1ms !important;
+		scroll-behavior: auto !important;
+	}
+}
