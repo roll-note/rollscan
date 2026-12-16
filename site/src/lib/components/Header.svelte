@@ -33,17 +33,18 @@
 
 	<div class="end">
 		<button
-			class="round"
+			class="round search"
 			type="button"
 			aria-label="Search the docs"
 			aria-keyshortcuts="Control+K /"
-			title="Search the docs (Ctrl K)"
 			onclick={() => search.open()}
 		>
 			<svg viewBox="0 0 24 24" aria-hidden="true">
 				<circle cx="11" cy="11" r="7"></circle>
 				<path d="m20 20-3.5-3.5"></path>
 			</svg>
+			<span class="search__text">Search the docs</span>
+			<kbd>Ctrl K</kbd>
 		</button>
 		<a class="round source" href={REPO_URL} aria-label="Source code on Forgejo" title="Source code">
 			<ForgejoIcon />
@@ -165,6 +166,40 @@
 	}
 	.download {
 		margin-inline-start: var(--space-2xs);
+	}
+	/* On a wide screen the search is a field, as on the docs of most tools; narrower, its icon. */
+	.search__text,
+	.search kbd {
+		display: none;
+	}
+	@media (width >= 80rem) {
+		.search {
+			display: flex;
+			justify-content: flex-start;
+			gap: var(--space-2xs);
+			width: 16rem;
+			padding: 0 var(--space-2xs) 0 var(--space-sm);
+			border-radius: var(--radius-pill);
+			background: var(--color-paper-2);
+			color: var(--color-muted);
+			font: 400 var(--text-sm) / 1 var(--font-body);
+			cursor: text;
+		}
+		.search:hover {
+			color: var(--color-ink-2);
+		}
+		.search__text {
+			display: inline;
+			flex: 1;
+			text-align: start;
+		}
+		.search kbd {
+			display: inline;
+			padding: 0.25rem 0.5rem;
+			border: 1px solid var(--color-rule-2);
+			border-radius: var(--radius-pill);
+			font: 500 var(--text-ui-sm) / 1 var(--font-mono);
+		}
 	}
 	svg {
 		width: 1.125rem;
