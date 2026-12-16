@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 
-	import Page from '#lib/components/Page.svelte';
+	import Article from '#lib/components/Article.svelte';
 	import ModelStage from '#lib/components/ModelStage.svelte';
 	import { REPO_URL } from '#lib/docs-map.js';
 
@@ -58,9 +58,10 @@
 	});
 </script>
 
-<Page
+<Article
 	title="Parts in 3D"
 	description="Every printed part of the Rollscan film scanner in 3D, with its STL and STEP files, and the assembled scanner for 35mm and 120."
+	wide
 >
 	{#snippet lede()}
 		<p>
@@ -146,7 +147,7 @@
 			</div>
 		</div>
 	</div>
-</Page>
+</Article>
 
 <style>
 	h2 {

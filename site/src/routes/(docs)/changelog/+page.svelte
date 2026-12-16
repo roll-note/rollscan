@@ -1,5 +1,5 @@
 <script lang="ts">
-	import Page from '#lib/components/Page.svelte';
+	import Article from '#lib/components/Article.svelte';
 	import { fileSize } from '#lib/format.js';
 
 	let { data } = $props();
@@ -17,9 +17,10 @@
 					: name;
 </script>
 
-<Page
+<Article
 	title="Changelog"
 	description="What changed in each release of Rollscan, written for people who built a scanner."
+	wide
 >
 	{#snippet lede()}
 		<p>
@@ -57,7 +58,7 @@
 			</li>
 		{/each}
 	</ol>
-</Page>
+</Article>
 
 <style>
 	/* One row per release: its number and date on the left, kept in sight while its notes
@@ -66,7 +67,6 @@
 		margin: 0;
 		padding: 0;
 		list-style: none;
-		border-top: 1px solid var(--color-rule-2);
 	}
 	.release {
 		display: grid;
@@ -74,6 +74,10 @@
 		gap: var(--space-xl);
 		padding-block: var(--space-xl);
 		border-bottom: 1px solid var(--color-rule-2);
+	}
+	/* The page's title already ends on a rule. */
+	.release:first-child {
+		padding-top: 0;
 	}
 	header {
 		position: sticky;

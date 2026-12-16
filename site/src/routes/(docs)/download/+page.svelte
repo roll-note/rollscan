@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { track } from '#lib/analytics.js';
-	import Page from '#lib/components/Page.svelte';
+	import Article from '#lib/components/Article.svelte';
 	import { copyButtons } from '#lib/copy.js';
 
 	let { data } = $props();
@@ -16,9 +16,10 @@
 	const counted = (system: string) => () => track('copy-command', { system });
 </script>
 
-<Page
+<Article
 	title="Download"
 	description={`Rollscan ${data.latest.tag} for Debian, Ubuntu, other Linux and Windows, and how to build it yourself.`}
+	wide
 >
 	{#snippet lede()}
 		<p>
@@ -74,7 +75,7 @@
 			<li><a href={r.url}>{r.tag}</a></li>
 		{/each}
 	</ul>
-</Page>
+</Article>
 
 <style>
 	.measure {

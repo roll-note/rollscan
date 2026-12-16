@@ -1,7 +1,7 @@
 <script lang="ts">
-	// A page of its own, beside the docs rather than in them (parts, download, changelog,
-	// status, privacy): its title as large as the home page's statements, then the page, the
-	// whole width.
+	// A page outside the docs menu (privacy): its title as large as the home page's
+	// statements, then the page, the whole width. The pages listed in the docs menu use
+	// Article.svelte, so the menu stays beside them.
 	import type { Snippet } from 'svelte';
 
 	import Meta from './Meta.svelte';

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import Page from '#lib/components/Page.svelte';
+	import Article from '#lib/components/Article.svelte';
 	import { REPO_URL } from '#lib/docs-map.js';
 
 	let { data } = $props();
@@ -26,9 +26,10 @@
 	};
 </script>
 
-<Page
+<Article
 	title="Status and roadmap"
 	description="What has been run on the real Rollscan scanner and what has not, and the open issues: what is planned or known to be missing."
+	wide
 >
 	{#snippet lede()}
 		<p>
@@ -67,7 +68,7 @@
 			{/each}
 		</ul>
 	{/each}
-</Page>
+</Article>
 
 <style>
 	h2 {
