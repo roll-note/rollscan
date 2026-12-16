@@ -33,22 +33,22 @@ export const load = async () => {
 		throw new Error('No Forgejo release, other than a pre-release, has any file to download.');
 	const v = offered.tag.replace(/^v/, '');
 
-	const rows = status();
-	const named = (proof: string) => [
-		...new Set(
-			rows
-				.filter((r) => r.proof === proof)
-				.map(
-					(r) => short.find(([re]) => re.test(r.part))?.[1] ?? r.part.replace(/\s*\([^)]*\)/g, ''),
-				),
-		),
-	];
+	// Several rows can share a short name ("the 35mm scanner": the printed parts and the
+	// electronics). The name shows once, at the best level any of its rows reached: a row's
+	// caveat (the 35mm bed with locking ears, not printed yet) stays on the status page.
+	const order = ['proven', 'partial', 'unproven'] as const;
+	const best = new Map<string, (typeof order)[number]>();
+	for (const r of status()) {
+		const name = short.find(([re]) => re.test(r.part))?.[1] ?? r.part.replace(/\s*\([^)]*\)/g, '');
+		const was = best.get(name);
+		if (!was || order.indexOf(r.proof) < order.indexOf(was)) best.set(name, r.proof);
+	}
 	const levels = [
 		{ proof: 'proven', label: 'Proven' },
 		{ proof: 'partial', label: 'Partly proven' },
 		{ proof: 'unproven', label: 'Not proven yet' },
 	]
-		.map((l) => ({ ...l, items: named(l.proof) }))
+		.map((l) => ({ ...l, items: [...best].filter(([, p]) => p === l.proof).map(([n]) => n) }))
 		.filter((l) => l.items.length);
 
 	const films = ['35mm', '120'].map((film) => ({
