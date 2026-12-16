@@ -1,16 +1,6 @@
-# Installing the software
+# Installing the app
 
-Rollscan is one app, installed and opened like any other. It needs
-**[gphoto2](http://www.gphoto.org/)** to control the camera over USB: the Debian/Ubuntu
-package installs it, and the Windows installer includes it.
-
-Its window is drawn by the graphics card, so the computer needs a working graphics driver:
-with **Vulkan** on Linux (Mesa for Intel and AMD, the NVIDIA driver; OpenGL stands in
-when there is no Vulkan), **DirectX 11** on Windows, **Metal** on macOS. Without one, the
-window can't open ([what to do](troubleshooting.md#the-window-doesnt-open)).
-
-Flashing the Arduino also takes **[arduino-cli](https://arduino.github.io/arduino-cli/)**
-or the **[Arduino IDE](https://www.arduino.cc/en/software)**.
+Rollscan is one app, installed and opened like any other. Pick your system below.
 
 | Platform | What you install | Status |
 |---|---|---|
@@ -20,61 +10,25 @@ or the **[Arduino IDE](https://www.arduino.cc/en/software)**.
 | [Windows](#windows) | the `-setup.exe` installer | Run on Windows 11 with the scanner (X-T5, Arduino Uno); not tried on Windows 10 |
 
 Get the files from the [download page](https://scan.roll-note.com/download/) or the
-[releases page](https://forgejo.eliottbidault.fr/RollNote/rollscan/releases), or
-[build them yourself](#building-it-yourself). On Linux, macOS and Windows, one command can
-also [download and install it all](#in-one-command).
+[releases page](https://forgejo.eliottbidault.fr/RollNote/rollscan/releases). Or let
+[one command](#in-one-command) download and install everything for you.
 
-## In one command
-
-On **Linux** (x86_64) and **macOS**, in a terminal:
-
-```bash
-curl -fsSL https://scan.roll-note.com/install.sh | sh
-```
-
-On Debian, Ubuntu and their derivatives, it installs the `.deb`, as
-[below](#debian-and-ubuntu). On any other Linux it installs the AppImage as
-`~/.local/bin/rollscan` with an entry in your applications menu, installs gphoto2 (with
-pacman, dnf, zypper or xbps-install) and gives you the Arduino's serial port, as
-[the AppImage steps](#other-linux-appimage) do by hand. It says each command it runs as
-root before running it. The script is [`packaging/install.sh`](../packaging/install.sh):
-read it first if you like.
-
-On **macOS** there is no Mac build to download yet, so the command builds the app on your
-Mac from the latest release's source, and puts it in Applications (`~/Applications` if you
-can't write to `/Applications`). First it installs what that needs: Apple's command line
-tools (it opens their installer, then asks you to run the command again),
-[Homebrew](https://brew.sh/) if you don't have it, gphoto2 with Homebrew, and
-[Rust](https://rustup.rs/) in `~/.cargo`. The first build takes several minutes and a few
-GB in `~/Library/Caches/rollscan-build`, kept so updates rebuild only what changed: delete
-that folder to free the space. Quit Rollscan before updating it.
-
-> **Untested**: written, never run on a Mac (its steps run on Linux with stand-ins for
-> the Mac's commands).
-
-On **Windows**, in PowerShell:
-
-```powershell
-irm https://scan.roll-note.com/install.ps1 | iex
-```
-
-> **Untested**: written, never run on Windows.
-
-It downloads the latest `-setup.exe` and runs it without its windows: installed for you
-alone, no administrator rights, gphoto2 included. Quit Rollscan first if it is open. Then
-set the camera up as [step 3 below](#windows) says. The script is
-[`packaging/windows/install.ps1`](../packaging/windows/install.ps1).
+The app talks to the camera through **[gphoto2](http://www.gphoto.org/)**, a free
+program for controlling cameras over USB. The Debian/Ubuntu package and the Windows
+installer bring it along; elsewhere, the steps below install it.
 
 ---
 
 ## Debian and Ubuntu
 
+Download the `.deb` and install it:
+
 ```bash
 sudo apt install ./"rollscan_0.1.0_amd64.deb"
 ```
 
-This also installs gphoto2 and a rule giving you the Arduino's serial port at once: no
-group to join, no logging out. Open **Rollscan** from your applications menu.
+This also installs gphoto2, and lets you use the Arduino at once: no group to join, no
+logging out. Open **Rollscan** from your applications menu.
 
 ## Other Linux (AppImage)
 
@@ -85,7 +39,7 @@ group to join, no logging out. Open **Rollscan** from your applications menu.
    sudo dnf install gphoto2    # Fedora
    ```
 
-2. Allow yourself the Arduino's serial port: download
+2. Allow yourself to use the Arduino (its *serial port*): download
    [`60-rollscan.rules`](../packaging/60-rollscan.rules) and install it:
 
    ```bash
@@ -129,10 +83,10 @@ connects.
    *"Windows protected your PC"*, click **More info**, then **Run anyway**. It installs
    for you alone, no administrator rights, gphoto2 included.
 2. Open **Rollscan** from the Start menu.
-3. Plug in the scanner, and the camera in tethered USB mode. The first time, press
+3. Plug in the scanner, and the camera in its tethered USB mode. The first time, press
    **Set up the camera** and accept the administrator prompt (once per camera).
 
-Setup gives the camera the **WinUSB** driver, using the tool behind
+**Set up the camera** gives the camera the **WinUSB** driver, using the tool behind
 [Zadig](https://zadig.akeo.ie/), because gphoto2 can't use Windows' own camera driver.
 Windows' apps (Photos, Explorer) and Fujifilm's (X Acquire, X Webcam) then no longer see
 it. To give it back to them:
@@ -142,8 +96,8 @@ it. To give it back to them:
    for this device*.
 3. Unplug the camera and plug it back in. Rollscan offers to set it up again next time.
 
-The Arduino shows up as a `COM` port the app finds by itself. A clone with a CH340 chip
-needs that chip's driver if Windows doesn't install it.
+The app finds the Arduino by itself. A clone with a CH340 chip needs that chip's driver if
+Windows doesn't install it.
 
 Scans go to `Film scans` in your Pictures folder, unless you pick another folder.
 
@@ -158,36 +112,60 @@ nothing else; offline, it stays quiet.
 Install it the same way, or run the [same command](#in-one-command) again. Settings and
 calibration are kept, in `~/.config/rollscan/` (`%APPDATA%\rollscan` on Windows).
 
-## From the command line
+---
 
-The app is also a command, `rollscan`, that does everything the buttons do:
-
-```bash
-rollscan --help
-rollscan calibrate --format 35mm
-rollscan scan 35mm 36 --name roll42 --out ~/scans/roll42
-```
-
-Where it is:
-
-- **`.deb`:** on your PATH.
-- **AppImage:** the AppImage file itself, with the same arguments.
-- **macOS:** `/Applications/Rollscan.app/Contents/MacOS/rollscan`. Find the Arduino's
-  port with `ls /dev/cu.usbmodem*` and pass it with `--port`.
-- **Windows:** `%LOCALAPPDATA%\Rollscan\rollscan.exe`, with the Arduino on a `COM` port
-  (`--port COM3`).
-
-Without `--port`, the first port that looks like an Arduino is used.
-
-With the camera connected in tethered USB mode, this should list it:
-
-```bash
-gphoto2 --auto-detect
-```
-
-Then back to the build guide: [set up the camera](build-guide.md#8-set-up-the-camera).
+**Next: [your first roll](using-the-app.md).**
 
 ---
+
+## In one command
+
+On **Linux** (x86_64) and **macOS**, in a terminal:
+
+```bash
+curl -fsSL https://scan.roll-note.com/install.sh | sh
+```
+
+On Debian, Ubuntu and their derivatives, it installs the `.deb`, as
+[above](#debian-and-ubuntu). On any other Linux it installs the AppImage as
+`~/.local/bin/rollscan` with an entry in your applications menu, installs gphoto2 (with
+pacman, dnf, zypper or xbps-install) and gives you the Arduino's serial port, as
+[the AppImage steps](#other-linux-appimage) do by hand. It says each command it runs as
+root before running it. The script is [`packaging/install.sh`](../packaging/install.sh):
+read it first if you like.
+
+On **macOS** there is no Mac build to download yet, so the command builds the app on your
+Mac from the latest release's source, and puts it in Applications (`~/Applications` if you
+can't write to `/Applications`). First it installs what that needs: Apple's command line
+tools (it opens their installer, then asks you to run the command again),
+[Homebrew](https://brew.sh/) if you don't have it, gphoto2 with Homebrew, and
+[Rust](https://rustup.rs/) in `~/.cargo`. The first build takes several minutes and a few
+GB in `~/Library/Caches/rollscan-build`, kept so updates rebuild only what changed: delete
+that folder to free the space. Quit Rollscan before updating it.
+
+> **Untested**: written, never run on a Mac (its steps run on Linux with stand-ins for
+> the Mac's commands).
+
+On **Windows**, in PowerShell:
+
+```powershell
+irm https://scan.roll-note.com/install.ps1 | iex
+```
+
+> **Untested**: written, never run on Windows.
+
+It downloads the latest `-setup.exe` and runs it without its windows: installed for you
+alone, no administrator rights, gphoto2 included. Quit Rollscan first if it is open. Then
+set the camera up as [step 3 of the Windows steps](#windows) says. The script is
+[`packaging/windows/install.ps1`](../packaging/windows/install.ps1).
+
+## Graphics driver
+
+The app's window is drawn by the graphics card, so the computer needs a working graphics
+driver: with **Vulkan** on Linux (Mesa for Intel and AMD, the NVIDIA driver; OpenGL
+stands in when there is no Vulkan), **DirectX 11** on Windows, **Metal** on macOS. Most
+computers have one already. Without one, the window can't open
+([what to do](troubleshooting.md#the-window-doesnt-open)).
 
 ## Building it yourself
 

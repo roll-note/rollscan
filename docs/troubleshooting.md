@@ -1,13 +1,16 @@
 # Troubleshooting
 
-Most of these came up while building the prototype.
+Problems by when they show up: [the scanner](#the-scanner), [the camera](#the-camera),
+[calibrating](#calibrating), [scanning](#scanning), and [the app](#the-app) itself. Most
+came up while building the prototype.
 
-## Transport
+## The scanner
 
-### The servo or the motor doesn't move, but the Arduino answers `OK`
+### The servo or the motor doesn't move
 
-`OK` only means the signals were *sent*: the firmware runs. Nothing moving means power or
-ground.
+The Arduino may still answer (the app's **Test motor & servo** reports it, or `OK` on the
+serial port): that only means the signals were *sent*, so the firmware runs. Nothing
+moving means power or ground.
 
 - **Check every GND connection first.** A loose ground stops the servo and motor while
   all looks fine. Push each GND wire in firmly, or replace it.
@@ -50,19 +53,32 @@ and `PLATE_DOWN` (servo angles in degrees) near the top of the firmware and uplo
 A 4-legged push button has two pairs of legs always connected; wired across one pair, it
 reads as always pressed. Use two **diagonally opposite** legs.
 
-### "Port busy" or "unable to open port" when uploading or scanning
+### "Port busy" or "unable to open port"
 
-Another program has the serial port, usually a serial monitor in another terminal. Close
-it (Ctrl+C) and retry: only one program can use the port.
+Only one program at a time can talk to the Arduino (through its *serial port*). Another
+one has it:
 
-## Camera
+- **The app**, if you are uploading firmware or using the command line: press **Quit** in
+  the app first.
+- **A serial monitor** left open in another terminal: close it (Ctrl+C).
 
-### `gphoto2 --auto-detect` lists nothing
+### "Permission denied" on the serial port (Linux)
 
-- Is the camera on, connected, and in tethered-shooting USB mode? On the X-T5:
+Your user needs access to the Arduino's serial port. The `.deb` installs a rule for it;
+with the AppImage, install it yourself
+([installation](installation.md#other-linux-appimage)), then replug the Arduino.
+
+## The camera
+
+### The app doesn't find the camera
+
+- Is the camera on, connected, and in its tethered-shooting USB mode? On the X-T5:
   *PC Connection Mode → USB TETHER SHOOTING AUTO*. Webcam and card-reader modes won't
   work.
 - A desktop file manager may have grabbed it as storage: close it, or replug the camera.
+- Then press **Refresh**.
+
+To check from a terminal, `gphoto2 --auto-detect` should list the camera.
 
 ### macOS: "Could not claim the USB device"
 
@@ -87,52 +103,20 @@ Windows gave the camera a driver gphoto2 can't use.
 That's the WinUSB driver: [give the camera back to Windows](installation.md#windows) in
 the Device Manager. Rollscan offers to set it up again next time.
 
-### The camera stops responding to gphoto2
+### The camera stops responding
 
 Unplug the USB cable for a few seconds. On the X-T5, switching off isn't enough: USB keeps
 it powered.
 
 ### The app shows no live view
 
-With no live view, the activity list says "Live view not available" and the app works
-without: frames are centered from real shots, and Check framing takes one and shows it.
+With no live view, the **Activity** log says "Live view not available" and the app works
+without it: frames are centered from real shots, and **Check framing** takes one and
+shows it.
 
 If the live view stops, press **Refresh**. Still nothing: unplug the camera for a few
 seconds. A shot left in its memory blocks the live view, and unplugging empties it
 ([how it works](how-it-works.md#shooting-why-not-live-view)).
-
-### "Calibrate again: the camera is now used with its live view"
-
-A calibration made through the live view or in real shots is only used that way. You see
-this once after updating to a version with the live view, and again if the camera stops
-giving one. Calibrating again takes a minute.
-
-### "Calibrate for this film first"
-
-A calibration belongs to one roll, known by its name: it holds that film's base (how
-clear its bare film is) and its exact frame width. A new name needs a new calibration,
-which takes a minute ([Calibrate](build-guide.md#9-calibrate)).
-
-### "This film is clearer than the base measured at the calibration"
-
-Nothing on a film is clearer than its base, so the base measured is another film's, or
-the exposure or lamp changed. The scan waits:
-
-- **Stop scan**, calibrate again for this film, and start over: right when you did change
-  something.
-- **Go on with a guess**: for the rest of the scan, the base is guessed from each picture,
-  as when nothing was measured.
-
-Keep the camera on manual exposure from calibration to the end of the scan.
-
-### "That is not a blank frame" / "What you picked is not all bare film"
-
-The base is only measured on bare film.
-
-- A blank frame must be unexposed across the whole window, with no picture in view.
-- A rectangle must sit inside a gap: a little narrower than it, clear of both pictures,
-  and at least a few pixels wide and tall.
-- No bare film? Press **Skip**.
 
 ### "The picture in the live view never came to rest"
 
@@ -148,19 +132,41 @@ visibly wobbles on its mount is not: tighten it.
 In USB tether mode the X-T5 keeps each shot until the computer deletes it, and refuses to
 shoot after about 12 RAW+JPEG pairs. The scanner deletes each shot once downloaded, so
 this shouldn't happen mid-scan. If it does (shots left by another program, say), unplug
-the USB cable for a few seconds, then press Refresh.
+the USB cable for a few seconds, then press **Refresh**.
 
 ### "The camera saved no JPEG"
 
 The scanner analyses each shot's JPEG. Set image quality to RAW+JPEG (or JPEG).
 
-## Detection
+## Calibrating
+
+### "Calibrate for this film first"
+
+A calibration belongs to one roll, known by its name: it holds that film's base (how
+clear its bare film is) and its exact frame width. A new name needs a new calibration,
+which takes a minute ([Calibrate](using-the-app.md#calibrate)).
+
+### "Calibrate again: the camera is now used with its live view"
+
+A calibration made through the live view or in real shots is only used that way. You see
+this once after updating to a version with the live view, and again if the camera stops
+giving one. Calibrating again takes a minute.
+
+### "That is not a blank frame" / "What you picked is not all bare film"
+
+The base is only measured on bare film.
+
+- A blank frame must be unexposed across the whole window, with no picture in view.
+- A rectangle must sit inside a gap: a little narrower than it, clear of both pictures,
+  and at least a few pixels wide and tall.
+- No bare film? Press **Skip**.
+
+## Scanning
 
 ### The frame isn't found
 
-Look at the app's live view (or run `rollscan preview` and open the picture). Red boxes
-are the gaps the frame was placed by, faint boxes bright bands it ignored, green lines
-the frame's edges and center.
+Look at the app's live view. Red boxes are the gaps the frame was placed by, faint boxes
+bright bands it ignored, green lines the frame's edges and center.
 
 - **No red boxes:** the gaps are out of view or too dark. Frame a little wider, with some
   gap on both sides, and check the exposure neither clips the base to pure white nor
@@ -168,7 +174,7 @@ the frame's edges and center.
 - **The strip runs up and down in the picture:** it must run left to right. Rotate the
   camera.
 - **A red box inside a picture:** a pale area passed for a gap. Calibration saves the
-  frame width, so only gaps a frame apart are accepted: re-run `calibrate` on a frame
+  frame width, so only gaps a frame apart are accepted: calibrate again on a frame
   detected correctly.
 - **Thin negatives:** where the picture is as clear as the base, the frame's edge is
   invisible. The scanner uses the frame before or after if that one is dense; otherwise
@@ -176,20 +182,41 @@ the frame's edges and center.
   the neighbours.
 - **Frames found in the wrong place after an update:** calibrate again. Calibrations made
   before the gap's width was recorded place thin frames less well.
-- **Slides:** add `--polarity positive` before the command.
+- **Slides:** pick **Slide** under **Film** (`--polarity positive` on the command line).
+
+On the command line, `rollscan preview` saves the same marks on a picture
+([command line](command-line.md#calibrate)).
 
 ### Frames come out slightly off-center
 
-- Re-run `calibrate` after any change to the lens, camera height or magnification.
-- Two calibrations should give nearly the same numbers. If pixels per motor step differ
-  by more than a percent or two, the film slips or catches between motor and camera.
+- Calibrate again after any change to the lens, camera height or magnification.
+- Two calibrations should give nearly the same numbers (in the **Activity** log). If
+  pixels per motor step differ by more than a percent or two, the film slips or catches
+  between motor and camera.
 - The first frames of a roll are the least accurate, while the scanner learns your
   camera's frame spacing.
 
 ### "won't center … calibration may be stale"
 
-The corrections aren't converging: the calibration no longer matches the setup. Re-run
-`calibrate`.
+The corrections aren't converging: the calibration no longer matches the setup.
+Calibrate again.
+
+### "This film is clearer than the base measured at the calibration"
+
+Nothing on a film is clearer than its base, so the base measured is another film's, or
+the exposure or lamp changed. The scan waits:
+
+- **Stop scan**, calibrate again for this film, and start over: right when you did change
+  something.
+- **Go on with a guess**: for the rest of the scan, the base is guessed from each picture,
+  as when nothing was measured.
+
+Keep the camera on manual exposure from calibration to the end of the scan.
+
+### A file already exists
+
+Scans are never overwritten. Change the **File name** or the **First number** (on the
+command line, another `--name`, or `--start` to continue the numbering).
 
 ## The app
 
@@ -218,30 +245,13 @@ in the log above or in the terminal it was started from.
 - **Windows:** install the graphics driver from the maker of the graphics card (Intel,
   AMD, NVIDIA) rather than Windows' basic display adapter.
 
-The command line (`rollscan scan`, `rollscan calibrate`...) opens no window and works
-without one.
+The [command line](command-line.md) opens no window and works without one.
 
-### "Port busy" when using the command line or uploading to the Arduino
-
-The running app holds the camera and the scanner. Press **Quit** in the app first.
-
-### The app says "No scanner found" or "No camera found"
+### "No scanner found" or "No camera found"
 
 Plug it in and press **Refresh**. For the scanner, pick the right port in the list if
-there are several.
-
-## Software
-
-### `scan` says a file already exists
-
-Scans are never overwritten. Use another `--name`, or continue the numbering with
-`--start`.
-
-### Errors about the serial port on Linux ("Permission denied")
-
-Your user needs access to the Arduino's serial port. The `.deb` installs a rule for it;
-with the AppImage, install it yourself
-([installation](installation.md#other-linux-appimage)), then replug the Arduino.
+there are several. For the camera, see [the app doesn't find the
+camera](#the-app-doesnt-find-the-camera).
 
 ### `rollscan: command not found`, or "couldn't run gphoto2"
 

@@ -1,16 +1,39 @@
 # Turning a negative into a positive
 
-The app turns the RAW file of a frame shot on the scanner into a positive, saved as a
-TIFF (16 or 8 bits) or a JPEG. Colour or black-and-white; no camera or Arduino needed.
+The camera's pictures of a negative are still negatives. **Convert**, in the app, turns
+their RAW files into positives, colour or black and white, saved as TIFF (16 or 8 bits)
+or JPEG, or sent to RollNote. No camera or Arduino needed: it works on any RAW negative
+shot on the scanner.
 
-## In the app
+The pictures on this page show RAW files of a black-and-white roll shot with an X-T5 on
+the scanner.
 
-Pick **Convert** at the top of the window. The picture takes the middle, with its tools
-on its left and a toolbar under it; the negatives run in a strip of thumbnails under
-that; **Presets** sit at the far left, and the panel on the right has two tabs, **This
-negative** (what changes the one shown) and **All negatives** (what serves every one).
-Tab hides both side panels. Point at any control for a moment to see what it does and
-its key; `?` lists the keys.
+## The Convert view
+
+Pick **Convert** at the top of the window.
+
+![The Convert view: a negative converted to a positive, with the film's base and the frame drawn on it](images/app-convert.png)
+
+*A black-and-white negative converted: the tools on the left of the picture, the
+negatives in a strip under it, the negative's adjustments on the right.*
+
+| Where | What is there |
+|---|---|
+| Left | **Presets**: looks set at a click, the app's and yours |
+| Left of the picture | What a click on it does: **Move**, **Film base**, **Frame**, **Greys**; then **Pick a grey**, **Pick the black point**, **Pick the white point**, the two turns and the crop |
+| Under the picture | A toolbar: the frame's shape while drawing frames, "As shot", **Before / after**, **Clipping**, the zoom, the side panels' button and **Picture alone** |
+| Bottom | The negatives, as thumbnails marked converted, adjusted or saved, and which are selected |
+| Right | Two tabs. **This negative**: as shot or positive, the histogram, the warnings and the adjustments. **All negatives**: what is drawn, the colour layers, the clipping, and what was saved or sent. Under both, **Copy**, **Save**, and, with negatives selected, **Convert N** |
+
+Point at any control for a moment to see what it does and its key; `?` lists the keys.
+The panels hide and show as in Scan: each on its own with the toolbar's buttons or `F7`,
+`F6` and `F8`, the sides with **Tab**, all of them with **Shift + Tab**; drag their inner
+edges, the strip's too, to resize them.
+
+## Converting, step by step
+
+In short: bring in the negatives, draw the film's base and the frame, convert, adjust,
+save.
 
 1. **Bring in the negatives.** The RAW files of the latest scan of negatives come in by
    themselves when **Convert** is shown, during the scan or after. After a scan,
@@ -121,9 +144,8 @@ its key; `?` lists the keys.
    them on the negatives selected, or the one shown. A **preset**, at the left, sets a
    look the same way; **+** beside **Presets** keeps the one shown's as yours.
 
-   To judge an adjustment, **Before / after** (`V`) shows the negative as shot and its
-   positive either side of a line to drag, and **Clipping** (`J`) paints what clips:
-   red where a channel is at its brightest, blue at its darkest.
+   To judge an adjustment, use **Before / after** (`V`) and **Clipping** (`J`)
+   ([Looking closer](#looking-closer)).
 9. **Save** (or `S`) the negative shown, or, with negatives selected, **Save N** saves
    them all, converted on the screen or not. A dialog asks first:
    - **Folder**: the scans' folder at first; **Choose…** picks another. The scans' own
@@ -143,43 +165,93 @@ was shot far too dark, a negative is thin, or film holder shows inside the frame
 **Details** shows the base, white balance, black and white points, and the layers used
 ("set" when they were not measured).
 
-## From the command line
+## Looking closer
 
-`rollscan convert` does the same to one file:
+**Picture alone** (or `F`) puts the window full screen with only the picture and its
+toolbar: no panels, strip or tools. Their keys still work. `F`, `Esc` or the same button
+brings everything back.
 
-```bash
-rollscan convert DSCF0012.RAF \
-    --base 6620,6880,500,4500 \
-    --frame 1560,6480,120,5040
-```
+![The positive alone, full screen, with only its toolbar under it](images/app-convert-alone.png)
 
-- `--base x0,x1,y0,y1`: bare film, a gap or the rebate. Without it, the clearest film in
-  the picture is used, which is wrong when bare light shows around the film or through
-  a sprocket hole.
-- `--frame x0,x1,y0,y1`: the frame, without rebate, gaps or holes. Default: the middle
-  of the picture.
-- `--layers r,b`: red's and blue's layer contrast as a share of green's. Default:
-  measured on the frame. `--layers-from x0,x1,y0,y1`, given once or more, solves them from
-  areas that were grey in the scene.
-- `--clip-shadows 0.5`, `--clip-highlights 0.001`: percent of the frame clipped to black
-  and to white, per channel.
-- `--black r,g,b`, `--white r,g,b`: black and white points by hand, as the command
-  prints them. `--black-at`, `--white-at` take an area of the negative instead, each
-  channel its own, refused when black would land above white.
-- `--base-rgb r,g,b`: a base measured before, as the sensor reads it.
-- `--black-point`, `--white-point`, `--shadow-warmth`, `--shadow-tint`,
-  `--highlight-warmth`, `--highlight-tint`, `--warmth`, `--tint`, `--saturation`,
-  `--contrast`, `--brightness`, `--exposure`: adjust the positive, -1 to 1; 0 changes
-  nothing.
-- `--grey-at x0,x1,y0,y1`: an area to come out grey: sets warmth and tint.
-- `--curve 0:0,0.5:0.6,1:1`: a curve through points `x:y`, 0 to 1, on the three channels,
-  flat before its first point and after its last; `--curve-red`, `--curve-green`,
-  `--curve-blue` on one.
-- `--black-and-white`: a grey TIFF.
-- `--rotate 90`: turn the saved positive clockwise, 90, 180 or 270 degrees.
+**Before / after** (or `V`), on a converted negative, shows it as shot at the left of a
+line and as a positive at the right, placed alike: drag the line along the picture to
+compare. `V` or `Esc` leaves it.
 
-It prints the base, white balance, layers and both points, so a whole roll can share
-them.
+![Before / after on a radio telescope: the negative as shot at the left of the line, the positive at its right](images/app-convert-split.png)
+
+**Clipping** (or `J`) paints over the picture what the positive clips: red where a
+channel is at its brightest, blue where one is at its darkest. The two small triangles at
+the top corners of the histogram light up when more than 1 % of the frame clips at that
+end; a click on either does the same as `J`.
+
+![Clipping on: the highlights the positive clips painted red over the picture, the histogram's highlights triangle lit](images/app-convert-clipping.png)
+
+## Presets
+
+**Presets**, at the left, set a look at a click: Neutral, Punchy, Soft, Warm, Cool, Black
+and white, High-contrast black and white. Point at one to see what it sets. It goes on
+the negatives selected, or the one shown, and sets the tone, colour and curves, never the
+frame, the turn or the black and white points picked. **+** beside **Presets** keeps the
+negative shown's settings as a preset of yours, under a name; the **×** that appears on
+one of yours removes it.
+
+![The presets at the left of Convert, the app's seven and one of yours, Night](images/app-convert-presets.png)
+
+## Send to RollNote
+
+When **RollNote** sends **Positives** ([Send to RollNote](using-the-app.md#send-to-rollnote)),
+**Send to RollNote**, next to **Save** in the right panel, sends the negatives selected,
+or the one shown when none is. Each is converted as it is set on the screen, without being
+saved, so there's no need to press **Save** first. The app asks before sending, saying how
+many and to which shoot.
+
+![Convert asking before it sends four positives to the RollNote shoot Lisieux in red](images/app-convert-rollnote.png)
+
+*Four negatives selected and converted: **Send 4 to RollNote** asks first.*
+
+They go in file order (`roll_07` before `roll_14`) to the shoot's frames without a
+picture; when there are fewer such frames than negatives, the last ones aren't sent. No
+frame is added and no picture replaced. When a negative would land on a frame of another
+number (`roll_14` on frame 1), the app says which and asks before sending. What was
+sent, and to which frame, shows under **All negatives**, **Saved**.
+
+## Keyboard shortcuts
+
+| Key | What it does |
+|---|---|
+| Left, Right | Show the previous or the next negative |
+| Ctrl + click, Shift + click | Select a negative in the strip, or the ones between |
+| Ctrl + A, Esc | Select every negative, or none |
+| `Y` | Convert the negative shown, or show it as shot again |
+| Shift + `Y` | Convert the negatives selected, or show them all as shot again |
+| `C` | Show only the frame, or the whole picture again |
+| `F` | Show the picture alone, full screen; `F` or Esc brings the panels back |
+| `B`, held | Show the negative as shot, to compare |
+| `V` | Before and after side by side, the line between them dragged; `V` or Esc leaves |
+| `J` | Show the clipped highlights red and the clipped shadows blue on the picture |
+| Ctrl + `C`, Ctrl + `V` | Copy the tone, colour and curves of the negative shown; paste them on the negatives selected, or the one shown (Cmd on a Mac) |
+| Tab | Hide or show both side panels |
+| Shift + Tab | Hide or show every panel, the strip too |
+| `F7`, `F8` | Hide or show the presets, or the panel at the right |
+| `F6` | Hide or show the strip of negatives |
+| `S` | Save the positive shown |
+| `H` | Move: a click draws nothing, a drag moves the picture once zoomed in |
+| `1`, `2`, `3` (`&`, `é`, `"` on a French keyboard) | Draw the film base, the frame or greys; Esc goes back to Move |
+| `G` | Pick a grey; Esc stops |
+| `K`, `W` | Pick the black or the white point of each channel; Esc stops |
+| `[`, `]` | Turn the negative shown a quarter left or right |
+| `+`, `-`, `0` (`à`) | Zoom in, out, or show the whole picture |
+| `?` | Show the list |
+
+On the picture, the mouse wheel zooms; with **Move**, Space held, or the middle button,
+dragging moves the picture.
+
+One file at a time from a terminal: [`rollscan convert`](command-line.md#convert).
+
+---
+
+*The rest of this page is how the conversion works, for the curious. Nothing in it is
+needed to convert a roll.*
 
 ## What goes in
 

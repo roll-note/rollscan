@@ -54,6 +54,54 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 Expect to tune the detection on your own negatives. Reports and pull requests are
 welcome; see [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Get started
+
+1. **[Build the scanner](docs/build-guide.md):** parts list, printing, assembly, wiring
+   and flashing the Arduino. [Which parts to print](hardware/README.md) for your film.
+2. **[Install the app](docs/installation.md)** on Linux, Windows or macOS.
+3. **[Scan your first roll](docs/using-the-app.md):** set up the camera, calibrate,
+   scan.
+4. **[Turn the negatives into positives](docs/negative-conversion.md)** in the app's
+   Convert view.
+
+Something not working? See [troubleshooting](docs/troubleshooting.md). Prefer a
+terminal? Calibrating, scanning and converting are also
+[commands](docs/command-line.md).
+
+### What you need besides the printed parts
+
+- An Arduino Uno, a 28BYJ-48 stepper, an SG90 servo and three push buttons
+  ([full list](docs/build-guide.md#what-you-need)).
+- A digital camera that [gphoto2](http://www.gphoto.org/proj/libgphoto2/support.php)
+  can trigger over USB, with a macro lens, on a copy stand or tripod pointing down.
+  Developed with a **Fujifilm X-T5** and a **Laowa 65 mm f/2.8 2× Ultra Macro APO**;
+  other gphoto2 cameras should work but are untested.
+- A flat LED light panel for backlighting (the legs are sized for a 20 mm thick panel;
+  change one parameter for yours).
+- A computer running Linux, Windows 11 (Windows 10 untested) or macOS (untested).
+
+## The app
+
+![The scanner app](docs/images/app.png)
+
+*The app running against the simulated scanner used by the tests, calibrated and ready to
+scan: the live view shows the red boxes around the gaps it found between frames, the
+green line at the frame's center and the white line at the middle of the picture.*
+
+Choose your film and frame size, **Calibrate** for the film you loaded, then **Start
+scan**. The window shows what the camera sees, live, with the gaps and the frame's center
+drawn on it. If a frame can't be found, the scan pauses and asks you to line it up with
+the arrows. Give it a [RollNote](https://roll-note.com) key and pick a shoot, and the
+pictures fill its frames that have none yet.
+
+![The Convert tab](docs/images/app-convert-adjust.png)
+
+*A black-and-white negative converted in the Convert tab: its white point picked on a
+cloud, warmer mid-tones, cropped to the frame.*
+
+**Convert** turns the RAW negatives into positives, colour or black and white, saved as
+TIFF or JPEG, or sent to RollNote.
+
 ## How a scan works
 
 ```
@@ -66,94 +114,7 @@ for each frame:
 Between two frames, a negative is bare film base: the brightest part of the strip, and
 evenly bright from top to bottom. The software finds those gaps in each photo, works out
 how far the frame is from the center, and converts that to motor steps using a one-time
-calibration. More detail in [docs/how-it-works.md](docs/how-it-works.md).
-
-## The app
-
-![The scanner app](docs/images/app.png)
-
-*The app running against the simulated scanner used by the tests, calibrated and ready to
-scan: the live view shows the red boxes around the gaps it found between frames, the
-green line at the frame's center and the white line at the middle of the picture.*
-
-Choose your film and frame size, press **Test motor & servo** to check the hardware
-(no camera needed), **Calibrate** for the film you loaded, then **Start scan**. If a frame can't be found,
-the scan pauses and asks you to line it up with the arrows. The window shows what the
-camera sees, live, with the gaps and the frame's center drawn on it. Your settings are
-remembered. The app runs on your computer, in its own window. Give it a
-[RollNote](https://roll-note.com) key and pick a shoot, and the pictures fill its frames
-that have none yet.
-
-![The Convert tab](docs/images/app-convert-adjust.png)
-
-*A black-and-white negative converted in the Convert tab: its white point picked on a
-cloud, warmer mid-tones, cropped to the frame.*
-
-**Convert** turns the RAW negatives into positives, colour or black and white: draw the
-film's base and the frame, convert, pick the black and white points on the picture or
-adjust by hand, then save TIFF files (16 or 8 bits) or JPEG, or send them to RollNote.
-[Turning a negative into a positive](docs/negative-conversion.md) says how.
-
-**[Using the app](docs/using-the-app.md)** goes through the window and a first roll,
-step by step.
-
-## Build one
-
-The **[build guide](docs/build-guide.md)** walks through everything: parts list,
-printing, assembly, wiring, flashing the Arduino, setting up the camera, calibrating, and
-your first scan.
-
-In short:
-
-1. Print the parts in [`hardware/stl/`](hardware/stl/) ([which ones](hardware/README.md)).
-2. Wire the stepper, servo and buttons to an Arduino Uno and flash
-   [`firmware/film_scanner`](firmware/film_scanner/film_scanner.ino).
-3. Install the app for your system, from the
-   [releases page](https://forgejo.eliottbidault.fr/RollNote/rollscan/releases):
-
-   | System | What to install | Status |
-   |---|---|---|
-   | Debian, Ubuntu | the `.deb` package | Run on Debian 13 and Ubuntu with the scanner |
-   | Other Linux | the AppImage | Run with the scanner |
-   | macOS | the `.dmg` | Untested |
-   | Windows | the `-setup.exe` installer | Run on Windows 11 with the scanner |
-
-   Or download and install it in one command, on Linux or macOS (untested on macOS,
-   where it builds the app):
-
-   ```bash
-   curl -fsSL https://scan.roll-note.com/install.sh | sh
-   ```
-
-   or on Windows, in PowerShell (untested):
-
-   ```powershell
-   irm https://scan.roll-note.com/install.ps1 | iex
-   ```
-
-   Then open **Rollscan** from your applications. Details and manual steps:
-   [installation](docs/installation.md).
-
-Prefer the command line? Calibrating and scanning are commands too (measuring the film's
-base is in the app only):
-
-```bash
-rollscan calibrate --format 35mm
-rollscan scan 35mm 36 --name roll42 --out ~/scans/roll42
-```
-
-Something not working? See [troubleshooting](docs/troubleshooting.md).
-
-## Requirements
-
-- A digital camera that [gphoto2](http://www.gphoto.org/proj/libgphoto2/support.php)
-  can trigger over USB, with a macro lens, on a copy stand or tripod pointing down.
-  Developed with a **Fujifilm X-T5** and a **Laowa 65 mm f/2.8 2× Ultra Macro APO**;
-  other gphoto2 cameras should work but are untested.
-- A flat LED light panel for backlighting (the legs are sized for a 20 mm thick panel;
-  change one parameter for yours).
-- A computer running Linux, Windows 11 (Windows 10 untested) or macOS (untested): see
-  [installing the software](docs/installation.md).
+calibration. More in [how it works](docs/how-it-works.md).
 
 ## Repository layout
 
@@ -165,7 +126,7 @@ Something not working? See [troubleshooting](docs/troubleshooting.md).
 | [`packaging/`](packaging/), [`icons/`](icons/) | What goes into the installable packages |
 | [`brand/`](brand/) | The logo (the mark, the wordmark and the lockup, for light and dark backgrounds), and the colours and fonts the website uses (`tokens.css`, `fonts/`) |
 | [`reference/`](reference/) | The Python the app was ported from, which draws the figures of the frame detection doc |
-| [`docs/`](docs/) | Build guide, installation, using the app, how it works, negative conversion, troubleshooting |
+| [`docs/`](docs/) | Build guide, installation, using the app, negative conversion, troubleshooting, command line, how it works, frame detection |
 | [`site/`](site/) | The website, built from the docs and the hardware files |
 
 ## License
