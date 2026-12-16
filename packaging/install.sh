@@ -34,8 +34,8 @@ as_root() {
 
 download() { curl -fsSL --retry 3 -o "$2" "$1"; }
 
-# The newest release that has the file this system needs: releases come newest first, and
-# one can have no files at all.
+# The newest release that has the file this system needs: releases come newest first,
+# without pre-releases (the download page offers the same), and one can have no files at all.
 latest_url() {
     grep -o '"browser_download_url":"[^"]*"' "$work/releases.json" \
         | sed 's/^"browser_download_url":"//; s/"$//' \
@@ -246,7 +246,7 @@ main() {
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     trap 'exit 130' INT TERM
-    curl -fsSL --retry 3 -o "$work/releases.json" "$API/releases?limit=20" \
+    curl -fsSL --retry 3 -o "$work/releases.json" "$API/releases?limit=20&pre-release=false" \
         || fail "could not reach Forgejo to find the latest release."
 
     if [ "$(uname -s)" = Darwin ]; then
