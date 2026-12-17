@@ -6,7 +6,7 @@ use gpui_kit::base::SelectableText;
 use gpui_kit::component::accordion::Accordion;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::NumberInput;
 use gpui_kit::component::slider::Slider as SliderBar;
 use gpui_kit::component::tab::{Tab as TabItem, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
@@ -735,10 +735,11 @@ impl ConvertView {
             )
             .child(
                 div().w(px(56.)).flex_none().child(
-                    Input::new(field)
+                    NumberInput::new(field)
+                        .stepper(false)
                         .small()
                         .disabled(off)
-                        .aria_label(format!("{}, from -100 to 100", slider.name())),
+                        .accessibility_label(format!("{}, from -100 to 100", slider.name())),
                 ),
             )
             .child(
@@ -771,7 +772,7 @@ impl ConvertView {
                     .when(angle != 0, |l| l.font_weight(FontWeight::SEMIBOLD))
                     .when(off, |l| l.text_color(theme.muted_foreground))
                     .tip_keys(
-                        "Degrees the negative is turned to make it level, clockwise above 0: before anything is drawn on it, and in the saved file. Shift + [ or ] turns it a tenth.",
+                        "Degrees the negative is turned to make it level, clockwise above 0: before anything is drawn on it, and in the saved file. Alt + ← or → turns it a tenth, and so do ↑ ↓ in the field.",
                         &StraightenRight,
                         CONTEXT,
                     )
@@ -799,10 +800,11 @@ impl ConvertView {
             )
             .child(
                 div().w(px(56.)).flex_none().child(
-                    Input::new(&self.angle_field)
+                    NumberInput::new(&self.angle_field)
+                        .stepper(false)
                         .small()
                         .disabled(off)
-                        .aria_label("Straighten, in degrees from -45 to 45, to a tenth"),
+                        .accessibility_label("Straighten, in degrees from -45 to 45, to a tenth"),
                 ),
             )
             .child(
@@ -1114,7 +1116,11 @@ impl ConvertView {
                 .text_sm()
                 .tip(tip_text)
                 .child(SelectableText::new("name", name))
-                .child(div().flex_1().child(Input::new(input).disabled(disabled)))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(NumberInput::new(input).stepper(false).disabled(disabled)),
+                )
         };
         let layers = v_flex()
             .gap_3()

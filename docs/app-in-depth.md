@@ -440,11 +440,12 @@ save.
 
    To level a negative shot askew, **Straighten**, at the top of the right panel, turns
    it by degrees, clockwise above 0, from -45 to 45: drag the slider, type the angle to a
-   tenth, or press Shift + `[` or `]` for a tenth at a time. A double click on the slider
-   or the arrow beside it puts it back to 0. It works as shot or as a positive, and comes
-   before everything else: the base, the frame, the greys and the points are drawn on the
-   picture straightened, and the corners it brings in are left out of the levels, as the
-   film holder is. It is copied with the rotation, but not pasted or put by a preset.
+   tenth, or press `↑` or `↓` in the field, or Alt + `←` or `→`, for a tenth at a time. A
+   double click on the slider or the arrow beside it puts it back to 0. It works as shot
+   or as a positive, and comes before everything else: the base, the frame, the greys and
+   the points are drawn on the picture straightened, and the corners it brings in are
+   left out of the levels, as the film holder is. It is copied with the rotation, but not
+   pasted or put by a preset.
 8. **Copy to others.** The copy button beside **Save** gives other negatives the
    settings of the one shown. Tick what to copy: tone, colour, curves, rotation, frame,
    each shown with its value; a part with nothing set puts theirs back to none. Then pick
@@ -577,7 +578,8 @@ On the picture, the mouse wheel zooms and dragging pans.
 | `G` | Pick a grey; Esc stops |
 | `K`, `W` | Pick the black or the white point of each channel; Esc stops |
 | `[`, `]` | Turn the negative shown a quarter left or right |
-| Shift + `[`, `]` (`{`, `}`) | Straighten the negative shown a tenth of a degree left or right |
+| Alt + `←`, `→` (`{`, `}` on a US keyboard) | Straighten the negative shown a tenth of a degree left or right |
+| `↑`, `↓` in a number field | One step more or less: 1 for an adjustment, a tenth of a degree for **Straighten**, a hundredth for a layer |
 | `+`, `-`, `0` (`à`) | Zoom in, out, or show the whole picture |
 | `?` | Show the list |
 

@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::app::alert;
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, NumberInputEvent, StepAction};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
@@ -113,7 +113,10 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("w", PickWhite, keys),
         KeyBinding::new("[", TurnLeft, keys),
         KeyBinding::new("]", TurnRight, keys),
-        // a tenth of a degree: Shift and the same keys, "{" and "}" on most keyboards
+        // a tenth of a degree: Alt and the arrows on any keyboard; "{" and "}" (Shift and
+        // the same keys) where "[" and "]" need no AltGr
+        KeyBinding::new("alt-left", StraightenLeft, keys),
+        KeyBinding::new("alt-right", StraightenRight, keys),
         KeyBinding::new("{", StraightenLeft, keys),
         KeyBinding::new("shift-[", StraightenLeft, keys),
         KeyBinding::new("}", StraightenRight, keys),
@@ -205,7 +208,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ),
     ("[ ]", "Turn the negative shown a quarter left or right"),
     (
-        "{ }",
+        "Alt + ← → ({ })",
         "Straighten the negative shown a tenth of a degree left or right",
     ),
     ("+ -", "Zoom in or out of the picture"),
@@ -403,7 +406,14 @@ impl ConvertView {
                     .step(1.)
                     .default_value(0.)
             });
-            let field = cx.new(|cx| InputState::new(window, cx).default_value("0"));
+            // ↑ ↓ in the field: one at a time
+            let field = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value("0")
+                    .step(1.)
+                    .min(-100.)
+                    .max(100.)
+            });
             subscriptions.push(cx.subscribe_in(
                 &state,
                 window,
@@ -447,7 +457,13 @@ impl ConvertView {
                 .step(0.1)
                 .default_value(0.)
         });
-        let angle_field = cx.new(|cx| InputState::new(window, cx).default_value("0"));
+        let angle_field = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("0")
+                .step(0.1)
+                .min(-max as f64)
+                .max(max as f64)
+        });
         subscriptions.push(cx.subscribe_in(
             &angle_bar,
             window,
@@ -476,8 +492,18 @@ impl ConvertView {
             },
         ));
 
-        let clip_shadows = cx.new(|cx| InputState::new(window, cx).default_value("0.5"));
-        let clip_highlights = cx.new(|cx| InputState::new(window, cx).default_value("0.001"));
+        let clip_shadows = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("0.5")
+                .step(0.1)
+                .min(0.)
+        });
+        let clip_highlights = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("0.001")
+                .step(0.001)
+                .min(0.)
+        });
         for (field, shadows) in [(&clip_shadows, true), (&clip_highlights, false)] {
             subscriptions.push(cx.subscribe_in(
                 field,
@@ -498,9 +524,16 @@ impl ConvertView {
                 },
             ));
         }
-        let layer_red = cx.new(|cx| InputState::new(window, cx).placeholder("auto"));
-        let layer_blue = cx.new(|cx| InputState::new(window, cx).placeholder("auto"));
-        for field in [&layer_red, &layer_blue] {
+        // stepped here, not by the field: an empty one starts from what was measured
+        let layer_field = |window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                let mut field = InputState::new(window, cx).placeholder("auto");
+                field.set_step(None, window, cx);
+                field
+            })
+        };
+        let (layer_red, layer_blue) = (layer_field(window, cx), layer_field(window, cx));
+        for (field, red) in [(&layer_red, true), (&layer_blue, false)] {
             subscriptions.push(cx.subscribe_in(
                 field,
                 window,
@@ -508,6 +541,13 @@ impl ConvertView {
                     if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                         this.layers_typed(window, cx);
                     }
+                },
+            ));
+            subscriptions.push(cx.subscribe_in(
+                field,
+                window,
+                move |this, _, NumberInputEvent::Step(action): &NumberInputEvent, window, cx| {
+                    this.step_layer(red, *action, window, cx);
                 },
             ));
         }
@@ -1482,6 +1522,33 @@ impl ConvertView {
             .unwrap_or_else(|| {
                 panels::size(STRIP, STRIP_HEIGHT, panels::STRIP_MIN, panels::STRIP_MAX)
             })
+    }
+
+    /// ↑ ↓ in a layer's field: a hundredth more or less, from what is typed or else from what
+    /// was measured, held between 0.5 and 2.
+    fn step_layer(
+        &mut self,
+        red: bool,
+        action: StepAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (field, c) = if red {
+            (self.layer_red.clone(), 0)
+        } else {
+            (self.layer_blue.clone(), 2)
+        };
+        let now = field.read(cx).value().trim().parse::<f32>().ok();
+        let now = now.unwrap_or_else(|| self.measured_layers().map_or(1.0, |m| m[c]));
+        let step = match action {
+            StepAction::Increment => 0.01,
+            StepAction::Decrement => -0.01,
+        };
+        let next = ((now + step) * 100.0).round() / 100.0;
+        field.update(cx, |field, cx| {
+            field.set_value(format!("{:.2}", next.clamp(0.5, 2.0)), window, cx)
+        });
+        self.layers_typed(window, cx);
     }
 
     /// The layers typed: both fields empty measures them on each negative again; one

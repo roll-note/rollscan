@@ -32,8 +32,8 @@ will look familiar.
    or the rebate. It serves every negative of the film.
 3. **Frame.** Pick the green tool (`2`) and drag a rectangle just inside the frame. A
    negative shot askew? Make it level first with **Straighten**, at the top right: a
-   slider and a field in degrees, to a tenth (Shift + `[` or `]` turns it a tenth). What
-   is drawn on it is then drawn on the picture straightened.
+   slider and a field in degrees, to a tenth (`↑` `↓` in the field, or Alt + `←` `→`,
+   turn it a tenth). What is drawn on it is then drawn on the picture straightened.
 
    ![A negative with the film's base, the frame and a grey drawn on it](images/app-convert-draw.png)
 
