@@ -149,12 +149,18 @@ measuring the base of the film to be scanned (`measure_base()` in
 With a measured base, the two tests become:
 
 ```python
-gap_cols = (mean > level_at(x) - 0.04) & (std < max(0.02, 1.5 * grain))
+gap_cols = (mean > level_at(x) - 0.04) & (std < max(1.5 * grain, min(3 * grain, 0.02)))
 ```
 
 `level_at(x)` is the light across the picture if a blank frame was measured, the single
 level otherwise. A measure refuses anything not all bare film (a blank frame with a picture
 in it, a rectangle over a gap's edge).
+
+**A fine-grained base is held to its own grain.** A grainy live view gets more room than
+`0.02`; a fine one gets less: three times its grain. In an X-T5's live view a disposable
+camera's roll measured a base grain of 0.0046, and its thin frames were as clear as the
+base along their edges but uneven by 0.016 and more. Under the fixed `0.02` that clear
+picture joined the gaps, their ends moved into the frame, and the frame wasn't found.
 
 **The measure belongs to one film, one exposure and one lamp.** A colour negative's orange
 base is less clear than a black-and-white one. On the prototype the base read 0.54, 0.58
@@ -290,9 +296,17 @@ base, say) can mimic a frame's end, and used to veto the right reading.
 **An edge that is not seen only counts here**, as one reading among others: never paired to
 call a frame `ok`, and nothing is derived from it.
 
-Pass: status `partial` (the readings' average). Fail: status `none`, and the scan asks you
-to line the frame up, often on a very thin roll: with no density at any edge nearby, there
-is nothing to see.
+Pass: status `partial` (the readings' average).
+
+**No edge at all, with the base measured.** A frame too thin to be dense anywhere near its
+edges shows none. Held to the measured grain, though, a run is bare film, not just clear
+picture: two runs from half a gap's width to 1.5 gaps, a frame's width apart (±5%) and
+placing the frame within 15% of the frame width from the center, are its gaps: status
+`ok`. The half gap allows for cameras that space their frames unevenly (the disposable
+camera above: gaps of 26 to 46 px where the calibration said 44).
+
+Otherwise: status `none`, and the scan asks you to line the frame up, often on a very thin
+roll: with nothing dense nearby and no gap as even as the base, there is nothing to see.
 
 ### The whole decision tree
 
@@ -548,6 +562,7 @@ usually says why.
 | `BASE_MARGIN` | 0.04 | detect | a gap column is within this of the base brightness |
 | `GAP_MAX_STD` | 0.02 | detect | …and at most this uneven, top to bottom |
 | `GRAIN_MARGIN` | 1.5 | detect | with measured grain: a gap column may be this many times as uneven |
+| `BASE_GRAINS` | 3 | detect | ...and at most this many times, when that is under 0.02: clear picture stays out of the gap |
 | `BLANK_SPREAD` | 0.1 | detect | a blank frame's columns are within this of one another |
 | `MIN_PICKED` | 4 × 16 | detect | columns and rows a gap picked by hand must have |
 | `BaseLearner::WINDOW` | 5 | centering | frames the base is learned from, when it wasn't measured |
@@ -561,6 +576,7 @@ usually says why.
 | `DENSE_SHARE` | 0.5 | detect | a run's end is a frame edge if dense in this share of the rows |
 | `WIDE_RUN` | 1.5 | detect | a run wider than this many gaps may border the neighbouring frame |
 | `GAP_TOLERANCE` | 0.25 | detect | a run this close to the gap's width, dense on one side, is the gap |
+| `TWIN_GAP` | 0.5 | detect | with the base measured: two runs from this many gaps to `WIDE_RUN`, a frame apart, are its gaps |
 | `MAX_GAP_FRACTION` | 0.15 | detect | …or, without a gap width in the calibration, wider than this share of the frame |
 | `LONE_GAP_RANGE` | 0.15 | detect | edges on one side only must put the frame this close to center |
 | `LONE_GAP_AGREEMENT` | 0.02 | detect | several such readings must agree to this |

@@ -20,6 +20,11 @@ pub const NEARLY_EVEN_STD: f32 = 0.04;
 pub const MAX_BREAK: usize = 6;
 // With the base's grain measured on this film, a gap column may be this many times as uneven.
 pub const GRAIN_MARGIN: f32 = 1.5;
+// ...and no more than this many times, when that is under `GAP_MAX_STD`: picture as clear as
+// the base is still grainier than it, and must not join the gap (measured in an X-T5's live
+// view on a disposable camera's roll: base 0.0046, clear picture 0.016 and up, which the
+// fixed 0.02 let into the gaps and so lost the frames' edges).
+pub const BASE_GRAINS: f32 = 3.0;
 pub const BLANK_SPREAD: f32 = 0.1; // a blank frame's columns are within this of one another (the lamp falls off)
 pub const MIN_PICKED: (usize, usize) = (4, 16); // columns and rows a gap picked by hand must have
 pub const MIN_FRAME_FRACTION: f64 = 0.3; // a frame is at least this share of the image width
@@ -34,6 +39,11 @@ pub const WIDE_RUN: f64 = 1.5; // a bright run wider than this many gap widths i
 // gap: the frame on its other side starts there, however clear it is (measured on a real
 // roll: gaps of 41 px where the calibration said 43).
 pub const GAP_TOLERANCE: f64 = 0.25;
+// Two runs as even as a measured base, each from this many gap widths up to `WIDE_RUN`, a
+// frame's width apart, are the gaps either side of a frame too thin to show its edges (a
+// disposable camera spaces its frames unevenly: gaps of 26 to 46 px where the calibration
+// said 44).
+pub const TWIN_GAP: f64 = 0.5;
 pub const EDGE_PROBE: i64 = 4; // columns looked at just outside a run, to see what borders it
 // ...or up to this many columns further out: between a gap and the picture there can be a
 // soft fringe, as bright as the base but too uneven to be part of the run (measured in the
@@ -363,7 +373,9 @@ pub fn detect_frame_with(
     let guess = base_level(&mean);
     let level = |x: usize| base.map_or(guess, |measured| measured.level_at(x, w));
     let even = base.map_or(GAP_MAX_STD, |measured| {
-        GAP_MAX_STD.max(GRAIN_MARGIN * measured.grain)
+        (BASE_GRAINS * measured.grain)
+            .min(GAP_MAX_STD)
+            .max(GRAIN_MARGIN * measured.grain)
     });
     let nearly_even = NEARLY_EVEN_STD.max(2.0 * even);
     let bright_and = |limit: f32| -> Vec<bool> {
@@ -527,6 +539,38 @@ pub fn detect_frame_with(
             frame_width_px: Some(width),
             gaps,
         };
+    }
+
+    // No edge to go on, or edges that disagree: a frame too thin to show where it ends. With
+    // the base measured, a run is as even as bare film, not merely as clear: two runs about a
+    // gap's width, a frame's width apart and around the middle, are this frame's gaps.
+    if let (Some(_), Some(gap)) = (base, gap_px) {
+        let gap_sized = |&&(s, e): &&(usize, usize)| {
+            let run = (e - s) as f64;
+            (TWIN_GAP * gap..=WIDE_RUN * gap).contains(&run)
+        };
+        let off = |f: (f64, f64)| ((f.0 + f.1) / 2.0 - center).abs();
+        let mut twins: Option<(f64, f64)> = None;
+        for &(_, x0) in gaps.iter().filter(gap_sized) {
+            for &(x1, _) in gaps.iter().filter(gap_sized) {
+                let found = (x0 as f64, x1 as f64);
+                let fits = ((found.1 - found.0) - width).abs() <= WIDTH_TOLERANCE * width;
+                if fits
+                    && off(found) <= LONE_GAP_RANGE * width
+                    && twins.is_none_or(|best| off(found) < off(best))
+                {
+                    twins = Some(found);
+                }
+            }
+        }
+        if let Some((x0, x1)) = twins {
+            return Detection {
+                status: Status::Ok,
+                offset_px: Some((x0 + x1) / 2.0 - center),
+                frame_width_px: Some(x1 - x0),
+                gaps,
+            };
+        }
     }
 
     Detection::without_frame(Status::None, gaps)
@@ -1141,6 +1185,69 @@ mod tests {
         assert_eq!(d.gaps, [(100, 140), (884, 924)]);
         assert_eq!(d.status, Status::Ok);
         assert!(close(d.offset_px, 0.0, 1.0));
+    }
+
+    /// Seen on a disposable camera's roll, in an X-T5's live view: bare film with a fine
+    /// grain (0.004), gaps of 32 px where the calibration said 44, and a frame whose picture
+    /// is as clear as the base along both its edges, but grainier (0.016). The frame is 790
+    /// px wide, from 117 to 907, between the dense ends of the frames either side.
+    fn thin_frame_between_narrow_gaps() -> Gray {
+        let mut img = strip_1024(&[]);
+        let mut rng = Rng::new(11);
+        for cols in [85..117, 907..939] {
+            img.fill(0..768, cols, |_| rng.normal(0.9, 0.004));
+        }
+        for cols in [117..157, 891..907] {
+            img.fill(0..768, cols, |_| rng.normal(0.9, 0.016));
+        }
+        img
+    }
+
+    #[test]
+    fn a_fine_grained_base_keeps_picture_as_clear_out_of_the_gaps() {
+        let img = thin_frame_between_narrow_gaps();
+        let found = |grain: f32| {
+            detect_frame_with(
+                &img,
+                Negative,
+                Some(790.0),
+                Some(44.0),
+                Some(&measured(grain)),
+            )
+        };
+        // held to its own grain, a gap stops where the picture starts, however clear: the
+        // two gaps, a frame's width apart, place the frame
+        let d = found(0.004);
+        assert_eq!(d.gaps, [(85, 117), (907, 939)]);
+        assert_eq!(d.status, Status::Ok, "{d:?}");
+        assert!(close(d.offset_px, 0.0, 1.0), "{d:?}");
+        assert!(close(d.frame_width_px, 790.0, 1.0), "{d:?}");
+        // a grainier base lets the clear picture into the gaps, and the edges with it
+        assert_eq!(found(0.01).gaps, [(85, 157), (891, 939)]);
+    }
+
+    #[test]
+    fn two_gaps_with_no_dense_edge_beside_them_place_a_frame_near_the_middle() {
+        // the frames either side as clear as this one at their ends: no edge is seen at all
+        let mut img = thin_frame_between_narrow_gaps();
+        let mut rng = Rng::new(12);
+        for cols in [45..85, 939..979] {
+            img.fill(0..768, cols, |_| rng.normal(0.9, 0.016));
+        }
+        let base = measured(0.004);
+        let d = detect_frame_with(&img, Negative, Some(790.0), Some(44.0), Some(&base));
+        assert_eq!(d.gaps, [(85, 117), (907, 939)]);
+        assert_eq!(d.status, Status::Ok, "{d:?}");
+        assert!(close(d.offset_px, 0.0, 1.0), "{d:?}");
+        // the same two runs far from the middle are not believed
+        let d = detect_frame_with(
+            &roll(&img, 200),
+            Negative,
+            Some(790.0),
+            Some(44.0),
+            Some(&base),
+        );
+        assert_eq!(d.status, Status::None, "{d:?}");
     }
 
     #[test]
