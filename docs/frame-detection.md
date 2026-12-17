@@ -507,8 +507,11 @@ A position counts as **nothing here** when:
 - centering pulled the film **backwards** by more than half a frame: it found the frame it
   had *already* shot, so nothing new is ahead.
 
-The first time, the scan assumes a blank frame and looks one frame further. Twice in a row
-is the end of the strip, and the scan stops.
+The first time, the scanner guesses a blank frame, the second time in a row (or before
+the first frame) the end of the strip. The app asks with that guess offered first: **End
+of roll**, **Skip it** (look one frame further) or **Shoot it** (keep it as it is). The
+command line takes the guess: it looks one frame further, then stops. Found back where it
+was, the film went no further: that is taken as it is, with no question.
 
 ### When to ask for help
 
@@ -519,6 +522,7 @@ is the end of the strip, and the scan stops.
 | `uncertain`, more than 16 px off | pause: "won't center, calibration may be stale"; you line it up with the buttons |
 | `failed` | pause: "frame not found"; you line it up |
 | the film is clearer than its measured base | pause: the measure is not this film's; you choose to go on with a guess, or stop and calibrate again |
+| nothing here (see above) | pause in the app: end of roll, skip it, or shoot it; the command line takes the guess |
 
 ---
 

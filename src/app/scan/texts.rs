@@ -368,10 +368,14 @@ pub fn status_note(snap: &Snapshot) -> Option<(String, NoteKind)> {
         State::Error => (snap.message.clone(), NoteKind::Error),
         State::Shooting if snap.live => ("Checking the framing…".into(), NoteKind::Busy),
         State::WaitingForUser => (
-            if snap.waiting.as_ref().map(|w| w.kind) == Some(WaitingFor::FilmBase) {
-                "Waiting for you: go on with a guess of the film's base, or stop."
-            } else {
-                "Waiting for you to line up the frame."
+            match snap.waiting.as_ref().map(|w| w.kind) {
+                Some(WaitingFor::FilmBase) => {
+                    "Waiting for you: go on with a guess of the film's base, or stop."
+                }
+                Some(WaitingFor::BareFilm) => {
+                    "Waiting for you: the end of the roll, or a frame to skip or shoot?"
+                }
+                _ => "Waiting for you to line up the frame.",
             }
             .into(),
             NoteKind::Warn,
@@ -389,21 +393,60 @@ pub fn status_note(snap: &Snapshot) -> Option<(String, NoteKind)> {
     (!text.is_empty()).then_some((text, kind))
 }
 
-/// The banner over a paused scan: its title, its text, and what its first button says.
-pub fn pause_texts(waiting: &Waiting) -> (String, &'static str, &'static str) {
+/// What a paused scan can be told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reply {
+    Shoot,
+    Skip,
+    End,
+    Stop,
+}
+
+/// The banner over a paused scan: its title, its text, and its buttons, the one first the
+/// answer expected.
+pub fn pause_texts(waiting: &Waiting) -> (String, String, Vec<(Reply, &'static str)>) {
+    let n = waiting.n;
     match waiting.kind {
         WaitingFor::FilmBase => (
             "This film's base looks different".into(),
             "This film is clearer than the base measured at the calibration, so that measure \
              is not this film's. Go on with a guess of the base from each picture, or stop and \
-             calibrate again for this film.",
-            "Go on with a guess",
+             calibrate again for this film."
+                .into(),
+            vec![
+                (Reply::Shoot, "Go on with a guess"),
+                (Reply::Stop, "Stop scan"),
+            ],
         ),
         WaitingFor::LineUp => (
-            format!("Frame {} wasn't found", waiting.n),
-            "Line it up with the arrows below, then shoot it.",
-            "Shoot it",
+            format!("Frame {n} wasn't found"),
+            "Line it up with the arrows below, then shoot it.".into(),
+            vec![(Reply::Shoot, "Shoot it"), (Reply::Stop, "Stop scan")],
         ),
+        WaitingFor::BareFilm => {
+            let (end, skip, shoot) = (
+                (Reply::End, "End of roll"),
+                (Reply::Skip, "Skip it"),
+                (Reply::Shoot, "Shoot it"),
+            );
+            (
+                if waiting.end {
+                    format!("Frame {n}: the end of the roll?")
+                } else {
+                    format!("Frame {n} is bare film")
+                },
+                format!(
+                    "There is only bare film where frame {n} should be: the end of the roll, \
+                     or a blank or failed frame. Skip it to look one frame further, or shoot \
+                     it as it is, lined up with the arrows below."
+                ),
+                if waiting.end {
+                    vec![end, skip, shoot]
+                } else {
+                    vec![skip, shoot, end]
+                },
+            )
+        }
     }
 }
 
@@ -1016,17 +1059,24 @@ mod tests {
         assert!(!button);
         // the two steps before a calibration each have their own title
         assert_ne!(base_title(BaseStep::Base), base_title(BaseStep::Frame));
-        // a paused scan names the frame to line up, and the two pauses ask different things
-        let line_up = pause_texts(&Waiting {
-            n: 7,
-            kind: WaitingFor::LineUp,
-        });
-        let base = pause_texts(&Waiting {
-            n: 7,
-            kind: WaitingFor::FilmBase,
-        });
+        // a paused scan names the frame to line up, and the pauses ask different things
+        let waiting = |kind, end| Waiting { n: 7, kind, end };
+        let line_up = pause_texts(&waiting(WaitingFor::LineUp, false));
+        let base = pause_texts(&waiting(WaitingFor::FilmBase, false));
         assert!(line_up.0.contains('7'), "{line_up:?}");
         assert!(line_up.0 != base.0 && line_up.1 != base.1 && line_up.2 != base.2);
+        // bare film: the scanner's guess is the button offered first, and the three answers
+        // are always there
+        let first = |end| pause_texts(&waiting(WaitingFor::BareFilm, end)).2[0].0;
+        assert_eq!(first(true), Reply::End);
+        assert_eq!(first(false), Reply::Skip);
+        let mut replies: Vec<_> = pause_texts(&waiting(WaitingFor::BareFilm, false))
+            .2
+            .iter()
+            .map(|(reply, _)| format!("{reply:?}"))
+            .collect();
+        replies.sort();
+        assert_eq!(replies, ["End", "Shoot", "Skip"]);
         assert_eq!(frames_of("120").len(), 4);
         assert_eq!(format_name("pano"), "35mm panoramic");
     }

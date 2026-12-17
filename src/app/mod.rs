@@ -120,8 +120,9 @@ pub fn simulated_session() -> Arc<Session> {
     let rig = Rig::new(RigSpec {
         live: true,
         n_frames: 36,
-        // one frame the detector can't find, for the scan to pause on
+        // one frame the detector can't find, and one blank, for the scan to pause on
         undetectable: &[6],
+        blank: &[3],
         ..Default::default()
     });
     let port = Port {

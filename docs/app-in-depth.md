@@ -139,7 +139,7 @@ shot is not saved.
   folder picker; **Show scans in the file manager** opens it. It starts as
   `Pictures/film-scans` in your home folder (`Pictures/Film scans` on Windows).
 - **Frames**: frames on the strip, 1 to 99; 36 or 24 for an uncut roll. Too many is
-  fine: the scan stops at the end of the strip.
+  fine: at the end of the strip the scan asks, and **End of roll** ends it.
 - **First number**: the first file's number. 1 for a new roll; 7 for the second strip of
   a roll cut in sixes.
 
@@ -253,9 +253,13 @@ per frame on an X-T5.
 - **Do not press FRAME on the scanner.** The Arduino would advance on its own; the app
   notices, but that frame may be skipped.
 
-At the end of the strip, one empty position is skipped as a blank frame, two in a row end
-the film. For negatives, **Convert the N negatives** opens Convert with the scan's RAW
-files.
+Only bare film where a frame should be (a blank frame, a failed one, or the end of the
+strip) pauses the scan: **End of roll** ends it there, **Skip it** looks one frame
+further, **Shoot it** keeps the frame as it is, lined up with the film controls first if
+need be. The scanner's guess is the button offered first: **Skip it** for one empty
+position, **End of roll** for a second in a row, or before the first frame. The
+command line takes that guess without asking. For negatives, **Convert the N negatives**
+opens Convert with the scan's RAW files.
 
 The first frames need the most corrections. Once the scanner has learned the frame
 spacing of the camera that shot the roll, a few frames in, most are centered at once.

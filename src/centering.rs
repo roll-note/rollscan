@@ -287,6 +287,17 @@ pub struct ScanJob<'a> {
     pub start: u32, // number of the first file
 }
 
+/// What to do where a frame should be and there is only bare film, or no film.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bare {
+    /// The end of the roll: the scan ends here.
+    End,
+    /// A frame all the same (a failed or blank one): shot where it is.
+    Shoot,
+    /// Nothing to keep: looked for one frame further.
+    Skip,
+}
+
 /// How a scan talks to whoever started it.
 pub trait ScanEvents {
     /// Frame `n` can't be found or won't center: the user lines it up with the buttons
@@ -298,6 +309,12 @@ pub trait ScanEvents {
     /// picture, as without a measure; false to stop, and calibrate again.
     fn confirm_guess(&mut self, _n: u32, _arduino: &mut Arduino) -> bool {
         true
+    }
+    /// Where frame `n` should be there is only bare film, or no film: the end of the roll,
+    /// or a blank or failed frame. `end` is the scanner's guess: nothing was found before
+    /// the first frame, or one frame back either. Without anyone to ask, the guess stands.
+    fn ask_bare(&mut self, _n: u32, end: bool, _arduino: &mut Arduino) -> Bare {
+        if end { Bare::End } else { Bare::Skip }
     }
     fn log(&mut self, text: &str);
     fn should_stop(&self) -> bool {
@@ -385,21 +402,44 @@ pub fn scan_strip(
             ((arduino.position - last) as f64) < tracker.next_steps() as f64 / 2.0
         });
         let bare = result.status == CenterStatus::Failed && bare_share(&result) >= MOSTLY_BARE;
-        if result.status == CenterStatus::Empty || went_back || bare {
-            if skipped > 0 || last_pos.is_none() {
-                events.log(&format!("frame {n}: no film in view, end of strip"));
+        let nothing = result.status == CenterStatus::Empty || bare;
+        // shot where it is, as the user put it: no centering's answer stands
+        let mut lined_up_by_hand = false;
+        if nothing || went_back {
+            let end = skipped > 0 || last_pos.is_none();
+            // found back where the last frame was: the film went no further, no question
+            let answer = match (nothing, end) {
+                (true, _) => events.ask_bare(n, end, arduino),
+                (false, true) => Bare::End,
+                (false, false) => Bare::Skip,
+            };
+            if events.should_stop() {
+                events.log("stopped");
                 break;
             }
-            events.log(&format!(
-                "frame {n}: nothing here (blank frame?), looking one frame further"
-            ));
-            skipped = 1;
-            continue;
-        }
-        skipped = 0;
-
-        let mut lined_up_by_hand = false;
-        if result.status == CenterStatus::Failed {
+            match answer {
+                Bare::End => {
+                    events.log(&format!("frame {n}: no film in view, end of strip"));
+                    break;
+                }
+                Bare::Skip => {
+                    events.log(&format!(
+                        "frame {n}: nothing here (blank frame?), looking one frame further"
+                    ));
+                    match last_pos {
+                        Some(_) => skipped += 1,
+                        // nothing shot yet to count from: one frame on from here
+                        None => arduino.move_settled(tracker.next_steps(), job.play)?,
+                    }
+                    continue;
+                }
+                Bare::Shoot => {
+                    events.log(&format!("frame {n}: only bare film, shot as it is"));
+                    lined_up_by_hand = true;
+                    camera.preview()?; // the film may have been moved by hand meanwhile
+                }
+            }
+        } else if result.status == CenterStatus::Failed {
             events.log(&format!("frame {n}: frame not found"));
             lined_up_by_hand = true;
         } else if result.status == CenterStatus::Uncertain {
@@ -413,7 +453,8 @@ pub fn scan_strip(
                 events.log(&format!("frame {n}: only roughly centered ({off:+.0} px)"));
             }
         }
-        if lined_up_by_hand {
+        skipped = 0;
+        if lined_up_by_hand && !nothing {
             if !events.ask_manual(n, arduino) || events.should_stop() {
                 events.log("stopped");
                 break;
@@ -621,6 +662,11 @@ mod tests {
         stop: Box<dyn Fn() -> bool + 'a>,
         asked_about_base: Vec<u32>,
         guess: bool, // the answer to "go on with a guess of the film's base?"
+        /// The frames asked about as bare film, with the scanner's guess.
+        asked_bare: Vec<(u32, bool)>,
+        /// The answer to the first "bare film here": the scanner's guess when `None`, and
+        /// for every one after it.
+        bare: Option<Bare>,
     }
 
     impl Events<'_> {
@@ -633,6 +679,8 @@ mod tests {
                 stop: Box::new(|| false),
                 asked_about_base: vec![],
                 guess: true,
+                asked_bare: vec![],
+                bare: None,
             }
         }
     }
@@ -641,6 +689,12 @@ mod tests {
         fn ask_manual(&mut self, n: u32, _arduino: &mut Arduino) -> bool {
             self.asked.push(n);
             (self.ask)(n)
+        }
+        fn ask_bare(&mut self, n: u32, end: bool, _arduino: &mut Arduino) -> Bare {
+            self.asked_bare.push((n, end));
+            self.bare
+                .take()
+                .unwrap_or(if end { Bare::End } else { Bare::Skip })
         }
         fn confirm_guess(&mut self, n: u32, _arduino: &mut Arduino) -> bool {
             self.asked_about_base.push(n);
@@ -1223,25 +1277,73 @@ mod tests {
         assert!((tracker.next_steps() - 1660).abs() <= 4);
     }
 
-    #[test]
-    fn blank_frame_mid_strip_is_skipped() {
-        // Framed tight enough that a blank frame fills the whole view: detection says "empty".
+    /// A scan of 5 frames, framed tight enough that a blank frame fills the whole view
+    /// (detection says "empty"), the frames `blank` unexposed, the first bare film answered
+    /// with `bare` (the scanner's guess when `None`). The files saved.
+    fn scan_with_blank(
+        blank: &'static [usize],
+        bare: Option<Bare>,
+    ) -> (Vec<String>, Scan<'static>, Rig) {
         let mut rig = Rig::new(RigSpec {
             px_per_step: 0.6,
             pitch_steps: 1660,
             frame_px: 900.0,
             n_frames: 5,
-            blank: &[2],
+            blank,
             ..Default::default()
         });
         let mut scan = Scan {
             cal: cal(0.6, 900.0),
             ..Scan::of(5)
         };
-        scan.run(&mut rig);
-        assert_eq!(captured(&rig), 4);
+        scan.events.bare = bare;
+        let (names, _) = scan.run(&mut rig);
+        (names, scan, rig)
+    }
+
+    #[test]
+    fn blank_frame_mid_strip_is_asked_about_then_skipped() {
+        let (names, scan, rig) = scan_with_blank(&[2], None);
+        // a blank frame, guessed one; past the strip's end the same guess, then, nothing
+        // one frame further either, the end
+        assert_eq!(scan.events.asked_bare, [(3, false), (5, false), (5, true)]);
+        assert_eq!(names.len(), 4);
         assert!(all_centered(&rig));
         assert!(scan.events.asked.is_empty());
+    }
+
+    #[test]
+    fn blank_frame_said_to_be_one_is_shot_and_the_scan_goes_on() {
+        let (names, scan, rig) = scan_with_blank(&[2], Some(Bare::Shoot));
+        assert_eq!(names.len(), 5);
+        assert_eq!(names[2], "roll_03.RAF");
+        assert_eq!(scan.events.asked_bare, [(3, false)]);
+        assert!(scan.events.asked.is_empty()); // not asked to line it up as well
+        // the frames after it are found and centered as before
+        let offsets: Vec<f64> = rig.state().captured.iter().map(|(_, off)| *off).collect();
+        assert!(
+            offsets[3..].iter().all(|off| off.abs() <= 4.0),
+            "{offsets:?}"
+        );
+    }
+
+    #[test]
+    fn bare_film_said_to_be_the_end_of_the_roll_ends_the_scan() {
+        let (names, scan, _) = scan_with_blank(&[2], Some(Bare::End));
+        assert_eq!(names.len(), 2);
+        assert_eq!(
+            scan.events.logs.last().map(String::as_str),
+            Some("frame 3: no film in view, end of strip")
+        );
+    }
+
+    #[test]
+    fn a_blank_first_frame_is_guessed_the_end_but_can_be_skipped() {
+        let (names, scan, rig) = scan_with_blank(&[0], Some(Bare::Skip));
+        // nothing before it: the end? Then the strip's end, as above
+        assert_eq!(scan.events.asked_bare, [(1, true), (5, false), (5, true)]);
+        assert_eq!(names.len(), 4); // the four frames after it
+        assert!(all_centered(&rig));
     }
 
     #[test]

@@ -149,6 +149,10 @@ log says *Done*, with the file count and folder.
 A frame the scanner can't find (very dark, very thin) pauses the scan. Center it by eye
 with the film controls, and press **Shoot it** (or Enter). Or press **Stop scan**.
 
+Only bare film where a frame should be pauses it too: the end of the roll, or a blank or
+failed frame. Press **End of roll** to end the scan there, **Skip it** to look one frame
+further, or **Shoot it** to keep it as it is.
+
 What the other messages mean: [during a scan](app-in-depth.md#during-a-scan).
 
 ---
