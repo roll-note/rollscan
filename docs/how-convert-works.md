@@ -11,6 +11,12 @@ Fujifilm's X-Trans; the reading library's choice on other sensors). No white bal
 colour matrix, colour profile or curve, so a value is proportional to the light through
 the film.
 
+A negative shot askew is straightened first, before anything else: turned about its
+middle by the angle set, each pixel read between the four nearest. The corners that come
+from outside the picture let no light through, so they count as film holder and stay out
+of the levels. The frame, the base and the points picked are all drawn on the picture
+straightened.
+
 ## The steps
 
 Everything is done channel by channel.

@@ -122,7 +122,8 @@ Areas are in pixels of the RAW file: `x0,x1,y0,y1`.
 | `--black-point`, `--white-point`, `--shadow-warmth`, `--shadow-tint`, `--highlight-warmth`, `--highlight-tint`, `--warmth`, `--tint`, `--saturation`, `--contrast`, `--brightness`, `--exposure` | Adjust the positive, -1 to 1; 0 changes nothing. [Adjusting the positive](how-convert-works.md#adjusting-the-positive) says what each does |
 | `--curve 0:0,0.5:0.6,1:1` | A curve through points `x:y`, 0 to 1, on the three channels, flat before its first point and after its last. `--curve-red`, `--curve-green`, `--curve-blue` act on one |
 | `--black-and-white` | A grey TIFF |
-| `--rotate 90` | Turn the saved positive clockwise: 90, 180 or 270 degrees |
+| `--angle 1.5` | Straighten the negative first, turned clockwise this many degrees, to a tenth: -45 to 45. The areas given are on the picture straightened |
+| `--rotate 90` | Turn the saved positive clockwise: 90, 180 or 270 degrees, after the straightening |
 
 It prints the base, white balance, layers and both points, so a whole roll can share
 them.
