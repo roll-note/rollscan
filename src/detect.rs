@@ -53,10 +53,11 @@ pub const EDGE_REACH: i64 = 8;
 // (measured on real thin negatives: a frame's edge 0.6-1.0, the fading edge of a clear area
 // inside a picture 0.35 or less).
 pub const DENSE_SHARE: f64 = 0.5;
-// A bright run is cut where it steps down by this much from two columns to the next two: a
-// frame's edge, in picture as even as the base but a little darker (measured: a pond's water
-// 0.024 under the gap beside it). The lamp's fall-off is gradual (0.05 across the picture),
-// grain is averaged away in a column's mean.
+// A bright run is cut where it steps down by this much, three columns against the three
+// before the two ahead of them: a frame's edge, in picture as even as the base but a little
+// darker (measured: a pond's water 0.024 under the gap beside it, a thin frame's picture
+// 0.014 under it over three columns). The lamp's fall-off is gradual (0.05 across the
+// picture), grain is averaged away in a column's mean.
 pub const EDGE_STEP: f32 = 0.01;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,18 +222,25 @@ fn bridge(runs: Vec<(usize, usize)>, nearly: &[bool], max_break: usize) -> Vec<(
 /// frame's edge in picture as clear and even as the base, which nothing on a film is clearer
 /// than. A side narrower than `min_width` is a fringe or a speck, not cut off for.
 fn cut_at_steps(runs: Vec<(usize, usize)>, mean: &[f32], min_width: usize) -> Vec<(usize, usize)> {
-    // how much brighter the two columns from `b` are than the two before it
-    let step = |b: usize| (mean[b] + mean[b + 1] - mean[b - 2] - mean[b - 1]) / 2.0;
+    // How much brighter the three columns after `b` are than the three before `b - 1`: the
+    // two between are left out, an edge in the live view being soft over a column or two.
+    let three = |x: usize| (mean[x] + mean[x + 1] + mean[x + 2]) / 3.0;
+    let step = |b: usize| three(b + 1) - three(b - 4);
     runs.into_iter()
         .map(|(mut s, mut e)| {
             while e >= s + 2 * min_width {
                 let sharpest = (s + min_width..=e - min_width)
                     .max_by(|&a, &b| step(a).abs().total_cmp(&step(b).abs()))
                     .filter(|&b| step(b).abs() >= EDGE_STEP);
-                match sharpest {
-                    Some(b) if step(b) < 0.0 => e = b, // darker from `b`: kept before it
-                    Some(b) => s = b,
-                    None => break,
+                let Some(b) = sharpest else { break };
+                let (before, after) = (three(b - 4), three(b + 1));
+                // the edge: the first column past halfway between the two sides
+                let past = |x: &usize| (mean[*x] < (before + after) / 2.0) == (after < before);
+                let edge = (b - 1..=b + 1).find(past).unwrap_or(b);
+                if after < before {
+                    e = edge; // darker after it: kept up to it
+                } else {
+                    s = edge;
                 }
             }
             (s, e)
@@ -1300,6 +1308,28 @@ mod tests {
         assert_eq!(d.gaps, [(90, 125), (916, 950)]);
         assert_ne!(d.status, Status::None, "{d:?}");
         assert!(close(d.offset_px, 8.5, 1.5), "{d:?}");
+    }
+
+    #[test]
+    fn a_soft_step_darker_is_a_frame_s_edge_too() {
+        // Seen in the averaged live view of a thin frame of the same roll: the gap at 0.446,
+        // the picture after it at 0.432 and as even, the step between spread over three
+        // columns. With no dense edge anywhere, the two gaps, cut right, place the frame.
+        let mut img = strip_1024(&[]);
+        let mut rng = Rng::new(14);
+        img.fill(0..768, 30..1000, |_| rng.normal(0.88, 0.03)); // thin all over
+        for cols in [64..104, 869..922] {
+            img.fill(0..768, cols, |_| rng.normal(0.9, 0.004));
+        }
+        img.fill(0..768, 104..200, |_| rng.normal(0.886, 0.005));
+        for (x, v) in [(103, 0.896), (104, 0.892), (105, 0.889)] {
+            img.fill(0..768, x..x + 1, |_| rng.normal(v, 0.004));
+        }
+        let base = measured(0.005);
+        let d = detect_frame_with(&img, Negative, Some(782.0), Some(43.45), Some(&base));
+        assert_eq!(d.gaps, [(64, 104), (869, 922)]);
+        assert_eq!(d.status, Status::Ok, "{d:?}");
+        assert!(close(d.offset_px, -25.5, 1.0), "{d:?}");
     }
 
     #[test]
