@@ -97,10 +97,7 @@ impl ScanView {
                             .child(legend(cx)),
                     )
                 },
-            )
-            .when_some(snap.waiting.clone(), |area, waiting| {
-                area.child(self.render_pause(&waiting, cx))
-            });
+            );
 
         // what was found in the frame, said and coloured, with the frame being scanned
         let found = self
@@ -180,6 +177,10 @@ impl ScanView {
             .p_4()
             .gap_3()
             .child(picture_area)
+            // under the picture, not over it: the marks drawn on the picture stay clear of it
+            .when_some(snap.waiting.clone(), |stage, waiting| {
+                stage.child(self.render_pause(&waiting, cx))
+            })
             .when_some(self.base_step, |stage, step| {
                 stage.child(self.render_base_step(step, snap, cx))
             })
@@ -428,7 +429,7 @@ impl ScanView {
             )
     }
 
-    /// A scan waiting for the user: over the bottom of the picture, which stays in view.
+    /// A scan waiting for the user: under the picture, which stays in view.
     fn render_pause(
         &self,
         waiting: &super::super::status::Waiting,
@@ -447,10 +448,7 @@ impl ScanView {
         });
         h_flex()
             .id("pause")
-            .absolute()
-            .left_3()
-            .right_3()
-            .bottom_3()
+            .flex_none()
             .flex_wrap()
             .gap_4()
             .p_4()
@@ -458,8 +456,7 @@ impl ScanView {
             .border_1()
             .border_l_4()
             .border_color(theme.warning)
-            .bg(theme.background.opacity(0.92))
-            .occlude()
+            .bg(theme.background)
             .child(Icon::new(IconName::TriangleAlert).text_color(theme.warning))
             .child(
                 v_flex()
