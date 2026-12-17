@@ -39,7 +39,7 @@ shows and each size.
 | Setting | Value | Why |
 |---|---|---|
 | Focus | Manual, focused once on the film grain | Autofocus can hunt on a uniform negative |
-| Exposure | Manual | Every frame exposed alike, and the bare film stays as bright as at the calibration |
+| Exposure | Manual, [set on the bare film](#setting-the-exposure) | Every frame exposed alike, and the bare film stays as bright as at the calibration |
 | Image quality | RAW+JPEG (or JPEG) | The scanner reads the JPEG; keep the RAW for converting and editing |
 | Shutter | Electronic | Frames that need a nudge are shot again; this spares the mechanical shutter |
 | USB mode | Tethered shooting | So the computer can take the pictures. Webcam and card-reader modes won't work |
@@ -47,6 +47,30 @@ shows and each size.
 **Fujifilm X-T5:** set *Connection Setting → PC Connection Mode* to
 **USB TETHER SHOOTING AUTO**. *RAW Recording* on *Lossless Compressed* roughly halves
 each shot's transfer time.
+
+### Setting the exposure
+
+Set it once, on the bare film, before calibrating, and leave it for the whole roll:
+
+1. Bring a gap between two frames, or a blank frame, under the camera.
+2. Turn on the camera's histogram, in red, green and blue if it can.
+3. Keep the lowest ISO and the aperture you focused at, and change the shutter speed until
+   the bare film is as bright as it gets without touching the right edge in any channel.
+   On a colour negative's orange base, red reaches it first.
+4. Calibrate, then scan, without touching it again.
+
+The bare film is the clearest part of a negative, and the same between every two frames.
+A frame isn't: its brightness depends on how it was shot, so an exposure set on a frame
+changes with the frame you picked, and one set on a thin frame can clip the bare film.
+Don't set it on the light alone, with no film either: the orange base holds back a stop
+or more, and the dense parts of the negative come out noisier.
+
+A frame shot too dark or too bright on the roll needs nothing more: Convert measures the
+bare film in the scans, divides every picture by it, and sets the black and white of each
+frame on that frame alone. Convert says when the exposure was wrong after all: *a channel
+clipped* (less exposure next time), or *the base reads under a sixteenth of the sensor's
+ceiling* (more exposure, the densest parts will be noisy). See [how Convert
+works](how-convert-works.md).
 
 ## Connecting
 

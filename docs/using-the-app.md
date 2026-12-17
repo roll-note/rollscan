@@ -51,12 +51,13 @@ each side: the scanner centers each frame using those gaps.
 | Setting | Value |
 |---|---|
 | Focus | Manual, focused once on the film grain |
-| Exposure | Manual |
+| Exposure | Manual, set on the bare film between two frames |
 | Image quality | RAW+JPEG (or JPEG) |
 | Shutter | Electronic |
 | USB mode | Tethered shooting |
 
-Why each one, and the Fujifilm X-T5's menus: [camera settings](app-in-depth.md#camera-settings).
+Why each one, how to set the exposure, and the Fujifilm X-T5's menus: [camera
+settings](app-in-depth.md#camera-settings).
 
 ---
 
