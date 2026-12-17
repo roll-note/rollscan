@@ -1,6 +1,6 @@
 [package]
 name = "rollscan"
-version = "1.0.0-rc.9"
+version = "1.0.0-rc.10"
 edition = "2024"
 description = "Open-source, 3D-printed film scanner: an Arduino advances the film, the camera centers and shoots every frame by itself"
 license = "MIT"
