@@ -192,7 +192,8 @@ numbers shows why:
 
 ## 6. From gap columns to gaps
 
-`_runs()` and `_bridge()` turn `gap_cols` into `(start, end)` ranges in three passes:
+`_runs()`, `_bridge()` and `cut_at_steps()` turn `gap_cols` into `(start, end)` ranges in
+four passes:
 
 ![Three rows of cells: the raw gap columns, then a 2-px hole filled, then a 4-px speck dropped, leaving two gaps](images/frame-detection/runs.png)
 
@@ -201,7 +202,14 @@ numbers shows why:
    bright as the base and at most **0.04** uneven (twice the gap column limit). In a live
    view bare base sits near the 0.02 limit (0.015, some columns 0.03), so a speck of dust
    used to cut a gap in two and lose its edge. (The figure shows passes 1 and 3.)
-3. **Runs narrower than max(4 px, 1% of the width)** (10 px at 1024) are dropped: dust or a
+3. **A run is cut where it steps down sharply**, and only its clearer side kept: two
+   columns **0.01** darker than the two before them, with a run's minimum width on either
+   side. That is a frame's edge in picture as even as the base and nearly as clear: in the
+   averaged live view of a disposable camera's roll, a pond's water was 0.005 uneven, like
+   the base, and only 0.024 darker, so it joined the gap beside it and moved the frame's
+   edge 44 px. Nothing on a film is clearer than its base, so the darker side is picture.
+   The lamp's fall-off is gradual, and a speck too narrow to count is not cut off for.
+4. **Runs narrower than max(4 px, 1% of the width)** (10 px at 1024) are dropped: dust or a
    bright scratch, not a gap.
 
 **Empty check:** **90%** or more gap columns means no film in view (past the end of the
@@ -574,6 +582,7 @@ usually says why.
 | `EDGE_PROBE` | 4 | detect | columns looked at just outside a run |
 | `EDGE_REACH` | 8 | detect | ...or up to this many columns further out, past a soft fringe |
 | `DENSE_SHARE` | 0.5 | detect | a run's end is a frame edge if dense in this share of the rows |
+| `EDGE_STEP` | 0.01 | detect | a run is cut where two columns are this much darker than the two before |
 | `WIDE_RUN` | 1.5 | detect | a run wider than this many gaps may border the neighbouring frame |
 | `GAP_TOLERANCE` | 0.25 | detect | a run this close to the gap's width, dense on one side, is the gap |
 | `TWIN_GAP` | 0.5 | detect | with the base measured: two runs from this many gaps to `WIDE_RUN`, a frame apart, are its gaps |

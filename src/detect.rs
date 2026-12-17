@@ -53,6 +53,11 @@ pub const EDGE_REACH: i64 = 8;
 // (measured on real thin negatives: a frame's edge 0.6-1.0, the fading edge of a clear area
 // inside a picture 0.35 or less).
 pub const DENSE_SHARE: f64 = 0.5;
+// A bright run is cut where it steps down by this much from two columns to the next two: a
+// frame's edge, in picture as even as the base but a little darker (measured: a pond's water
+// 0.024 under the gap beside it). The lamp's fall-off is gradual (0.05 across the picture),
+// grain is averaged away in a column's mean.
+pub const EDGE_STEP: f32 = 0.01;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -210,6 +215,29 @@ fn bridge(runs: Vec<(usize, usize)>, nearly: &[bool], max_break: usize) -> Vec<(
         }
     }
     bridged
+}
+
+/// A run cut where its brightness steps down sharply, and only its clearer side kept: a
+/// frame's edge in picture as clear and even as the base, which nothing on a film is clearer
+/// than. A side narrower than `min_width` is a fringe or a speck, not cut off for.
+fn cut_at_steps(runs: Vec<(usize, usize)>, mean: &[f32], min_width: usize) -> Vec<(usize, usize)> {
+    // how much brighter the two columns from `b` are than the two before it
+    let step = |b: usize| (mean[b] + mean[b + 1] - mean[b - 2] - mean[b - 1]) / 2.0;
+    runs.into_iter()
+        .map(|(mut s, mut e)| {
+            while e >= s + 2 * min_width {
+                let sharpest = (s + min_width..=e - min_width)
+                    .max_by(|&a, &b| step(a).abs().total_cmp(&step(b).abs()))
+                    .filter(|&b| step(b).abs() >= EDGE_STEP);
+                match sharpest {
+                    Some(b) if step(b) < 0.0 => e = b, // darker from `b`: kept before it
+                    Some(b) => s = b,
+                    None => break,
+                }
+            }
+            (s, e)
+        })
+        .collect()
 }
 
 /// The bare base as measured on the film being scanned, in place of a guess made from each
@@ -391,7 +419,11 @@ pub fn detect_frame_with(
 
     let min_width = ((0.01 * w as f64) as usize).max(4);
     let nearly = bright_and(nearly_even);
-    let mut gaps = bridge(runs(&gap_cols, 1), &nearly, MAX_BREAK);
+    let mut gaps = cut_at_steps(
+        bridge(runs(&gap_cols, 1), &nearly, MAX_BREAK),
+        &mean,
+        min_width,
+    );
     gaps.retain(|&(s, e)| e - s >= min_width);
     let center = w as f64 / 2.0;
 
@@ -1248,6 +1280,26 @@ mod tests {
             Some(&base),
         );
         assert_eq!(d.status, Status::None, "{d:?}");
+    }
+
+    #[test]
+    fn picture_as_even_as_the_base_but_a_step_darker_is_cut_off_the_gap() {
+        // Seen in the averaged live view of the koi frame of a disposable camera's roll: the
+        // frame starts in a pond's water as even as the bare film (0.005 along a column) and
+        // only 0.024 darker, well within the margin a gap's level is allowed. The edge is a
+        // sharp step all the same; the lamp's fall-off across the picture is gradual.
+        let mut img = strip_1024(&[]);
+        let mut rng = Rng::new(13);
+        for cols in [90..125, 916..950] {
+            img.fill(0..768, cols, |_| rng.normal(0.9, 0.004));
+        }
+        img.fill(0..768, 125..170, |_| rng.normal(0.876, 0.005));
+        img.fill(0..768, 880..916, |_| rng.normal(0.9, 0.02)); // clear and grainy
+        let base = measured(0.005);
+        let d = detect_frame_with(&img, Negative, Some(786.0), Some(43.65), Some(&base));
+        assert_eq!(d.gaps, [(90, 125), (916, 950)]);
+        assert_ne!(d.status, Status::None, "{d:?}");
+        assert!(close(d.offset_px, 8.5, 1.5), "{d:?}");
     }
 
     #[test]
