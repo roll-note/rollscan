@@ -109,6 +109,9 @@ pub struct Waiting {
     /// The frame waited on.
     pub n: u32,
     pub kind: WaitingFor,
+    /// Bare film: the scanner guesses it is the end of the roll.
+    #[serde(default)]
+    pub end: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -118,6 +121,8 @@ pub enum WaitingFor {
     LineUp,
     /// The base measured is out of date: go on with a guess, or stop.
     FilmBase,
+    /// Only bare film where a frame should be: end of the roll, skip it, or shoot it.
+    BareFilm,
 }
 
 /// What the session said happened, beyond its new state.

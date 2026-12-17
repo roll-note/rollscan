@@ -16,7 +16,7 @@ use super::super::picture::{MAX_ZOOM, Zoom};
 use super::super::pixels::Picture;
 use super::super::status::Snapshot;
 use super::overlay::{self, Colour, Found, Mark};
-use super::texts::{self, BaseStep};
+use super::texts::{self, BaseStep, Reply};
 use super::{
     Back, CONTEXT, CheckFraming, Controls, Drag, Forward, FrameBack, FrameForward, Move, ScanView,
     ToggleMarks, ZoomFit, ZoomIn, ZoomOut,
@@ -97,10 +97,7 @@ impl ScanView {
                             .child(legend(cx)),
                     )
                 },
-            )
-            .when_some(snap.waiting.clone(), |area, waiting| {
-                area.child(self.render_pause(&waiting, cx))
-            });
+            );
 
         // what was found in the frame, said and coloured, with the frame being scanned
         let found = self
@@ -180,6 +177,10 @@ impl ScanView {
             .p_4()
             .gap_3()
             .child(picture_area)
+            // under the picture, not over it: the marks drawn on the picture stay clear of it
+            .when_some(snap.waiting.clone(), |stage, waiting| {
+                stage.child(self.render_pause(&waiting, cx))
+            })
             .when_some(self.base_step, |stage, step| {
                 stage.child(self.render_base_step(step, snap, cx))
             })
@@ -428,28 +429,34 @@ impl ScanView {
             )
     }
 
-    /// A scan waiting for the user: over the bottom of the picture, which stays in view.
+    /// A scan waiting for the user: under the picture, which stays in view.
     fn render_pause(
         &self,
         waiting: &super::super::status::Waiting,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let theme = cx.theme();
-        let (title, text, shoot) = texts::pause_texts(waiting);
+        let (title, text, replies) = texts::pause_texts(waiting);
+        let buttons = replies.into_iter().enumerate().map(|(i, (reply, label))| {
+            let button = Button::new(("pause-reply", i)).label(label);
+            let button = match (i, reply) {
+                (0, _) => button.primary(),
+                (_, Reply::Stop) => button.danger(),
+                _ => button.outline(),
+            };
+            button.on_click(cx.listener(move |this, _, window, cx| this.reply(reply, window, cx)))
+        });
         h_flex()
             .id("pause")
-            .absolute()
-            .left_3()
-            .right_3()
-            .bottom_3()
+            .flex_none()
+            .flex_wrap()
             .gap_4()
             .p_4()
             .rounded(theme.radius)
             .border_1()
             .border_l_4()
             .border_color(theme.warning)
-            .bg(theme.background.opacity(0.92))
-            .occlude()
+            .bg(theme.background)
             .child(Icon::new(IconName::TriangleAlert).text_color(theme.warning))
             .child(
                 v_flex()
@@ -467,22 +474,7 @@ impl ScanView {
                             .child(SelectableText::new("pause-text", text)),
                     ),
             )
-            .child(
-                h_flex()
-                    .gap_3()
-                    .child(
-                        Button::new("shoot")
-                            .primary()
-                            .label(shoot)
-                            .on_click(cx.listener(|this, _, window, cx| this.shoot(window, cx))),
-                    )
-                    .child(
-                        Button::new("pause-stop")
-                            .danger()
-                            .label("Stop scan")
-                            .on_click(cx.listener(|this, _, window, cx| this.stop(window, cx))),
-                    ),
-            )
+            .child(h_flex().gap_3().children(buttons))
     }
 
     /// The step before a calibration. The film's base is measured in a blank frame, or in

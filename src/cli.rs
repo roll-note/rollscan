@@ -168,6 +168,10 @@ enum Command {
         /// turn the saved positive clockwise, in degrees: 90, 180 or 270
         #[arg(long, value_parser = quarter_turns, default_value = "0")]
         rotate: u8,
+        /// straighten the negative first, turned clockwise this many degrees: from -45 to
+        /// 45, to a tenth
+        #[arg(long, default_value_t = 0.0, value_parser = straighten, allow_hyphen_values = true)]
+        angle: f32,
         /// an area of the negative to show as black, each channel its own: x0,x1,y0,y1
         #[arg(long, value_parser = area)]
         black_at: Option<negative::Area>,
@@ -256,6 +260,16 @@ fn quarter_turns(text: &str) -> std::result::Result<u8, String> {
         "180" => Ok(2),
         "270" => Ok(3),
         _ => Err("give 90, 180 or 270".into()),
+    }
+}
+
+fn straighten(text: &str) -> std::result::Result<f32, String> {
+    let max = negative::MAX_ANGLE;
+    match text.trim().parse::<f32>() {
+        Ok(v) if (-max..=max).contains(&v) => Ok(negative::angle(v)),
+        _ => Err(format!(
+            "give degrees from -{max} to {max}, to a tenth: 1.5"
+        )),
     }
 }
 
@@ -559,11 +573,16 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
         curve_blue,
         black_and_white,
         rotate,
+        angle,
     } = command
     else {
         unreachable!("only called for convert")
     };
-    let img = (cli.load_raw)(path)?;
+    let mut img = (cli.load_raw)(path)?;
+    // straightened first: the areas given are in the straightened picture
+    if *angle != 0.0 {
+        img = img.straightened(*angle);
+    }
     let mut options = negative::Options {
         base: *base_rgb,
         base_area: *base,
@@ -826,6 +845,19 @@ mod tests {
     }
 
     #[test]
+    fn convert_straightens_the_negative_before_the_rotation() {
+        // the same size, whichever way it is straightened
+        for degrees in ["-45", "-2.5", "0.1", "45"] {
+            let (code, out) = convert(&["--base-rgb=0.6,0.3,0.15", "--angle", degrees]);
+            assert_eq!(code, 0, "{degrees}: {out}");
+            assert!(out.ends_with("(400 x 200)\n"), "{degrees}: {out}");
+        }
+        let (code, out) = convert(&["--angle=1.5", "--rotate=90", "--base-rgb=0.6,0.3,0.15"]);
+        assert_eq!(code, 0, "{out}");
+        assert!(out.ends_with("(200 x 400)\n"), "{out}");
+    }
+
+    #[test]
     fn convert_turns_the_positive_as_asked() {
         for (degrees, size) in [
             ("0", "400 x 200"),
@@ -936,6 +968,9 @@ mod tests {
             ],
             &["convert", "a.raf", "--warmth=0.2", "--grey-at=1,2,3,4"],
             &["convert", "a.raf", "--rotate", "45"],
+            &["convert", "a.raf", "--angle", "45.1"],
+            &["convert", "a.raf", "--angle", "-46"],
+            &["convert", "a.raf", "--angle", "level"],
             &[
                 "convert",
                 "a.raf",

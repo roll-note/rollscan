@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::app::alert;
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState, NumberInputEvent, StepAction};
 use gpui_kit::component::resizable::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::component::slider::{SliderEvent, SliderState};
@@ -61,6 +61,8 @@ actions!(
         PickWhite,
         TurnLeft,
         TurnRight,
+        StraightenLeft,
+        StraightenRight,
         ZoomIn,
         ZoomOut,
         ZoomReset,
@@ -111,6 +113,14 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("w", PickWhite, keys),
         KeyBinding::new("[", TurnLeft, keys),
         KeyBinding::new("]", TurnRight, keys),
+        // a tenth of a degree: Alt and the arrows on any keyboard; "{" and "}" (Shift and
+        // the same keys) where "[" and "]" need no AltGr
+        KeyBinding::new("alt-left", StraightenLeft, keys),
+        KeyBinding::new("alt-right", StraightenRight, keys),
+        KeyBinding::new("{", StraightenLeft, keys),
+        KeyBinding::new("shift-[", StraightenLeft, keys),
+        KeyBinding::new("}", StraightenRight, keys),
+        KeyBinding::new("shift-]", StraightenRight, keys),
         KeyBinding::new("+", ZoomIn, keys),
         KeyBinding::new("shift-=", ZoomIn, keys),
         KeyBinding::new("=", ZoomIn, keys),
@@ -197,6 +207,10 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
         "Pick the black or the white point of each channel; Esc stops",
     ),
     ("[ ]", "Turn the negative shown a quarter left or right"),
+    (
+        "Alt + ← → ({ })",
+        "Rotate the negative shown a tenth of a degree left or right",
+    ),
     ("+ -", "Zoom in or out of the picture"),
     ("0 (à)", "Show the whole picture"),
     ("?", "Show this list"),
@@ -304,8 +318,8 @@ pub struct ConvertView {
     /// The negative as shot, drawn over its positive while B is held, and beside it in
     /// the before and after; the one being made.
     shot: Option<Picture>,
-    shot_key: Option<(u64, u8)>,
-    shot_making: Option<(u64, u8)>,
+    shot_key: Option<(u64, u8, i32)>,
+    shot_making: Option<(u64, u8, i32)>,
     before: bool,
     /// Before and after side by side, and where the line between them is, as a share
     /// of the picture's place from its left; the line being dragged.
@@ -361,6 +375,9 @@ pub struct ConvertView {
     /// The presets saved.
     presets: Vec<presets::Preset>,
     adjusts: Vec<AdjustWidgets>,
+    /// The angle the negative shown is straightened by: its slider and its field.
+    angle_bar: Entity<SliderState>,
+    angle_field: Entity<InputState>,
     clip_shadows: Entity<InputState>,
     clip_highlights: Entity<InputState>,
     layer_red: Entity<InputState>,
@@ -389,7 +406,14 @@ impl ConvertView {
                     .step(1.)
                     .default_value(0.)
             });
-            let field = cx.new(|cx| InputState::new(window, cx).default_value("0"));
+            // ↑ ↓ in the field: one at a time
+            let field = cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value("0")
+                    .step(1.)
+                    .min(-100.)
+                    .max(100.)
+            });
             subscriptions.push(cx.subscribe_in(
                 &state,
                 window,
@@ -425,8 +449,61 @@ impl ConvertView {
             });
         }
 
-        let clip_shadows = cx.new(|cx| InputState::new(window, cx).default_value("0.5"));
-        let clip_highlights = cx.new(|cx| InputState::new(window, cx).default_value("0.001"));
+        let max = crate::negative::MAX_ANGLE;
+        let angle_bar = cx.new(|_| {
+            SliderState::new()
+                .min(-max)
+                .max(max)
+                .step(0.1)
+                .default_value(0.)
+        });
+        let angle_field = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("0")
+                .step(0.1)
+                .min(-max as f64)
+                .max(max as f64)
+        });
+        subscriptions.push(cx.subscribe_in(
+            &angle_bar,
+            window,
+            |this, _, event: &SliderEvent, window, cx| {
+                if let SliderEvent::Change(value) = event {
+                    this.straighten_to(tenths(value.start() as f64), window, cx);
+                }
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &angle_field,
+            window,
+            |this, field, event: &InputEvent, window, cx| {
+                let text = field.read(cx).value().trim().to_string();
+                match event {
+                    // "-", "1." or an empty field are on the way to a number
+                    InputEvent::Change if text.is_empty() || text == "-" || text.ends_with('.') => {
+                    }
+                    InputEvent::Change => this.straighten_to(tenths(typed(&text)), window, cx),
+                    InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                        this.straighten_to(tenths(typed(&text)), window, cx);
+                        this.sync_fields(true, window, cx);
+                    }
+                    InputEvent::Focus => {}
+                }
+            },
+        ));
+
+        let clip_shadows = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("0.5")
+                .step(0.1)
+                .min(0.)
+        });
+        let clip_highlights = cx.new(|cx| {
+            InputState::new(window, cx)
+                .default_value("0.001")
+                .step(0.001)
+                .min(0.)
+        });
         for (field, shadows) in [(&clip_shadows, true), (&clip_highlights, false)] {
             subscriptions.push(cx.subscribe_in(
                 field,
@@ -447,9 +524,16 @@ impl ConvertView {
                 },
             ));
         }
-        let layer_red = cx.new(|cx| InputState::new(window, cx).placeholder("auto"));
-        let layer_blue = cx.new(|cx| InputState::new(window, cx).placeholder("auto"));
-        for field in [&layer_red, &layer_blue] {
+        // stepped here, not by the field: an empty one starts from what was measured
+        let layer_field = |window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                let mut field = InputState::new(window, cx).placeholder("auto");
+                field.set_step(None, window, cx);
+                field
+            })
+        };
+        let (layer_red, layer_blue) = (layer_field(window, cx), layer_field(window, cx));
+        for (field, red) in [(&layer_red, true), (&layer_blue, false)] {
             subscriptions.push(cx.subscribe_in(
                 field,
                 window,
@@ -457,6 +541,13 @@ impl ConvertView {
                     if matches!(event, InputEvent::Blur | InputEvent::PressEnter { .. }) {
                         this.layers_typed(window, cx);
                     }
+                },
+            ));
+            subscriptions.push(cx.subscribe_in(
+                field,
+                window,
+                move |this, _, NumberInputEvent::Step(action): &NumberInputEvent, window, cx| {
+                    this.step_layer(red, *action, window, cx);
                 },
             ));
         }
@@ -579,6 +670,8 @@ impl ConvertView {
             copied: None,
             presets: presets::kept(),
             adjusts,
+            angle_bar,
+            angle_field,
             clip_shadows,
             clip_highlights,
             layer_red,
@@ -756,7 +849,7 @@ impl ConvertView {
             self.display_key = None;
             self.made = None;
         }
-        if self.shot_key.is_some_and(|(of, _)| Some(of) != id) {
+        if self.shot_key.is_some_and(|(of, _, _)| Some(of) != id) {
             pixels::replace(&mut self.shot, None, window);
             self.shot_key = None;
         }
@@ -809,7 +902,7 @@ impl ConvertView {
                 let (rgb, report) = backend.darkroom.preview(id, &recipe)?;
                 (rgb, Some(report))
             } else {
-                (backend.darkroom.negative(id)?, None)
+                (backend.darkroom.negative(id, recipe.angle)?, None)
             };
             let histogram = Histogram::of(&rgb, frame_part(&rgb, &negative, frame));
             Ok(Developed {
@@ -1160,6 +1253,27 @@ impl ConvertView {
         self.changed(window, cx);
     }
 
+    /// The negative shown straightened, in tenths of a degree clockwise: shown and drawn
+    /// on turned so, and saved so. As shot or as a positive.
+    fn straighten_to(&mut self, tenths: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.room.current else {
+            return;
+        };
+        if self.room.busy || self.room.angle_of(id) == tenths.clamp(-450, 450) {
+            return;
+        }
+        self.room.set_angle(id, tenths);
+        self.changed(window, cx);
+        self.develop_soon(window, cx);
+    }
+
+    /// The negative shown straightened a tenth of a degree further, left (-1) or right.
+    fn straighten(&mut self, by: i32, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.room.current {
+            self.straighten_to(self.room.angle_of(id) + by, window, cx);
+        }
+    }
+
     fn toggle_crop_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(id) = self.room.current else {
             return;
@@ -1224,13 +1338,14 @@ impl ConvertView {
         else {
             return;
         };
-        let key = (id, self.room.turns_of(id));
+        let key = (id, self.room.turns_of(id), self.room.angle_of(id));
         if self.shot_key == Some(key) || self.shot_making == Some(key) {
             return;
         }
         self.shot_making = Some(key);
         let job = self.backend.run(cx, move |backend| {
-            Ok(display_of(&backend.darkroom.negative(id)?, key.1))
+            let shot = backend.darkroom.negative(id, key.2 as f32 / 10.0)?;
+            Ok(display_of(&shot, key.1))
         });
         cx.spawn_in(window, async move |this, cx| {
             let done = job.await;
@@ -1407,6 +1522,33 @@ impl ConvertView {
             .unwrap_or_else(|| {
                 panels::size(STRIP, STRIP_HEIGHT, panels::STRIP_MIN, panels::STRIP_MAX)
             })
+    }
+
+    /// ↑ ↓ in a layer's field: a hundredth more or less, from what is typed or else from what
+    /// was measured, held between 0.5 and 2.
+    fn step_layer(
+        &mut self,
+        red: bool,
+        action: StepAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (field, c) = if red {
+            (self.layer_red.clone(), 0)
+        } else {
+            (self.layer_blue.clone(), 2)
+        };
+        let now = field.read(cx).value().trim().parse::<f32>().ok();
+        let now = now.unwrap_or_else(|| self.measured_layers().map_or(1.0, |m| m[c]));
+        let step = match action {
+            StepAction::Increment => 0.01,
+            StepAction::Decrement => -0.01,
+        };
+        let next = ((now + step) * 100.0).round() / 100.0;
+        field.update(cx, |field, cx| {
+            field.set_value(format!("{:.2}", next.clamp(0.5, 2.0)), window, cx)
+        });
+        self.layers_typed(window, cx);
     }
 
     /// The layers typed: both fields empty measures them on each negative again; one
@@ -1831,6 +1973,14 @@ impl ConvertView {
             });
             set_field(&widgets.field, &value.to_string(), all, window, cx);
         }
+        let angle = self.room.current.map_or(0, |id| self.room.angle_of(id));
+        let degrees = angle as f32 / 10.0;
+        self.angle_bar.update(cx, |state, cx| {
+            if state.value().start() != degrees {
+                state.set_value(degrees, window, cx);
+            }
+        });
+        set_field(&self.angle_field, &degrees.to_string(), all, window, cx);
         let layers = self.room.layers.as_ref().map(|l| l.rgb);
         let measured = self.measured_layers();
         let placeholders = self.placeholders_of != Some(measured);
@@ -1940,7 +2090,7 @@ impl ConvertView {
             let rgb = if converted {
                 backend.darkroom.preview(id, &recipe)?.0
             } else {
-                backend.darkroom.negative(id)?
+                backend.darkroom.negative(id, recipe.angle)?
             };
             Ok(thumb_of(&rgb, &negative, frame, turns))
         });
@@ -2036,7 +2186,7 @@ impl ConvertView {
     fn drawn_picture(&self) -> Option<(&Picture, u8, bool)> {
         let id = self.room.current?;
         if self.before
-            && let (Some(shot), Some((of, turns))) = (&self.shot, self.shot_key)
+            && let (Some(shot), Some((of, turns, _))) = (&self.shot, self.shot_key)
             && of == id
         {
             return Some((shot, turns, true));
@@ -2063,6 +2213,11 @@ impl ConvertView {
             part,
         })
     }
+}
+
+/// Degrees, from a slider or typed, as an angle is kept: tenths, held within 45 degrees.
+fn tenths(degrees: f64) -> i32 {
+    (crate::negative::angle(degrees as f32) * 10.0).round() as i32
 }
 
 /// A number typed in a field, as the page's fields read it: nothing or no number is 0.
@@ -2318,6 +2473,12 @@ impl Render for ConvertView {
             }))
             .on_action(cx.listener(|this, _: &TurnLeft, window, cx| this.turn(-1, window, cx)))
             .on_action(cx.listener(|this, _: &TurnRight, window, cx| this.turn(1, window, cx)))
+            .on_action(cx.listener(|this, _: &StraightenLeft, window, cx| {
+                this.straighten(-1, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &StraightenRight, window, cx| {
+                this.straighten(1, window, cx)
+            }))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| {
                 if this.picture_shown() {
                     this.zoom.zoom_in(this.place);

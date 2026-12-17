@@ -9,7 +9,7 @@ use crate::operations::Rgb;
 use crate::{Error, Result};
 
 /// How a negative is to be converted. Areas are `[x0, x1, y0, y1]` in the pixels of the
-/// RAW file.
+/// RAW file once straightened by `angle`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recipe {
     /// The film's base as the sensor reads it, when it was measured in another negative.
@@ -27,6 +27,9 @@ pub struct Recipe {
     pub clip_highlights: Option<f32>,
     /// Keep only the frame in the saved file.
     pub crop: bool,
+    /// Degrees the negative is turned clockwise to straighten it, before anything else:
+    /// from -45 to 45, to a tenth.
+    pub angle: f32,
     /// Quarter turns clockwise of the saved file, after the crop. The window turns what
     /// it shows itself, so the preview is never turned.
     pub rotate: u8,
@@ -94,6 +97,8 @@ struct Negative {
     /// How many times smaller the copy looked at is.
     scale: usize,
     small: Arc<Linear>,
+    /// The copy straightened last, and by how many degrees.
+    straight: Option<(f32, Arc<Linear>)>,
 }
 
 pub struct Darkroom {
@@ -135,6 +140,7 @@ impl Darkroom {
             raw: path.to_path_buf(),
             scale,
             small: Arc::new(picture.shrunk(scale)),
+            straight: None,
         };
         let mut negatives = self.negatives.lock().unwrap();
         negatives.0 += 1;
@@ -154,10 +160,10 @@ impl Darkroom {
         gone.map(|_| ()).ok_or_else(|| missing(id))
     }
 
-    /// The negative as it was shot, small, to look at and to draw on: the sensor's values,
-    /// brightened so that the clearest film is nearly white.
-    pub fn negative(&self, id: u64) -> Result<Rgb> {
-        let (small, _) = self.small(id)?;
+    /// The negative as it was shot, straightened by `angle`, small, to look at and to
+    /// draw on: the sensor's values, brightened so that the clearest film is nearly white.
+    pub fn negative(&self, id: u64, angle: f32) -> Result<Rgb> {
+        let (small, _) = self.small(id, angle)?;
         let clearest = negative::guess_base(&small)?
             .into_iter()
             .fold(f32::MIN_POSITIVE, f32::max);
@@ -174,17 +180,29 @@ impl Darkroom {
         })
     }
 
-    /// The small copy looked at, and how many times smaller than the RAW file it is.
-    fn small(&self, id: u64) -> Result<(Arc<Linear>, usize)> {
-        let negatives = self.negatives.lock().unwrap();
-        let negative = negatives.1.get(&id).ok_or_else(|| missing(id))?;
-        Ok((negative.small.clone(), negative.scale))
+    /// The small copy looked at, straightened by `angle`, and how many times smaller
+    /// than the RAW file it is.
+    fn small(&self, id: u64, angle: f32) -> Result<(Arc<Linear>, usize)> {
+        let mut negatives = self.negatives.lock().unwrap();
+        let negative = negatives.1.get_mut(&id).ok_or_else(|| missing(id))?;
+        if angle == 0.0 {
+            return Ok((negative.small.clone(), negative.scale));
+        }
+        let straight = match &negative.straight {
+            Some((at, straight)) if *at == angle => straight.clone(),
+            _ => {
+                let straight = Arc::new(negative.small.straightened(angle));
+                negative.straight = Some((angle, straight.clone()));
+                straight
+            }
+        };
+        Ok((straight, negative.scale))
     }
 
     /// The positive of a negative as the recipe makes it, small, to look at, and what the
     /// conversion found.
     pub fn preview(&self, id: u64, recipe: &Recipe) -> Result<(Rgb, Report)> {
-        let (small, scale) = self.small(id)?;
+        let (small, scale) = self.small(id, recipe.angle)?;
         let (positive, report) = negative::convert(&small, &recipe.options(scale, 1, &small))?;
         let picture = Rgb {
             w: positive.w,
@@ -197,7 +215,7 @@ impl Darkroom {
     /// Each layer's contrast as a share of green's, solved from areas of this negative
     /// that were grey in the scene, the film's base as the recipe gives it.
     pub fn layers_from(&self, id: u64, recipe: &Recipe, greys: &[[usize; 4]]) -> Result<[f32; 3]> {
-        let (small, scale) = self.small(id)?;
+        let (small, scale) = self.small(id, recipe.angle)?;
         let base = negative::film(&small, &recipe.options(scale, 1, &small))?.base;
         let greys: Vec<Area> = greys
             .iter()
@@ -209,7 +227,7 @@ impl Darkroom {
     /// The warmth and the tint, from -1 to 1, that make an area of this negative come out
     /// grey with the rest of the recipe.
     pub fn neutral(&self, id: u64, recipe: &Recipe, area: [usize; 4]) -> Result<(f32, f32)> {
-        let (small, scale) = self.small(id)?;
+        let (small, scale) = self.small(id, recipe.angle)?;
         let options = recipe.options(scale, 1, &small);
         negative::neutral(&small, &options, shrink_area(area, scale, &small))
     }
@@ -224,19 +242,23 @@ impl Darkroom {
         area: [usize; 4],
         white: bool,
     ) -> Result<[f32; 3]> {
-        let (small, scale) = self.small(id)?;
+        let (small, scale) = self.small(id, recipe.angle)?;
         let options = recipe.options(scale, 1, &small);
         negative::picked_point(&small, &options, shrink_area(area, scale, &small), white)
     }
 
-    /// The whole RAW file converted with `recipe`, cropped and turned as it is saved.
+    /// The whole RAW file straightened and converted with `recipe`, cropped and turned as
+    /// it is saved.
     pub fn positive(&self, id: u64, recipe: &Recipe) -> Result<(Positive, Report)> {
         let (raw, scale) = {
             let negatives = self.negatives.lock().unwrap();
             let negative = negatives.1.get(&id).ok_or_else(|| missing(id))?;
             (negative.raw.clone(), negative.scale)
         };
-        let picture = (self.load)(&raw)?;
+        let mut picture = (self.load)(&raw)?;
+        if recipe.angle != 0.0 {
+            picture = picture.straightened(recipe.angle);
+        }
         // the levels are measured on the picture as small as the one looked at, so that
         // what is saved is what was shown
         let options = recipe.options(1, scale, &picture);
@@ -350,12 +372,12 @@ mod tests {
             }
         );
 
-        let shot = room.negative(1).unwrap();
+        let shot = room.negative(1, 0.0).unwrap();
         assert_eq!((shot.w, shot.h), (2000, 1000));
         assert_eq!(shot.px.len(), 2000 * 1000 * 3);
         // the bare film is nearly white, the densest film dark
         assert!(shot.pixel(10, 500)[0] > 240 && shot.pixel(1990, 500)[2] < 100);
-        assert!(room.negative(2).is_err());
+        assert!(room.negative(2, 0.0).is_err());
         let (picture, report) = room.preview(1, &recipe()).unwrap();
         assert_eq!((picture.w, picture.h), (2000, 1000));
         // in the positive the bare film is black, the densest film nearly white
@@ -367,6 +389,37 @@ mod tests {
         room.remove(1).unwrap();
         assert!(room.preview(1, &recipe()).is_err());
         assert!(room.remove(1).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_straightened_negative_is_shown_and_saved_turned_alike() {
+        let (room, dir) = darkroom("straight");
+        add(&room, &dir, "a.RAF");
+        // the top left corner is bare film; turned, it falls outside the negative
+        assert!(room.negative(1, 0.0).unwrap().pixel(0, 0)[0] > 240);
+        assert_eq!(room.negative(1, 5.0).unwrap().pixel(0, 0), [0, 0, 0]);
+        let straight = Recipe {
+            angle: 5.0,
+            base: Some(BASE),
+            base_area: None,
+            frame: Some([800, 3600, 300, 1700]),
+            crop: true,
+            ..recipe()
+        };
+        let (_, shown) = room.preview(1, &straight).unwrap();
+        let saved = room
+            .save(1, &straight, &dir.join("out"), FileType::Tiff16)
+            .unwrap();
+        assert_eq!((saved.w, saved.h), (2800, 1400));
+        for (a, b) in [
+            (shown.levels.lo, saved.report.levels.lo),
+            (shown.levels.hi, saved.report.levels.hi),
+        ] {
+            for c in 0..3 {
+                assert!((a[c] - b[c]).abs() < 0.01, "{c}: {a:?} shown, {b:?} saved");
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

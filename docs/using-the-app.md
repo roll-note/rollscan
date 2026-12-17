@@ -51,12 +51,13 @@ each side: the scanner centers each frame using those gaps.
 | Setting | Value |
 |---|---|
 | Focus | Manual, focused once on the film grain |
-| Exposure | Manual |
+| Exposure | Manual, set on the bare film between two frames |
 | Image quality | RAW+JPEG (or JPEG) |
 | Shutter | Electronic |
 | USB mode | Tethered shooting |
 
-Why each one, and the Fujifilm X-T5's menus: [camera settings](app-in-depth.md#camera-settings).
+Why each one, how to set the exposure, and the Fujifilm X-T5's menus: [camera
+settings](app-in-depth.md#camera-settings).
 
 ---
 
@@ -148,6 +149,10 @@ log says *Done*, with the file count and folder.
 
 A frame the scanner can't find (very dark, very thin) pauses the scan. Center it by eye
 with the film controls, and press **Shoot it** (or Enter). Or press **Stop scan**.
+
+Only bare film where a frame should be pauses it too: the end of the roll, or a blank or
+failed frame. Press **End of roll** to end the scan there, **Skip it** to look one frame
+further, or **Shoot it** to keep it as it is.
 
 What the other messages mean: [during a scan](app-in-depth.md#during-a-scan).
 

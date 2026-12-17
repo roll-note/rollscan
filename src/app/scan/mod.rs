@@ -32,7 +32,7 @@ use crate::rollnote::Shoot;
 use crate::session::{Area, Refused};
 use crate::settings::expand_user;
 use overlay::Found;
-use texts::BaseStep;
+use texts::{BaseStep, Reply};
 
 actions!(
     scan,
@@ -877,6 +877,16 @@ impl ScanView {
     fn shoot(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.snap(cx).waiting.is_some() {
             self.ask(|backend| backend.session.shoot(), window, cx);
+        }
+    }
+
+    /// A button of the banner over a paused scan.
+    pub(super) fn reply(&mut self, reply: Reply, window: &mut Window, cx: &mut Context<Self>) {
+        match reply {
+            Reply::Shoot => self.shoot(window, cx),
+            Reply::Stop => self.stop(window, cx),
+            Reply::Skip => self.ask(|backend| backend.session.skip(), window, cx),
+            Reply::End => self.ask(|backend| backend.session.end_roll(), window, cx),
         }
     }
 

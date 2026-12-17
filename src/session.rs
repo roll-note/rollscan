@@ -15,7 +15,9 @@ use serde_json::{Value, json};
 
 use crate::arduino::{Arduino, Play};
 use crate::camera::{AVERAGE_FRAMES, Camera, Live, LiveState, TetheredCamera, has_extension};
-use crate::centering::{Calibration, CenterResult, PitchTracker, ScanEvents, ScanJob, scan_strip};
+use crate::centering::{
+    Bare, Calibration, CenterResult, PitchTracker, ScanEvents, ScanJob, scan_strip,
+};
 use crate::detect::{Detection, FilmBase, Polarity, Status, base_out_of_date, detect_frame_with};
 use crate::devices::{self, Port};
 use crate::operations::{self, CAL_STEPS, NUDGE_STEPS};
@@ -36,6 +38,8 @@ const PAUSE_REASON: &str = "Frame not found: line it up with the arrows, then pr
 const BASE_REASON: &str = "This film is clearer than the base measured at the calibration: that \
     measure is not this film's. Go on with a guess of the base from each picture, or stop and \
     calibrate again";
+const BARE_REASON: &str = "Only bare film where a frame should be: the end of the roll, or a \
+    blank or failed frame. End the scan, skip it, or shoot it";
 /// What the log and the checklist say when RollNote can't be reached.
 pub const CANT_REACH: &str = "RollNote: can't reach it, pictures will be sent if it comes back";
 
@@ -44,6 +48,7 @@ pub const CANT_REACH: &str = "RollNote: can't reach it, pictures will be sent if
 enum PauseKind {
     LineUp,   // a frame to line up by hand, then shoot
     FilmBase, // the measured base is out of date: go on with a guess?
+    BareFilm, // only bare film where a frame should be: the end, skip it, or shoot it?
 }
 
 impl PauseKind {
@@ -51,6 +56,7 @@ impl PauseKind {
         match self {
             PauseKind::LineUp => "line_up",
             PauseKind::FilmBase => "film_base",
+            PauseKind::BareFilm => "bare_film",
         }
     }
 
@@ -58,6 +64,7 @@ impl PauseKind {
         match self {
             PauseKind::LineUp => PAUSE_REASON,
             PauseKind::FilmBase => BASE_REASON,
+            PauseKind::BareFilm => BARE_REASON,
         }
     }
 }
@@ -249,10 +256,16 @@ struct Pause {
     n: u32,
     answer: mpsc::Sender<PauseAnswer>,
     kind: PauseKind,
+    /// Bare film: the scanner guesses it is the end of the roll.
+    end: bool,
 }
 
 enum PauseAnswer {
     Shoot,
+    /// Bare film: nothing to keep here, look one frame further.
+    Skip,
+    /// Bare film: the end of the roll, the scan ends.
+    End,
     Stop,
     Nudge(i64, mpsc::Sender<()>), // steps; a word back once the film has moved (or failed to)
 }
@@ -645,7 +658,7 @@ impl Session {
             "scanned_negatives": status.scanned.len(),
             "image_version": status.image_version,
             "live": lock(&self.live).is_some(),
-            "waiting": status.pause.as_ref().map(|p| json!({ "n": p.n, "reason": p.kind.reason(), "kind": p.kind.as_str() })),
+            "waiting": status.pause.as_ref().map(|p| json!({ "n": p.n, "reason": p.kind.reason(), "kind": p.kind.as_str(), "end": p.end })),
             "measured_base": lock(&self.measured_base).as_ref().map(shown_base),
             "rollnote": self.rollnote.shown(),
             "last_event_id": last_event_id,
@@ -1105,11 +1118,26 @@ impl Session {
     // ------------------------------------------------------------------ pausing
     /// Shoot the frame the paused scan is waiting on.
     pub fn shoot(&self) -> std::result::Result<(), Refused> {
+        self.answer(PauseAnswer::Shoot, false)
+    }
+
+    /// Bare film where a frame should be: skip it, the scan looks one frame further.
+    pub fn skip(&self) -> std::result::Result<(), Refused> {
+        self.answer(PauseAnswer::Skip, true)
+    }
+
+    /// Bare film where a frame should be: the end of the roll, the scan ends.
+    pub fn end_roll(&self) -> std::result::Result<(), Refused> {
+        self.answer(PauseAnswer::End, true)
+    }
+
+    /// Answers the paused scan; `bare` answers only a question about bare film.
+    fn answer(&self, said: PauseAnswer, bare: bool) -> std::result::Result<(), Refused> {
         let _control = lock(&self.control); // waits for a nudge still moving the film
         let status = lock(&self.status);
         match (&status.pause, status.state) {
-            (Some(pause), State::WaitingForUser) => {
-                let _ = pause.answer.send(PauseAnswer::Shoot);
+            (Some(pause), State::WaitingForUser) if !bare || pause.kind == PauseKind::BareFilm => {
+                let _ = pause.answer.send(said);
                 Ok(())
             }
             _ => not_available("The scan isn't waiting for you"),
@@ -1209,17 +1237,25 @@ struct ScanReport<'a> {
 }
 
 impl ScanReport<'_> {
-    /// Waits for the user's answer to a question of the scan at frame `n`: true to go on.
-    /// Meanwhile the page's arrow buttons move the film, through here.
-    fn ask(&mut self, n: u32, kind: PauseKind, arduino: &mut Arduino) -> bool {
+    /// Waits for the user's answer to a question of the scan at frame `n`: shoot, skip or
+    /// end (the last two only for bare film), or `None` to stop. Meanwhile the page's
+    /// arrow buttons move the film, through here.
+    fn ask(&mut self, n: u32, kind: PauseKind, end: bool, arduino: &mut Arduino) -> Option<Bare> {
         let session = self.session;
         let (answer, answers) = mpsc::channel();
-        lock(&session.status).pause = Some(Pause { n, answer, kind });
+        lock(&session.status).pause = Some(Pause {
+            n,
+            answer,
+            kind,
+            end,
+        });
         session.set_state(State::WaitingForUser, kind.reason());
-        let shoot = loop {
+        let said = loop {
             match answers.recv_timeout(Duration::from_millis(200)) {
-                Ok(PauseAnswer::Shoot) => break true,
-                Ok(PauseAnswer::Stop) | Err(RecvTimeoutError::Disconnected) => break false,
+                Ok(PauseAnswer::Shoot) => break Some(Bare::Shoot),
+                Ok(PauseAnswer::Skip) => break Some(Bare::Skip),
+                Ok(PauseAnswer::End) => break Some(Bare::End),
+                Ok(PauseAnswer::Stop) | Err(RecvTimeoutError::Disconnected) => break None,
                 Ok(PauseAnswer::Nudge(steps, done)) => {
                     let moved = arduino.move_settled(steps, session.play());
                     if let Err(e) = &moved {
@@ -1238,11 +1274,11 @@ impl ScanReport<'_> {
                     }
                     let _ = done.send(());
                     if moved.is_err() {
-                        break false;
+                        break None;
                     }
                 }
                 Err(RecvTimeoutError::Timeout) if session.stop.load(Ordering::SeqCst) => {
-                    break false;
+                    break None;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -1251,17 +1287,23 @@ impl ScanReport<'_> {
         if session.state() == State::WaitingForUser {
             session.set_state(State::Scanning, "");
         }
-        shoot
+        said
     }
 }
 
 impl ScanEvents for ScanReport<'_> {
     fn ask_manual(&mut self, n: u32, arduino: &mut Arduino) -> bool {
-        self.ask(n, PauseKind::LineUp, arduino)
+        self.ask(n, PauseKind::LineUp, false, arduino) == Some(Bare::Shoot)
     }
 
     fn confirm_guess(&mut self, n: u32, arduino: &mut Arduino) -> bool {
-        self.ask(n, PauseKind::FilmBase, arduino)
+        self.ask(n, PauseKind::FilmBase, false, arduino) == Some(Bare::Shoot)
+    }
+
+    /// Stopped, the scan ends as at the end of the roll, and says it was stopped.
+    fn ask_bare(&mut self, n: u32, end: bool, arduino: &mut Arduino) -> Bare {
+        self.ask(n, PauseKind::BareFilm, end, arduino)
+            .unwrap_or(Bare::End)
     }
 
     fn log(&mut self, text: &str) {
@@ -1985,7 +2027,7 @@ pub(crate) mod tests {
         wait_for(&s, State::WaitingForUser);
         assert_eq!(
             s.snapshot()["waiting"],
-            json!({ "n": 2, "reason": PAUSE_REASON, "kind": "line_up" })
+            json!({ "n": 2, "reason": PAUSE_REASON, "kind": "line_up", "end": false })
         );
         s.move_film("small", 1).unwrap(); // jogging is allowed while paused
         assert_eq!(rig.state().moves.last(), Some(&20));
@@ -2584,6 +2626,26 @@ pub(crate) mod tests {
         assert!(saved[0].files.iter().any(|f| f.ends_with("roll_01.RAF")));
         s.start("scan").unwrap();
         assert!(s.saved().is_empty());
+        // past the strip's end there is only bare film: the scan asks
+        wait_for(&s, State::WaitingForUser);
+        let waiting = &s.snapshot()["waiting"];
+        assert_eq!(
+            (&waiting["kind"], &waiting["reason"]),
+            (&json!("bare_film"), &json!(BARE_REASON))
+        );
+        s.end_roll().unwrap();
+        wait_for(&s, State::Idle);
+    }
+
+    #[test]
+    fn only_a_question_about_bare_film_is_answered_with_skip_or_end() {
+        let rig = strip_of(3, &[1]);
+        let s = scan_session(&rig, 3);
+        s.start("scan").unwrap();
+        wait_for(&s, State::WaitingForUser); // frame 2 not found: to line up
+        assert!(s.skip().is_err());
+        assert!(s.end_roll().is_err());
+        s.shoot().unwrap();
         wait_for(&s, State::Idle);
     }
 

@@ -39,7 +39,7 @@ shows and each size.
 | Setting | Value | Why |
 |---|---|---|
 | Focus | Manual, focused once on the film grain | Autofocus can hunt on a uniform negative |
-| Exposure | Manual | Every frame exposed alike, and the bare film stays as bright as at the calibration |
+| Exposure | Manual, [set on the bare film](#setting-the-exposure) | Every frame exposed alike, and the bare film stays as bright as at the calibration |
 | Image quality | RAW+JPEG (or JPEG) | The scanner reads the JPEG; keep the RAW for converting and editing |
 | Shutter | Electronic | Frames that need a nudge are shot again; this spares the mechanical shutter |
 | USB mode | Tethered shooting | So the computer can take the pictures. Webcam and card-reader modes won't work |
@@ -47,6 +47,30 @@ shows and each size.
 **Fujifilm X-T5:** set *Connection Setting → PC Connection Mode* to
 **USB TETHER SHOOTING AUTO**. *RAW Recording* on *Lossless Compressed* roughly halves
 each shot's transfer time.
+
+### Setting the exposure
+
+Set it once, on the bare film, before calibrating, and leave it for the whole roll:
+
+1. Bring a gap between two frames, or a blank frame, under the camera.
+2. Turn on the camera's histogram, in red, green and blue if it can.
+3. Keep the lowest ISO and the aperture you focused at, and change the shutter speed until
+   the bare film is as bright as it gets without touching the right edge in any channel.
+   On a colour negative's orange base, red reaches it first.
+4. Calibrate, then scan, without touching it again.
+
+The bare film is the clearest part of a negative, and the same between every two frames.
+A frame isn't: its brightness depends on how it was shot, so an exposure set on a frame
+changes with the frame you picked, and one set on a thin frame can clip the bare film.
+Don't set it on the light alone, with no film either: the orange base holds back a stop
+or more, and the dense parts of the negative come out noisier.
+
+A frame shot too dark or too bright on the roll needs nothing more: Convert measures the
+bare film in the scans, divides every picture by it, and sets the black and white of each
+frame on that frame alone. Convert says when the exposure was wrong after all: *a channel
+clipped* (less exposure next time), or *the base reads under a sixteenth of the sensor's
+ceiling* (more exposure, the densest parts will be noisy). See [how Convert
+works](how-convert-works.md).
 
 ## Connecting
 
@@ -139,7 +163,7 @@ shot is not saved.
   folder picker; **Show scans in the file manager** opens it. It starts as
   `Pictures/film-scans` in your home folder (`Pictures/Film scans` on Windows).
 - **Frames**: frames on the strip, 1 to 99; 36 or 24 for an uncut roll. Too many is
-  fine: the scan stops at the end of the strip.
+  fine: at the end of the strip the scan asks, and **End of roll** ends it.
 - **First number**: the first file's number. 1 for a new roll; 7 for the second strip of
   a roll cut in sixes.
 
@@ -253,9 +277,13 @@ per frame on an X-T5.
 - **Do not press FRAME on the scanner.** The Arduino would advance on its own; the app
   notices, but that frame may be skipped.
 
-At the end of the strip, one empty position is skipped as a blank frame, two in a row end
-the film. For negatives, **Convert the N negatives** opens Convert with the scan's RAW
-files.
+Only bare film where a frame should be (a blank frame, a failed one, or the end of the
+strip) pauses the scan: **End of roll** ends it there, **Skip it** looks one frame
+further, **Shoot it** keeps the frame as it is, lined up with the film controls first if
+need be. The scanner's guess is the button offered first: **Skip it** for one empty
+position, **End of roll** for a second in a row, or before the first frame. The
+command line takes that guess without asking. For negatives, **Convert the N negatives**
+opens Convert with the scan's RAW files.
 
 The first frames need the most corrections. Once the scanner has learned the frame
 spacing of the camera that shot the roll, a few frames in, most are centered at once.
@@ -409,6 +437,15 @@ save.
    arrows (`[` and `]`) turn the negative shown a quarter turn, on the screen and in the
    saved file, after the crop. Each negative keeps its own, and what is drawn on it turns
    with it.
+
+   To level a negative shot askew, **Rotation**, at the top of the right panel, turns
+   it by degrees, clockwise above 0, from -45 to 45: drag the slider, type the angle to a
+   tenth, or press `↑` or `↓` in the field, or Alt + `←` or `→`, for a tenth at a time. A
+   double click on the slider or the arrow beside it puts it back to 0. It works as shot
+   or as a positive, and comes before everything else: the base, the frame, the greys and
+   the points are drawn on the picture straightened, and the corners it brings in are
+   left out of the levels, as the film holder is. It is copied with the rotation, but not
+   pasted or put by a preset.
 8. **Copy to others.** The copy button beside **Save** gives other negatives the
    settings of the one shown. Tick what to copy: tone, colour, curves, rotation, frame,
    each shown with its value; a part with nothing set puts theirs back to none. Then pick
@@ -541,6 +578,8 @@ On the picture, the mouse wheel zooms and dragging pans.
 | `G` | Pick a grey; Esc stops |
 | `K`, `W` | Pick the black or the white point of each channel; Esc stops |
 | `[`, `]` | Turn the negative shown a quarter left or right |
+| Alt + `←`, `→` (`{`, `}` on a US keyboard) | Rotate the negative shown a tenth of a degree left or right |
+| `↑`, `↓` in a number field | One step more or less: 1 for an adjustment, a tenth of a degree for **Rotation**, a hundredth for a layer |
 | `+`, `-`, `0` (`à`) | Zoom in, out, or show the whole picture |
 | `?` | Show the list |
 

@@ -130,7 +130,8 @@ impl ConvertView {
         }
         let (_, turns, shot) = self.drawn_picture()?;
         let id = self.room.current?;
-        (!shot && self.shot_key == Some((id, turns)))
+        let key = (id, turns, self.room.angle_of(id));
+        (!shot && self.shot_key == Some(key))
             .then_some(())
             .and(self.shot.as_ref())
     }

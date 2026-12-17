@@ -6,7 +6,7 @@ use gpui_kit::base::SelectableText;
 use gpui_kit::component::accordion::Accordion;
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::Input;
+use gpui_kit::component::input::NumberInput;
 use gpui_kit::component::slider::Slider as SliderBar;
 use gpui_kit::component::tab::{Tab as TabItem, TabBar};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
@@ -19,7 +19,7 @@ use super::picture::key_square;
 use super::room::{Pick, Slider};
 use super::{
     AdjustWidgets, CONTEXT, ConvertSelected, ConvertView, Kind, PickBlack, PickWhite, SaveShown,
-    ShowClipping, Tab, ToggleConverted, adjusted_of,
+    ShowClipping, StraightenRight, Tab, ToggleConverted, adjusted_of,
 };
 use crate::app::theme::Picked as _;
 use crate::app::tips::Tip as _;
@@ -169,25 +169,27 @@ impl ConvertView {
                     )
                     .child(save.on_click(cx.listener(|this, _, window, cx| {
                         this.open_save(this.chosen(), window, cx)
-                    })))
-                    .when(sends, |row| {
-                        row.child(
-                            Button::new("send")
-                                .outline()
-                                .icon(IconName::Upload)
-                                .label(if n > 0 {
-                                    format!("Send {n} to RollNote")
-                                } else {
-                                    "Send to RollNote".to_string()
-                                })
-                                .disabled(none)
-                                .tip("Convert as set on the screen and send to the frames of the RollNote shoot picked in Scan. Nothing is saved.")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.send_chosen_to_rollnote(window, cx)
-                                })),
-                        )
-                    }),
+                    }))),
             )
+            // on a row of its own: beside Save, its label didn't fit a narrow panel
+            .when(sends, |actions| {
+                actions.child(
+                    Button::new("send")
+                        .outline()
+                        .w_full()
+                        .icon(IconName::Upload)
+                        .label(if n > 0 {
+                            format!("Send {n} to RollNote")
+                        } else {
+                            "Send to RollNote".to_string()
+                        })
+                        .disabled(none)
+                        .tip("Convert as set on the screen and send to the frames of the RollNote shoot picked in Scan. Nothing is saved.")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.send_chosen_to_rollnote(window, cx)
+                        })),
+                )
+            })
     }
 
     /// A group that folds, its state kept between runs.
@@ -310,6 +312,7 @@ impl ConvertView {
                             })),
                     ),
             )
+            .child(self.straighten_row(!negative || room.busy, cx))
             .when_some(self.histogram_shown(), |head, histogram| {
                 let black = share(histogram.black);
                 let white = share(histogram.white);
@@ -732,10 +735,11 @@ impl ConvertView {
             )
             .child(
                 div().w(px(56.)).flex_none().child(
-                    Input::new(field)
+                    NumberInput::new(field)
+                        .stepper(false)
                         .small()
                         .disabled(off)
-                        .aria_label(format!("{}, from -100 to 100", slider.name())),
+                        .accessibility_label(format!("{}, from -100 to 100", slider.name())),
                 ),
             )
             .child(
@@ -749,6 +753,69 @@ impl ConvertView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.adjust_to(slider, 0.0, window, cx)
                     })),
+            )
+    }
+
+    /// The angle the negative shown is straightened by, as shot or as a positive: a
+    /// slider from -45 to 45 degrees and a field taking tenths.
+    fn straighten_row(&self, off: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme().colors;
+        let angle = self.room.current.map_or(0, |id| self.room.angle_of(id));
+        h_flex()
+            .gap_3()
+            .child(
+                div()
+                    .id("straighten-label")
+                    .w(px(84.))
+                    .flex_none()
+                    .text_sm()
+                    .when(angle != 0, |l| l.font_weight(FontWeight::SEMIBOLD))
+                    .when(off, |l| l.text_color(theme.muted_foreground))
+                    .tip_keys(
+                        "Degrees the negative is turned to make it level, clockwise above 0: before anything is drawn on it, and in the saved file. Hold Alt and press ← or → to turn it a tenth, or ↑ ↓ in the field.",
+                        &StraightenRight,
+                        CONTEXT,
+                    )
+                    .child(SelectableText::new("label", "Rotation")),
+            )
+            .child(
+                // a double click on the slider puts it back to level
+                div()
+                    .id("straighten-slider")
+                    .key_context("Slider")
+                    .flex_1()
+                    .min_w_0()
+                    .capture_any_mouse_down(cx.listener(
+                        move |this, e: &MouseDownEvent, window, cx| {
+                            if e.click_count == 2 && e.button == MouseButton::Left {
+                                this.straighten_to(0, window, cx);
+                            }
+                        },
+                    ))
+                    .child(
+                        SliderBar::new(&self.angle_bar)
+                            .disabled(off)
+                            .accessibility_label("Rotation"),
+                    ),
+            )
+            .child(
+                div().w(px(56.)).flex_none().child(
+                    NumberInput::new(&self.angle_field)
+                        .stepper(false)
+                        .small()
+                        .disabled(off)
+                        .accessibility_label("Rotation, in degrees from -45 to 45, to a tenth"),
+                ),
+            )
+            .child(
+                Button::new("straighten-reset")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Undo2)
+                    .disabled(off || angle == 0)
+                    .accessibility_label("Reset rotation")
+                    .tip("Back to level, 0")
+                    .on_click(cx.listener(|this, _, window, cx| this.straighten_to(0, window, cx))),
             )
     }
 
@@ -1049,7 +1116,11 @@ impl ConvertView {
                 .text_sm()
                 .tip(tip_text)
                 .child(SelectableText::new("name", name))
-                .child(div().flex_1().child(Input::new(input).disabled(disabled)))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(NumberInput::new(input).stepper(false).disabled(disabled)),
+                )
         };
         let layers = v_flex()
             .gap_3()
