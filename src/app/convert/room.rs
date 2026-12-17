@@ -301,7 +301,11 @@ impl Adjusted {
 /// frame, or its positive as the recipe makes it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ThumbKey {
-    Shot { turns: u8, frame: Option<Area> },
+    Shot {
+        angle: i32,
+        turns: u8,
+        frame: Option<Area>,
+    },
     Positive(Box<Recipe>),
 }
 
@@ -412,6 +416,9 @@ pub struct Room {
     pub crop_view: bool,
     /// Quarter turns clockwise each negative is shown and saved with: 1 to 3.
     pub turns: HashMap<u64, u8>,
+    /// Tenths of a degree each negative is turned clockwise to straighten it, before
+    /// anything is drawn on it: -450 to 450, never 0.
+    pub angles: HashMap<u64, i32>,
     pub adjust: HashMap<u64, Adjusted>,
     /// What each negative was last saved with.
     pub saved: HashMap<u64, Recipe>,
@@ -445,6 +452,7 @@ impl Default for Room {
             selected: HashSet::new(),
             crop_view: false,
             turns: HashMap::new(),
+            angles: HashMap::new(),
             adjust: HashMap::new(),
             saved: HashMap::new(),
             busy: false,
@@ -477,6 +485,20 @@ impl Room {
 
     pub fn turns_of(&self, id: u64) -> u8 {
         self.turns.get(&id).copied().unwrap_or(0)
+    }
+
+    /// In tenths of a degree, clockwise.
+    pub fn angle_of(&self, id: u64) -> i32 {
+        self.angles.get(&id).copied().unwrap_or(0)
+    }
+
+    /// A negative straightened by `tenths` of a degree clockwise, held between -45 and
+    /// 45 degrees.
+    pub fn set_angle(&mut self, id: u64, tenths: i32) {
+        match tenths.clamp(-450, 450) {
+            0 => self.angles.remove(&id),
+            tenths => self.angles.insert(id, tenths),
+        };
     }
 
     pub fn adjusted(&self, id: u64) -> Adjusted {
@@ -516,6 +538,7 @@ impl Room {
             crop: self.crop,
             frame: self.frame_of(id),
             layers: self.layers.as_ref().map(|l| l.rgb),
+            angle: self.angle_of(id) as f32 / 10.0,
             rotate: self.turns_of(id),
             black: adjusted.and_then(|a| a.black_point),
             white: adjusted.and_then(|a| a.white_point),
@@ -543,6 +566,7 @@ impl Room {
     pub fn adjusted_of(&self, id: u64) -> bool {
         self.adjust.contains_key(&id)
             || self.turns.contains_key(&id)
+            || self.angles.contains_key(&id)
             || self.frames.contains_key(&id)
     }
 
@@ -556,6 +580,7 @@ impl Room {
             ThumbKey::Positive(Box::new(self.recipe_for(id)))
         } else {
             ThumbKey::Shot {
+                angle: self.angle_of(id),
                 turns: self.turns_of(id),
                 frame: self.frame_of(id),
             }
@@ -666,6 +691,7 @@ impl Room {
         self.selected.remove(&id);
         self.adjust.remove(&id);
         self.turns.remove(&id);
+        self.angles.remove(&id);
         self.frames.remove(&id);
         self.saved.remove(&id);
         (self.current == Some(id)).then(|| self.negatives.first().map(|n| n.id))
@@ -919,7 +945,18 @@ impl Room {
                 .map(Channel::name)
                 .collect::<Vec<_>>()
                 .join(", "),
-            CopyPart::Turn => TURNS[self.turns_of(id) as usize % 4].into(),
+            CopyPart::Turn => {
+                let angle = match self.angle_of(id) {
+                    0 => String::new(),
+                    a => format!("straightened {}°", a as f32 / 10.0),
+                };
+                let turn = TURNS[self.turns_of(id) as usize % 4];
+                [turn, angle.as_str()]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            }
             CopyPart::Frame => {
                 if self.frames.contains_key(&id) {
                     "its own".into()
@@ -955,14 +992,13 @@ impl Room {
             for &part in parts {
                 match part {
                     CopyPart::Tone | CopyPart::Colour | CopyPart::Curves => {}
-                    CopyPart::Turn => match self.turns_of(from) {
-                        0 => {
-                            self.turns.remove(&id);
-                        }
-                        turns => {
-                            self.turns.insert(id, turns);
-                        }
-                    },
+                    CopyPart::Turn => {
+                        match self.turns_of(from) {
+                            0 => self.turns.remove(&id),
+                            turns => self.turns.insert(id, turns),
+                        };
+                        self.set_angle(id, self.angle_of(from));
+                    }
                     CopyPart::Frame => {
                         let own = self.frames.get(&from).copied();
                         match (own, self.negative(id).map(|n| (n.w, n.h))) {
@@ -1136,6 +1172,7 @@ mod tests {
         assert_eq!(
             room.thumb_key(1),
             ThumbKey::Shot {
+                angle: 0,
                 turns: 0,
                 frame: None
             }
@@ -1209,6 +1246,32 @@ mod tests {
         assert_eq!(room.turns_of(2), 1);
         assert_eq!(room.frame_of(2), None, "the negative copied from had none");
         assert!(room.copy_targets(true).is_empty());
+    }
+
+    #[test]
+    fn the_angle_goes_into_the_recipe_and_is_copied_with_the_rotation_alone() {
+        let mut room = room(3);
+        room.set_angle(1, -15);
+        assert!(room.adjusted_of(1), "straightened is changed");
+        assert_eq!(room.recipe_for(1).angle, -1.5);
+        room.set_angle(2, 600);
+        assert_eq!(room.recipe_for(2).angle, 45.0, "held within 45 degrees");
+        room.turn(1, 1);
+        assert_eq!(
+            room.copy_value(CopyPart::Turn, 1),
+            "a quarter right, straightened -1.5°"
+        );
+        // what is copied with the rotation replaces theirs, none included
+        room.copy(3, &[CopyPart::Turn], &[2]);
+        assert_eq!(room.angle_of(2), 0);
+        assert!(!room.angles.contains_key(&2));
+        room.copy(1, &[CopyPart::Tone], &[2]);
+        assert_eq!(room.angle_of(2), 0, "not with the tone");
+        room.copy(1, &[CopyPart::Turn], &[2]);
+        assert_eq!((room.angle_of(2), room.turns_of(2)), (-15, 1));
+        // a look pasted does not straighten
+        room.paste(&room.adjusted(1), &[3]);
+        assert_eq!(room.angle_of(3), 0);
     }
 
     #[test]

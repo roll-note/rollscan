@@ -136,6 +136,54 @@ impl Linear {
         let (mx, my) = (self.w / 10, self.h / 10);
         (mx, (self.w - mx).max(mx + 1), my, (self.h - my).max(my + 1))
     }
+
+    /// The picture turned `degrees` clockwise about its middle, to straighten it: the
+    /// same size, each pixel read between the four nearest. Where it falls outside the
+    /// negative it lets no light through, as the film holder does, and is left out of the
+    /// levels the same way.
+    pub fn straightened(&self, degrees: f32) -> Linear {
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let (cx, cy) = (self.w as f32 / 2.0, self.h as f32 / 2.0);
+        let (right, bottom) = ((self.w - 1) as f32, (self.h - 1) as f32);
+        let mut px = vec![[0.0f32; 3]; self.w * self.h];
+        px.par_chunks_mut(self.w).enumerate().for_each(|(y, row)| {
+            let dy = y as f32 + 0.5 - cy;
+            for (x, out) in row.iter_mut().enumerate() {
+                let dx = x as f32 + 0.5 - cx;
+                // where this pixel was before the turn, counted from the first one
+                let sx = cx + dx * cos + dy * sin - 0.5;
+                let sy = cy - dx * sin + dy * cos - 0.5;
+                if !(0.0..=right).contains(&sx) || !(0.0..=bottom).contains(&sy) {
+                    continue;
+                }
+                let (x0, y0) = (sx as usize, sy as usize);
+                let (x1, y1) = ((x0 + 1).min(self.w - 1), (y0 + 1).min(self.h - 1));
+                let (fx, fy) = (sx - x0 as f32, sy - y0 as f32);
+                let at = |x: usize, y: usize| self.px[y * self.w + x];
+                let (a, b, c, d) = (at(x0, y0), at(x1, y0), at(x0, y1), at(x1, y1));
+                for k in 0..3 {
+                    let top = a[k] + (b[k] - a[k]) * fx;
+                    let low = c[k] + (d[k] - c[k]) * fx;
+                    out[k] = top + (low - top) * fy;
+                }
+            }
+        });
+        Linear {
+            w: self.w,
+            h: self.h,
+            px,
+        }
+    }
+}
+
+/// How far a negative can be turned to straighten it, either way, in degrees.
+pub const MAX_ANGLE: f32 = 45.0;
+
+/// An angle to straighten a negative by, as it is kept: held between -45 and 45 degrees,
+/// to a tenth.
+pub fn angle(degrees: f32) -> f32 {
+    let held = if degrees.is_finite() { degrees } else { 0.0 };
+    (held.clamp(-MAX_ANGLE, MAX_ANGLE) * 10.0).round() / 10.0
 }
 
 /// The values a channel is stretched between, encoded, from 0: `lo` lands on the black
@@ -1782,6 +1830,91 @@ mod tests {
         let fine = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 1, EVEN).unwrap();
         let shrunk = auto_levels(&img, BASE, STEPS, 0.0, 0.0, 2, EVEN).unwrap();
         assert!(shrunk.hi[1] < fine.hi[1] && shrunk.lo[1] > fine.lo[1]);
+    }
+
+    #[test]
+    fn a_negative_shot_askew_is_straightened_by_its_angle() {
+        // bare base above a line through the middle, film below: the line goes down 3
+        // degrees to the right, as a level one turned 3 degrees clockwise would
+        let (w, h) = (400, 200);
+        let slope = 3f32.to_radians().tan();
+        let px = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32 + 0.5, (i / w) as f32 + 0.5);
+                if y < 100.0 + slope * (x - 200.0) {
+                    film(0.0)
+                } else {
+                    film(1.0)
+                }
+            })
+            .collect();
+        let askew = Linear { w, h, px };
+        // the row where the film starts in a column, past what was outside the negative
+        let edge = |img: &Linear, x: usize| {
+            (0..img.h)
+                .find(|&y| {
+                    let green = img.px[y * img.w + x][1];
+                    green > 0.0 && green < 0.2
+                })
+                .unwrap()
+        };
+        assert_eq!(edge(&askew, 60), 93);
+        assert_eq!(edge(&askew, 340), 107);
+        let level = askew.straightened(-3.0);
+        for x in (60..=340).step_by(40) {
+            assert!(
+                edge(&level, x).abs_diff(100) <= 1,
+                "{x}: {}",
+                edge(&level, x)
+            );
+        }
+        // turned the other way, it is twice as askew
+        let worse = askew.straightened(3.0);
+        assert!(edge(&worse, 340) - edge(&worse, 60) > 25);
+    }
+
+    #[test]
+    fn not_straightened_the_picture_is_the_same() {
+        assert_eq!(wedge().straightened(0.0), wedge());
+    }
+
+    #[test]
+    fn an_angle_is_kept_to_a_tenth_and_held_within_45_degrees() {
+        assert_eq!(angle(1.26), 1.3);
+        assert_eq!(angle(-0.04), 0.0);
+        assert_eq!(angle(-50.0), -45.0);
+        assert_eq!(angle(f32::NAN), 0.0);
+    }
+
+    #[test]
+    fn the_corners_a_straightened_negative_brings_in_stay_out_of_the_levels() {
+        // rings of film around the middle, the same whichever way it is turned: the
+        // least exposed in the middle, the most from 80 pixels out to the corners
+        let (w, h) = (200, 200);
+        let px = (0..w * h)
+            .map(|i| {
+                let (dx, dy) = ((i % w) as f32 - 99.5, (i / w) as f32 - 99.5);
+                film(0.2 + 1.4 * (dx.hypot(dy) / 80.0).min(1.0))
+            })
+            .collect();
+        let img = Linear { w, h, px };
+        let turned = img.straightened(10.0);
+        // the corners now lie outside the negative: no light through them
+        assert_eq!(turned.px[0], [0.0; 3]);
+        assert_eq!(turned.px[w * h - 1], [0.0; 3]);
+        let whole = (0, w, 0, h);
+        let before = auto_levels(&img, BASE, whole, 0.0, 0.0, 1, EVEN).unwrap();
+        let after = auto_levels(&turned, BASE, whole, 0.0, 0.0, 1, EVEN).unwrap();
+        for c in 0..3 {
+            assert!(
+                (after.lo[c] - before.lo[c]).abs() < 0.01,
+                "{after:?} {before:?}"
+            );
+            assert!(
+                (after.hi[c] - before.hi[c]).abs() < 0.01,
+                "{after:?} {before:?}"
+            );
+        }
     }
 
     #[test]

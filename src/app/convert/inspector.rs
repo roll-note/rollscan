@@ -19,7 +19,7 @@ use super::picture::key_square;
 use super::room::{Pick, Slider};
 use super::{
     AdjustWidgets, CONTEXT, ConvertSelected, ConvertView, Kind, PickBlack, PickWhite, SaveShown,
-    ShowClipping, Tab, ToggleConverted, adjusted_of,
+    ShowClipping, StraightenRight, Tab, ToggleConverted, adjusted_of,
 };
 use crate::app::theme::Picked as _;
 use crate::app::tips::Tip as _;
@@ -312,6 +312,7 @@ impl ConvertView {
                             })),
                     ),
             )
+            .child(self.straighten_row(!negative || room.busy, cx))
             .when_some(self.histogram_shown(), |head, histogram| {
                 let black = share(histogram.black);
                 let white = share(histogram.white);
@@ -751,6 +752,68 @@ impl ConvertView {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.adjust_to(slider, 0.0, window, cx)
                     })),
+            )
+    }
+
+    /// The angle the negative shown is straightened by, as shot or as a positive: a
+    /// slider from -45 to 45 degrees and a field taking tenths.
+    fn straighten_row(&self, off: bool, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let theme = cx.theme().colors;
+        let angle = self.room.current.map_or(0, |id| self.room.angle_of(id));
+        h_flex()
+            .gap_3()
+            .child(
+                div()
+                    .id("straighten-label")
+                    .w(px(84.))
+                    .flex_none()
+                    .text_sm()
+                    .when(angle != 0, |l| l.font_weight(FontWeight::SEMIBOLD))
+                    .when(off, |l| l.text_color(theme.muted_foreground))
+                    .tip_keys(
+                        "Degrees the negative is turned to make it level, clockwise above 0: before anything is drawn on it, and in the saved file. Shift + [ or ] turns it a tenth.",
+                        &StraightenRight,
+                        CONTEXT,
+                    )
+                    .child(SelectableText::new("label", "Straighten")),
+            )
+            .child(
+                // a double click on the slider puts it back to level
+                div()
+                    .id("straighten-slider")
+                    .key_context("Slider")
+                    .flex_1()
+                    .min_w_0()
+                    .capture_any_mouse_down(cx.listener(
+                        move |this, e: &MouseDownEvent, window, cx| {
+                            if e.click_count == 2 && e.button == MouseButton::Left {
+                                this.straighten_to(0, window, cx);
+                            }
+                        },
+                    ))
+                    .child(
+                        SliderBar::new(&self.angle_bar)
+                            .disabled(off)
+                            .accessibility_label("Straighten"),
+                    ),
+            )
+            .child(
+                div().w(px(56.)).flex_none().child(
+                    Input::new(&self.angle_field)
+                        .small()
+                        .disabled(off)
+                        .aria_label("Straighten, in degrees from -45 to 45, to a tenth"),
+                ),
+            )
+            .child(
+                Button::new("straighten-reset")
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Undo2)
+                    .disabled(off || angle == 0)
+                    .accessibility_label("Reset straighten")
+                    .tip("Back to level, 0")
+                    .on_click(cx.listener(|this, _, window, cx| this.straighten_to(0, window, cx))),
             )
     }
 
