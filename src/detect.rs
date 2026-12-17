@@ -20,6 +20,11 @@ pub const NEARLY_EVEN_STD: f32 = 0.04;
 pub const MAX_BREAK: usize = 6;
 // With the base's grain measured on this film, a gap column may be this many times as uneven.
 pub const GRAIN_MARGIN: f32 = 1.5;
+// ...and no more than this many times, when that is under `GAP_MAX_STD`: picture as clear as
+// the base is still grainier than it, and must not join the gap (measured in an X-T5's live
+// view on a disposable camera's roll: base 0.0046, clear picture 0.016 and up, which the
+// fixed 0.02 let into the gaps and so lost the frames' edges).
+pub const BASE_GRAINS: f32 = 3.0;
 pub const BLANK_SPREAD: f32 = 0.1; // a blank frame's columns are within this of one another (the lamp falls off)
 pub const MIN_PICKED: (usize, usize) = (4, 16); // columns and rows a gap picked by hand must have
 pub const MIN_FRAME_FRACTION: f64 = 0.3; // a frame is at least this share of the image width
@@ -34,6 +39,11 @@ pub const WIDE_RUN: f64 = 1.5; // a bright run wider than this many gap widths i
 // gap: the frame on its other side starts there, however clear it is (measured on a real
 // roll: gaps of 41 px where the calibration said 43).
 pub const GAP_TOLERANCE: f64 = 0.25;
+// Two runs as even as a measured base, each from this many gap widths up to `WIDE_RUN`, a
+// frame's width apart, are the gaps either side of a frame too thin to show its edges (a
+// disposable camera spaces its frames unevenly: gaps of 26 to 46 px where the calibration
+// said 44).
+pub const TWIN_GAP: f64 = 0.5;
 pub const EDGE_PROBE: i64 = 4; // columns looked at just outside a run, to see what borders it
 // ...or up to this many columns further out: between a gap and the picture there can be a
 // soft fringe, as bright as the base but too uneven to be part of the run (measured in the
@@ -43,6 +53,12 @@ pub const EDGE_REACH: i64 = 8;
 // (measured on real thin negatives: a frame's edge 0.6-1.0, the fading edge of a clear area
 // inside a picture 0.35 or less).
 pub const DENSE_SHARE: f64 = 0.5;
+// A bright run is cut where it steps down by this much, three columns against the three
+// before the two ahead of them: a frame's edge, in picture as even as the base but a little
+// darker (measured: a pond's water 0.024 under the gap beside it, a thin frame's picture
+// 0.014 under it over three columns). The lamp's fall-off is gradual (0.05 across the
+// picture), grain is averaged away in a column's mean.
+pub const EDGE_STEP: f32 = 0.01;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -200,6 +216,36 @@ fn bridge(runs: Vec<(usize, usize)>, nearly: &[bool], max_break: usize) -> Vec<(
         }
     }
     bridged
+}
+
+/// A run cut where its brightness steps down sharply, and only its clearer side kept: a
+/// frame's edge in picture as clear and even as the base, which nothing on a film is clearer
+/// than. A side narrower than `min_width` is a fringe or a speck, not cut off for.
+fn cut_at_steps(runs: Vec<(usize, usize)>, mean: &[f32], min_width: usize) -> Vec<(usize, usize)> {
+    // How much brighter the three columns after `b` are than the three before `b - 1`: the
+    // two between are left out, an edge in the live view being soft over a column or two.
+    let three = |x: usize| (mean[x] + mean[x + 1] + mean[x + 2]) / 3.0;
+    let step = |b: usize| three(b + 1) - three(b - 4);
+    runs.into_iter()
+        .map(|(mut s, mut e)| {
+            while e >= s + 2 * min_width {
+                let sharpest = (s + min_width..=e - min_width)
+                    .max_by(|&a, &b| step(a).abs().total_cmp(&step(b).abs()))
+                    .filter(|&b| step(b).abs() >= EDGE_STEP);
+                let Some(b) = sharpest else { break };
+                let (before, after) = (three(b - 4), three(b + 1));
+                // the edge: the first column past halfway between the two sides
+                let past = |x: &usize| (mean[*x] < (before + after) / 2.0) == (after < before);
+                let edge = (b - 1..=b + 1).find(past).unwrap_or(b);
+                if after < before {
+                    e = edge; // darker after it: kept up to it
+                } else {
+                    s = edge;
+                }
+            }
+            (s, e)
+        })
+        .collect()
 }
 
 /// The bare base as measured on the film being scanned, in place of a guess made from each
@@ -363,7 +409,9 @@ pub fn detect_frame_with(
     let guess = base_level(&mean);
     let level = |x: usize| base.map_or(guess, |measured| measured.level_at(x, w));
     let even = base.map_or(GAP_MAX_STD, |measured| {
-        GAP_MAX_STD.max(GRAIN_MARGIN * measured.grain)
+        (BASE_GRAINS * measured.grain)
+            .min(GAP_MAX_STD)
+            .max(GRAIN_MARGIN * measured.grain)
     });
     let nearly_even = NEARLY_EVEN_STD.max(2.0 * even);
     let bright_and = |limit: f32| -> Vec<bool> {
@@ -379,7 +427,11 @@ pub fn detect_frame_with(
 
     let min_width = ((0.01 * w as f64) as usize).max(4);
     let nearly = bright_and(nearly_even);
-    let mut gaps = bridge(runs(&gap_cols, 1), &nearly, MAX_BREAK);
+    let mut gaps = cut_at_steps(
+        bridge(runs(&gap_cols, 1), &nearly, MAX_BREAK),
+        &mean,
+        min_width,
+    );
     gaps.retain(|&(s, e)| e - s >= min_width);
     let center = w as f64 / 2.0;
 
@@ -527,6 +579,38 @@ pub fn detect_frame_with(
             frame_width_px: Some(width),
             gaps,
         };
+    }
+
+    // No edge to go on, or edges that disagree: a frame too thin to show where it ends. With
+    // the base measured, a run is as even as bare film, not merely as clear: two runs about a
+    // gap's width, a frame's width apart and around the middle, are this frame's gaps.
+    if let (Some(_), Some(gap)) = (base, gap_px) {
+        let gap_sized = |&&(s, e): &&(usize, usize)| {
+            let run = (e - s) as f64;
+            (TWIN_GAP * gap..=WIDE_RUN * gap).contains(&run)
+        };
+        let off = |f: (f64, f64)| ((f.0 + f.1) / 2.0 - center).abs();
+        let mut twins: Option<(f64, f64)> = None;
+        for &(_, x0) in gaps.iter().filter(gap_sized) {
+            for &(x1, _) in gaps.iter().filter(gap_sized) {
+                let found = (x0 as f64, x1 as f64);
+                let fits = ((found.1 - found.0) - width).abs() <= WIDTH_TOLERANCE * width;
+                if fits
+                    && off(found) <= LONE_GAP_RANGE * width
+                    && twins.is_none_or(|best| off(found) < off(best))
+                {
+                    twins = Some(found);
+                }
+            }
+        }
+        if let Some((x0, x1)) = twins {
+            return Detection {
+                status: Status::Ok,
+                offset_px: Some((x0 + x1) / 2.0 - center),
+                frame_width_px: Some(x1 - x0),
+                gaps,
+            };
+        }
     }
 
     Detection::without_frame(Status::None, gaps)
@@ -1141,6 +1225,111 @@ mod tests {
         assert_eq!(d.gaps, [(100, 140), (884, 924)]);
         assert_eq!(d.status, Status::Ok);
         assert!(close(d.offset_px, 0.0, 1.0));
+    }
+
+    /// Seen on a disposable camera's roll, in an X-T5's live view: bare film with a fine
+    /// grain (0.004), gaps of 32 px where the calibration said 44, and a frame whose picture
+    /// is as clear as the base along both its edges, but grainier (0.016). The frame is 790
+    /// px wide, from 117 to 907, between the dense ends of the frames either side.
+    fn thin_frame_between_narrow_gaps() -> Gray {
+        let mut img = strip_1024(&[]);
+        let mut rng = Rng::new(11);
+        for cols in [85..117, 907..939] {
+            img.fill(0..768, cols, |_| rng.normal(0.9, 0.004));
+        }
+        for cols in [117..157, 891..907] {
+            img.fill(0..768, cols, |_| rng.normal(0.9, 0.016));
+        }
+        img
+    }
+
+    #[test]
+    fn a_fine_grained_base_keeps_picture_as_clear_out_of_the_gaps() {
+        let img = thin_frame_between_narrow_gaps();
+        let found = |grain: f32| {
+            detect_frame_with(
+                &img,
+                Negative,
+                Some(790.0),
+                Some(44.0),
+                Some(&measured(grain)),
+            )
+        };
+        // held to its own grain, a gap stops where the picture starts, however clear: the
+        // two gaps, a frame's width apart, place the frame
+        let d = found(0.004);
+        assert_eq!(d.gaps, [(85, 117), (907, 939)]);
+        assert_eq!(d.status, Status::Ok, "{d:?}");
+        assert!(close(d.offset_px, 0.0, 1.0), "{d:?}");
+        assert!(close(d.frame_width_px, 790.0, 1.0), "{d:?}");
+        // a grainier base lets the clear picture into the gaps, and the edges with it
+        assert_eq!(found(0.01).gaps, [(85, 157), (891, 939)]);
+    }
+
+    #[test]
+    fn two_gaps_with_no_dense_edge_beside_them_place_a_frame_near_the_middle() {
+        // the frames either side as clear as this one at their ends: no edge is seen at all
+        let mut img = thin_frame_between_narrow_gaps();
+        let mut rng = Rng::new(12);
+        for cols in [45..85, 939..979] {
+            img.fill(0..768, cols, |_| rng.normal(0.9, 0.016));
+        }
+        let base = measured(0.004);
+        let d = detect_frame_with(&img, Negative, Some(790.0), Some(44.0), Some(&base));
+        assert_eq!(d.gaps, [(85, 117), (907, 939)]);
+        assert_eq!(d.status, Status::Ok, "{d:?}");
+        assert!(close(d.offset_px, 0.0, 1.0), "{d:?}");
+        // the same two runs far from the middle are not believed
+        let d = detect_frame_with(
+            &roll(&img, 200),
+            Negative,
+            Some(790.0),
+            Some(44.0),
+            Some(&base),
+        );
+        assert_eq!(d.status, Status::None, "{d:?}");
+    }
+
+    #[test]
+    fn picture_as_even_as_the_base_but_a_step_darker_is_cut_off_the_gap() {
+        // Seen in the averaged live view of the koi frame of a disposable camera's roll: the
+        // frame starts in a pond's water as even as the bare film (0.005 along a column) and
+        // only 0.024 darker, well within the margin a gap's level is allowed. The edge is a
+        // sharp step all the same; the lamp's fall-off across the picture is gradual.
+        let mut img = strip_1024(&[]);
+        let mut rng = Rng::new(13);
+        for cols in [90..125, 916..950] {
+            img.fill(0..768, cols, |_| rng.normal(0.9, 0.004));
+        }
+        img.fill(0..768, 125..170, |_| rng.normal(0.876, 0.005));
+        img.fill(0..768, 880..916, |_| rng.normal(0.9, 0.02)); // clear and grainy
+        let base = measured(0.005);
+        let d = detect_frame_with(&img, Negative, Some(786.0), Some(43.65), Some(&base));
+        assert_eq!(d.gaps, [(90, 125), (916, 950)]);
+        assert_ne!(d.status, Status::None, "{d:?}");
+        assert!(close(d.offset_px, 8.5, 1.5), "{d:?}");
+    }
+
+    #[test]
+    fn a_soft_step_darker_is_a_frame_s_edge_too() {
+        // Seen in the averaged live view of a thin frame of the same roll: the gap at 0.446,
+        // the picture after it at 0.432 and as even, the step between spread over three
+        // columns. With no dense edge anywhere, the two gaps, cut right, place the frame.
+        let mut img = strip_1024(&[]);
+        let mut rng = Rng::new(14);
+        img.fill(0..768, 30..1000, |_| rng.normal(0.88, 0.03)); // thin all over
+        for cols in [64..104, 869..922] {
+            img.fill(0..768, cols, |_| rng.normal(0.9, 0.004));
+        }
+        img.fill(0..768, 104..200, |_| rng.normal(0.886, 0.005));
+        for (x, v) in [(103, 0.896), (104, 0.892), (105, 0.889)] {
+            img.fill(0..768, x..x + 1, |_| rng.normal(v, 0.004));
+        }
+        let base = measured(0.005);
+        let d = detect_frame_with(&img, Negative, Some(782.0), Some(43.45), Some(&base));
+        assert_eq!(d.gaps, [(64, 104), (869, 922)]);
+        assert_eq!(d.status, Status::Ok, "{d:?}");
+        assert!(close(d.offset_px, -25.5, 1.0), "{d:?}");
     }
 
     #[test]
