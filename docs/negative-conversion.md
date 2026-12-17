@@ -22,7 +22,7 @@ will look familiar.
 | Left of the picture | The tools: **Move**, **Film base**, **Frame**, **Greys**, the black and white point pickers, the turns and the crop |
 | Under the picture | **Before / after**, **Clipping**, the zoom |
 | Bottom | The negatives, as thumbnails |
-| Right | **Straighten**, the negative's histogram and adjustments, **Save** |
+| Right | **Rotation**, the negative's histogram and adjustments, **Save** |
 
 ## Converting
 
@@ -31,7 +31,7 @@ will look familiar.
 2. **Film base.** Pick the yellow tool (`1`) and click on bare film: a gap between frames,
    or the rebate. It serves every negative of the film.
 3. **Frame.** Pick the green tool (`2`) and drag a rectangle just inside the frame. A
-   negative shot askew? Make it level first with **Straighten**, at the top right: a
+   negative shot askew? Make it level first with **Rotation**, at the top right: a
    slider and a field in degrees, to a tenth (`↑` `↓` in the field, or Alt + `←` `→`,
    turn it a tenth). What is drawn on it is then drawn on the picture straightened.
 

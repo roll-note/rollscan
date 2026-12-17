@@ -438,7 +438,7 @@ save.
    saved file, after the crop. Each negative keeps its own, and what is drawn on it turns
    with it.
 
-   To level a negative shot askew, **Straighten**, at the top of the right panel, turns
+   To level a negative shot askew, **Rotation**, at the top of the right panel, turns
    it by degrees, clockwise above 0, from -45 to 45: drag the slider, type the angle to a
    tenth, or press `↑` or `↓` in the field, or Alt + `←` or `→`, for a tenth at a time. A
    double click on the slider or the arrow beside it puts it back to 0. It works as shot
@@ -578,8 +578,8 @@ On the picture, the mouse wheel zooms and dragging pans.
 | `G` | Pick a grey; Esc stops |
 | `K`, `W` | Pick the black or the white point of each channel; Esc stops |
 | `[`, `]` | Turn the negative shown a quarter left or right |
-| Alt + `←`, `→` (`{`, `}` on a US keyboard) | Straighten the negative shown a tenth of a degree left or right |
-| `↑`, `↓` in a number field | One step more or less: 1 for an adjustment, a tenth of a degree for **Straighten**, a hundredth for a layer |
+| Alt + `←`, `→` (`{`, `}` on a US keyboard) | Rotate the negative shown a tenth of a degree left or right |
+| `↑`, `↓` in a number field | One step more or less: 1 for an adjustment, a tenth of a degree for **Rotation**, a hundredth for a layer |
 | `+`, `-`, `0` (`à`) | Zoom in, out, or show the whole picture |
 | `?` | Show the list |
 

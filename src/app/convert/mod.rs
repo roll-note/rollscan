@@ -209,7 +209,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("[ ]", "Turn the negative shown a quarter left or right"),
     (
         "Alt + ← → ({ })",
-        "Straighten the negative shown a tenth of a degree left or right",
+        "Rotate the negative shown a tenth of a degree left or right",
     ),
     ("+ -", "Zoom in or out of the picture"),
     ("0 (à)", "Show the whole picture"),

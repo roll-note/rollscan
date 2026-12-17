@@ -772,11 +772,11 @@ impl ConvertView {
                     .when(angle != 0, |l| l.font_weight(FontWeight::SEMIBOLD))
                     .when(off, |l| l.text_color(theme.muted_foreground))
                     .tip_keys(
-                        "Degrees the negative is turned to make it level, clockwise above 0: before anything is drawn on it, and in the saved file. Alt + ← or → turns it a tenth, and so do ↑ ↓ in the field.",
+                        "Degrees the negative is turned to make it level, clockwise above 0: before anything is drawn on it, and in the saved file. Hold Alt and press ← or → to turn it a tenth, or ↑ ↓ in the field.",
                         &StraightenRight,
                         CONTEXT,
                     )
-                    .child(SelectableText::new("label", "Straighten")),
+                    .child(SelectableText::new("label", "Rotation")),
             )
             .child(
                 // a double click on the slider puts it back to level
@@ -795,7 +795,7 @@ impl ConvertView {
                     .child(
                         SliderBar::new(&self.angle_bar)
                             .disabled(off)
-                            .accessibility_label("Straighten"),
+                            .accessibility_label("Rotation"),
                     ),
             )
             .child(
@@ -804,7 +804,7 @@ impl ConvertView {
                         .stepper(false)
                         .small()
                         .disabled(off)
-                        .accessibility_label("Straighten, in degrees from -45 to 45, to a tenth"),
+                        .accessibility_label("Rotation, in degrees from -45 to 45, to a tenth"),
                 ),
             )
             .child(
@@ -813,7 +813,7 @@ impl ConvertView {
                     .xsmall()
                     .icon(IconName::Undo2)
                     .disabled(off || angle == 0)
-                    .accessibility_label("Reset straighten")
+                    .accessibility_label("Reset rotation")
                     .tip("Back to level, 0")
                     .on_click(cx.listener(|this, _, window, cx| this.straighten_to(0, window, cx))),
             )
