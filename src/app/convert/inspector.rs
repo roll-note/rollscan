@@ -169,25 +169,27 @@ impl ConvertView {
                     )
                     .child(save.on_click(cx.listener(|this, _, window, cx| {
                         this.open_save(this.chosen(), window, cx)
-                    })))
-                    .when(sends, |row| {
-                        row.child(
-                            Button::new("send")
-                                .outline()
-                                .icon(IconName::Upload)
-                                .label(if n > 0 {
-                                    format!("Send {n} to RollNote")
-                                } else {
-                                    "Send to RollNote".to_string()
-                                })
-                                .disabled(none)
-                                .tip("Convert as set on the screen and send to the frames of the RollNote shoot picked in Scan. Nothing is saved.")
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.send_chosen_to_rollnote(window, cx)
-                                })),
-                        )
-                    }),
+                    }))),
             )
+            // on a row of its own: beside Save, its label didn't fit a narrow panel
+            .when(sends, |actions| {
+                actions.child(
+                    Button::new("send")
+                        .outline()
+                        .w_full()
+                        .icon(IconName::Upload)
+                        .label(if n > 0 {
+                            format!("Send {n} to RollNote")
+                        } else {
+                            "Send to RollNote".to_string()
+                        })
+                        .disabled(none)
+                        .tip("Convert as set on the screen and send to the frames of the RollNote shoot picked in Scan. Nothing is saved.")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.send_chosen_to_rollnote(window, cx)
+                        })),
+                )
+            })
     }
 
     /// A group that folds, its state kept between runs.
