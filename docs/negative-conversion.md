@@ -20,7 +20,7 @@ will look familiar.
 |---|---|
 | Left | **Presets**: looks set at a click |
 | Left of the picture | The tools: **Move**, **Film base**, **Frame**, **Greys**, the black and white point pickers, the turns and the crop |
-| Under the picture | **Before / after**, **Clipping**, the zoom |
+| Under the picture | **Before / after**, **Clipping**, **Grid**, the zoom |
 | Bottom | The negatives, as thumbnails |
 | Right | **Rotation**, the negative's histogram and adjustments, **Save** |
 
@@ -48,7 +48,10 @@ will look familiar.
    named after the RAW file: `DSCF0012_positive.tif`.
 
 To judge an adjustment, **Before / after** (`V`) shows the negative and the positive side
-by side, and **Clipping** (`J`) paints what the positive clips.
+by side, and **Clipping** (`J`) paints what the positive clips. **Grid** (Ctrl + `G`) lays
+thirds, the golden ratio, a golden spiral or a fine grid over the picture, to compose and
+to straighten by; `O` shows the next one. More: [looking
+closer](app-in-depth.md#looking-closer).
 
 ![Before / after on a radio telescope: the negative as shot at the left of the line, the positive at its right](images/app-convert-split.png)
 
