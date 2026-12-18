@@ -5,6 +5,7 @@
 mod copy;
 mod curves;
 mod geometry;
+mod grid;
 mod histogram;
 mod inspector;
 mod picture;
