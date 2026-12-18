@@ -322,7 +322,7 @@ negatives in a strip under it, the negative's adjustments on the right.*
 |---|---|
 | Left | **Presets**: looks set at a click, the app's and yours |
 | Left of the picture | What a click on it does: **Move**, **Film base**, **Frame**, **Greys**; then **Pick a grey**, **Pick the black point**, **Pick the white point**, the two turns and the crop |
-| Under the picture | A toolbar: the frame's shape while drawing frames, "As shot", **Before / after**, **Clipping**, the zoom, the side panels' button and **Picture alone** |
+| Under the picture | A toolbar: the frame's shape while drawing frames, "As shot", **Before / after**, **Clipping**, **Grid** and its menu, the zoom, the side panels' button and **Picture alone** |
 | Bottom | The negatives, as thumbnails marked converted, adjusted or saved, and which are selected |
 | Right | Two tabs. **This negative**: as shot or positive, the histogram, the warnings and the adjustments. **All negatives**: what is drawn, the colour layers, the clipping, and what was saved or sent. Under both, **Copy**, **Save**, and, with negatives selected, **Convert N** |
 
@@ -496,6 +496,27 @@ end; a click on either does the same as `J`.
 
 ![Clipping on: the highlights the positive clips painted red over the picture, the histogram's highlights triangle lit](images/app-convert-clipping.png)
 
+**Grid** (or Ctrl + `G`) lays lines over the picture, to compose and to straighten by.
+`O` shows the next one, and the menu beside the button picks one:
+
+- **Thirds**: the picture cut in three each way.
+- **Golden ratio**: the same, the lines closer to the middle, at 0.382 and 0.618.
+- **Golden spiral**: the picture cut again and again into a square and what is left,
+  and the spiral that goes through them.
+- **Golden triangles**: a diagonal, and from the two other corners the lines square
+  to it.
+- **Diagonals**: from each corner, a line at 45 degrees.
+- **Fine grid**: small, nearly square cells, to set a horizon or a wall level with
+  **Rotation**.
+
+**Clockwise** and **Mirrored** turn the spiral and the triangles the other way round;
+Shift + `O` goes through them. The menu also sets the lines' **Colour** (white, black,
+red, yellow, magenta or cyan), and **Fit the frame**: on, the grid covers the frame once
+one is drawn, and follows a frame while it is drawn; off, it covers the whole picture.
+With **Crop**, what is shown is the frame, and the grid covers it. The grid zooms and
+moves with the picture, is never saved in the positive, and is as you left it the next
+time the app opens.
+
 ### Presets
 
 **Presets**, at the left, set a look at a click: Neutral, Punchy, Soft, Warm, Cool, Black
@@ -567,6 +588,9 @@ On the picture, the mouse wheel zooms and dragging pans.
 | `B`, held | Show the negative as shot, to compare |
 | `V` | Before and after side by side, the line between them dragged; `V` or Esc leaves |
 | `J` | Show the clipped highlights red and the clipped shadows blue on the picture |
+| Ctrl + `G` | Show or hide the grid over the picture (Cmd on a Mac) |
+| `O` | Show the next grid: thirds, golden ratio, golden spiral, golden triangles, diagonals, fine grid |
+| Shift + `O` | Turn or mirror the golden spiral or triangles |
 | Ctrl + `C`, Ctrl + `V` | Copy the tone, colour and curves of the negative shown; paste them on the negatives selected, or the one shown (Cmd on a Mac) |
 | Tab | Hide or show both side panels |
 | Shift + Tab | Hide or show every panel, the strip too |
