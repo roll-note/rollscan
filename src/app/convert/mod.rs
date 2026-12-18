@@ -77,8 +77,24 @@ actions!(
         ShowClipping,
         CopySettings,
         PasteSettings,
+        ToggleGrid,
+        NextGrid,
+        TurnGrid,
+        GridClockwise,
+        GridMirrored,
+        GridFitFrame,
     ]
 );
+
+/// The grid's menu: show this kind of grid.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = convert, no_json)]
+pub struct PickGrid(pub grid::Kind);
+
+/// The grid's menu: draw it in this colour.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = convert, no_json)]
+pub struct GridColour(pub grid::Colour);
 
 const CONTEXT: &str = "Convert";
 /// The keys, in a field and anywhere else in Convert.
@@ -144,6 +160,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("space", HoldSpace, keys),
         KeyBinding::new("v", SplitView, keys),
         KeyBinding::new("j", ShowClipping, keys),
+        KeyBinding::new(command("cmd-g", "ctrl-g"), ToggleGrid, keys),
+        KeyBinding::new("o", NextGrid, keys),
+        KeyBinding::new("shift-o", TurnGrid, keys),
     ]);
 }
 
@@ -178,6 +197,12 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
         "J",
         "Show the clipped highlights red and the clipped shadows blue on the picture",
     ),
+    ("Ctrl + G", "Show or hide the grid over the picture"),
+    (
+        "O",
+        "Show the next grid: thirds, golden ratio, golden spiral, golden triangles, diagonals, fine grid",
+    ),
+    ("Shift + O", "Turn or mirror the golden spiral or triangles"),
     (
         "Ctrl + C",
         "Copy the tone, colour and curves of the negative shown",
@@ -333,6 +358,8 @@ pub struct ConvertView {
     overlay: Option<Picture>,
     overlay_key: Option<(u64, u8)>,
     overlay_making: bool,
+    /// The grid over the picture, kept for the next run.
+    grid: grid::Grid,
     /// The small pictures in the strip, with what they show.
     thumbs: HashMap<u64, (ThumbKey, Option<Picture>)>,
     thumbing: bool,
@@ -639,6 +666,7 @@ impl ConvertView {
             overlay: None,
             overlay_key: None,
             overlay_making: false,
+            grid: grid::Grid::kept(),
             thumbs: HashMap::new(),
             thumbing: false,
             remaking: false,
@@ -1451,6 +1479,32 @@ impl ConvertView {
         (self.overlay_key == Some((made.seq, turns)))
             .then_some(())
             .and(self.overlay.as_ref())
+    }
+
+    /// The grid changed as asked, kept for the next run, and drawn again.
+    pub(super) fn set_grid(
+        &mut self,
+        change: impl FnOnce(&mut grid::Grid),
+        cx: &mut Context<Self>,
+    ) {
+        let was = self.grid;
+        change(&mut self.grid);
+        if self.grid != was {
+            self.grid.keep();
+            cx.notify();
+        }
+    }
+
+    /// The next kind of grid, shown, and said by its name.
+    fn next_grid(&mut self, cx: &mut Context<Self>) {
+        self.set_grid(
+            |g| {
+                g.kind = g.kind.next();
+                g.shown = true;
+            },
+            cx,
+        );
+        self.say(format!("Grid: {}", self.grid.kind.name()), Say::Info, cx);
     }
 
     /// The tone, colour and curves of the negative shown kept, for Ctrl + V.
@@ -2527,6 +2581,34 @@ impl Render for ConvertView {
             .on_action(cx.listener(|this, _: &SplitView, window, cx| this.toggle_split(window, cx)))
             .on_action(cx.listener(|this, _: &ShowClipping, window, cx| {
                 this.toggle_clipping(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleGrid, _, cx| {
+                this.set_grid(|g| g.shown = !g.shown, cx)
+            }))
+            .on_action(cx.listener(|this, _: &NextGrid, _, cx| this.next_grid(cx)))
+            .on_action(cx.listener(|this, _: &TurnGrid, _, cx| {
+                this.set_grid(grid::Grid::next_orientation, cx)
+            }))
+            .on_action(cx.listener(|this, PickGrid(kind): &PickGrid, _, cx| {
+                this.set_grid(
+                    |g| {
+                        g.kind = *kind;
+                        g.shown = true;
+                    },
+                    cx,
+                )
+            }))
+            .on_action(cx.listener(|this, GridColour(colour): &GridColour, _, cx| {
+                this.set_grid(|g| g.colour = *colour, cx)
+            }))
+            .on_action(cx.listener(|this, _: &GridClockwise, _, cx| {
+                this.set_grid(|g| g.clockwise = !g.clockwise, cx)
+            }))
+            .on_action(cx.listener(|this, _: &GridMirrored, _, cx| {
+                this.set_grid(|g| g.mirrored = !g.mirrored, cx)
+            }))
+            .on_action(cx.listener(|this, _: &GridFitFrame, _, cx| {
+                this.set_grid(|g| g.fit_frame = !g.fit_frame, cx)
             }))
             .on_action(cx.listener(|this, _: &CopySettings, _, cx| this.copy_settings(cx)))
             .on_action(cx.listener(|this, _: &PasteSettings, window, cx| {

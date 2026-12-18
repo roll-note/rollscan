@@ -31,6 +31,7 @@ gpui_kit::assets::icon_assets!(
         Film,
         Folder,
         FolderOpen,
+        Grid3x3,
         Hand,
         Info,
         Keyboard,

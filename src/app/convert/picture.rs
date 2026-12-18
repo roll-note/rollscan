@@ -1,10 +1,11 @@
 //! The picture of the negative shown, with what is drawn on it, the tools beside it, the
 //! toolbar under it (the zoom among them), and what the app says over it. Before and after
-//! shows the negative as shot and its positive either side of a line, and the clipping is
-//! painted over the picture, both placed exactly as it is.
+//! shows the negative as shot and its positive either side of a line, and the clipping and
+//! the grid are painted over the picture, placed exactly as it is.
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{Selectable as _, SelectableText};
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::select::Select;
 use gpui_kit::component::spinner::Spinner;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, h_flex, v_flex};
@@ -12,11 +13,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::geometry::{self, Grip};
+use super::grid;
 use super::room::{Pick, Tool};
 use super::{
-    CONTEXT, ConvertView, CropView, DrawBase, DrawFrame, DrawGreys, Drawing, Kind, MoveTool,
-    PickBlack, PickGrey, PickWhite, PictureOnly, Say, ShowClipping, SplitView, TurnLeft, TurnRight,
-    ZoomIn, ZoomOut, ZoomReset,
+    CONTEXT, ConvertView, CropView, DrawBase, DrawFrame, DrawGreys, Drawing, GridClockwise,
+    GridColour, GridFitFrame, GridMirrored, Kind, MoveTool, PickBlack, PickGrey, PickGrid,
+    PickWhite, PictureOnly, Say, ShowClipping, SplitView, ToggleGrid, TurnLeft, TurnRight, ZoomIn,
+    ZoomOut, ZoomReset,
 };
 use crate::app::alert;
 use crate::app::panels;
@@ -83,6 +86,9 @@ struct Scene {
     before: Option<(std::sync::Arc<RenderImage>, f32)>,
     /// The clipped pixels, painted over the picture.
     overlay: Option<std::sync::Arc<RenderImage>>,
+    /// The grid, when it shows, and the rectangle of the RAW file it covers (the whole
+    /// picture shown when none).
+    grid: Option<(grid::Grid, Option<geometry::Area>)>,
     cursor: CursorStyle,
 }
 
@@ -404,6 +410,20 @@ impl ConvertView {
                 outlines.push((area, drawn_colour(drawing.kind), true));
             }
         }
+        // over the frame, or the one being drawn, which it follows; cropped, what is shown
+        // is the frame already
+        let grid = self.grid.shown.then(|| {
+            let area = if !cropped && self.grid.fit_frame {
+                self.drawing
+                    .as_ref()
+                    .filter(|d| d.kind == Kind::Frame)
+                    .and_then(|d| d.area)
+                    .or_else(|| self.room.frame_of(id))
+            } else {
+                None
+            };
+            (self.grid, area)
+        });
         Some(Scene {
             image: picture.image.clone(),
             shown,
@@ -413,6 +433,7 @@ impl ConvertView {
                 .split_before()
                 .map(|shot| (shot.image.clone(), self.split_at)),
             overlay: self.overlay_shown().map(|o| o.image.clone()),
+            grid,
             cursor: self.cursor,
         })
     }
@@ -683,6 +704,7 @@ impl ConvertView {
                         cx.listener(|this, _, window, cx| this.toggle_clipping(window, cx)),
                     ),
             )
+            .child(self.render_grid_buttons(cx))
             .child(self.render_zoom(cx))
             .when(!self.picture_only, |bar| {
                 bar.child(panels::toggles(
@@ -856,6 +878,78 @@ impl ConvertView {
             )
     }
 
+    /// In the toolbar: the grid shown or not, and its menu, which opens upwards.
+    fn render_grid_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let grid = self.grid;
+        let focus = self.focus_handle.clone();
+        h_flex()
+            .items_center()
+            .child(
+                Button::new("show-grid")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Grid3x3)
+                    .label("Grid")
+                    .picked(grid.shown, cx)
+                    .tip_keys(
+                        "A grid over the picture, to compose and straighten by: over the frame, or the whole picture. O shows the next one.",
+                        &ToggleGrid,
+                        CONTEXT,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.set_grid(|g| g.shown = !g.shown, cx)
+                    })),
+            )
+            .child(
+                Button::new("grid-options")
+                    .ghost()
+                    .small()
+                    .icon(IconName::ChevronDown)
+                    .accessibility_label("The grid's kind, colour and way round")
+                    .tip("Which grid, its colour, which way round, and what it covers")
+                    .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, window, cx| {
+                        let mut menu = menu.action_context(focus.clone());
+                        for kind in grid::Kind::ALL {
+                            menu = menu.menu_with_check(
+                                kind.name(),
+                                grid.kind == kind,
+                                Box::new(PickGrid(kind)),
+                            );
+                        }
+                        menu.separator()
+                            .menu_with_check_and_disabled(
+                                "Clockwise",
+                                grid.clockwise,
+                                Box::new(GridClockwise),
+                                !grid.kind.turns(),
+                            )
+                            .menu_with_check_and_disabled(
+                                "Mirrored",
+                                grid.mirrored,
+                                Box::new(GridMirrored),
+                                !grid.kind.mirrors(),
+                            )
+                            .separator()
+                            .submenu("Colour", window, cx, move |mut menu, _, _| {
+                                for colour in grid::Colour::ALL {
+                                    menu = menu.menu_with_check(
+                                        colour.name(),
+                                        grid.colour == colour,
+                                        Box::new(GridColour(colour)),
+                                    );
+                                }
+                                menu
+                            })
+                            .separator()
+                            .menu_with_check(
+                                "Fit the frame",
+                                grid.fit_frame,
+                                Box::new(GridFitFrame),
+                            )
+                    }),
+            )
+    }
+
     /// In the bar over the picture, at its right: zoom out, the zoom (a click shows the
     /// whole picture), zoom in.
     fn render_zoom(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -969,6 +1063,10 @@ fn paint_scene(
     if let (Some((before, _)), Some((left, _))) = (&scene.before, split) {
         paint(window, shown.intersect(&left), before);
     }
+    if let Some((grid, area)) = &scene.grid {
+        let bounds = area.map_or(placed, |area| in_placed(scene.shown.area_in_view(area)));
+        paint_grid(grid, bounds, window);
+    }
     for &(area, colour, dashed) in &scene.outlines {
         let bounds = in_placed(scene.shown.area_in_view(area));
         let style = if dashed {
@@ -1005,6 +1103,26 @@ fn paint_scene(
             white,
             BorderStyle::Solid,
         ));
+    }
+}
+
+/// The grid's lines in `bounds`, one pixel wide.
+fn paint_grid(grid: &grid::Grid, bounds: Bounds<Pixels>, window: &mut Window) {
+    let (w, h): (f32, f32) = (bounds.size.width.into(), bounds.size.height.into());
+    let at = |[x, y]: [f32; 2]| point(bounds.origin.x + px(x), bounds.origin.y + px(y));
+    let mut path = PathBuilder::stroke(px(1.));
+    for line in grid::lines(grid, w, h) {
+        let mut points = line.into_iter();
+        let Some(first) = points.next() else {
+            continue;
+        };
+        path.move_to(at(first));
+        for p in points {
+            path.line_to(at(p));
+        }
+    }
+    if let Ok(path) = path.build() {
+        window.paint_path(path, grid.colour.hsla());
     }
 }
 
