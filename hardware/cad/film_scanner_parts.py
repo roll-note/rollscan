@@ -42,7 +42,11 @@ BAND_XS = ((-93.0, -75.0),)          # full-width band on narrow inserts, it run
 SHIELD_X0, SHIELD_X1 = -52.0, 58.0   # thin full-width skirt on narrow inserts: covers the deck's light opening
 SHIELD_T = 0.8                       # print the inserts in a dark filament so this skirt blocks the light
 INSERT_HALF_W = 35.5
-FILM_GAP_X0, FILM_GAP_X1, FILM_GAP_Y = 97.0, 108.0, 33.0   # openings in the deck past each end of the insert
+# Past each end of the insert the deck slopes down under the film, from FILM_RAMP_X0 to
+# FILM_RAMP_X1, then stays FILM_DROP lower out to its edge, so the film never drags on it.
+# Solid all the way: a hole there catches the film's end.
+FILM_RAMP_X0, FILM_RAMP_X1, FILM_RAMP_Y = 97.0, 108.0, 33.0
+FILM_DROP = 1.5
 GUIDE_X0, GUIDE_X1 = -90.0, -50.0    # the deck's two left guides, one each side of the insert
 GUIDE_W, GUIDE_H, GUIDE_GAP = 2.5, 2.0, 0.25   # their width and height, and their play to the insert
 # The insert must not slide back out. It has an ear on each side: a flat tab, as thick as
@@ -191,12 +195,11 @@ def deck():
     p = p.union(box(GUIDE_X0, GUIDE_X1, -g - GUIDE_W, -g, 0, GUIDE_H))
     p = p.union(box(25, 55, -g - GUIDE_W, -g, 0, GUIDE_H))
     p = p.union(box(INSERT_X1 + 0.2, INSERT_X1 + 1.7, -12, 12, 0, INSERT_T - 0.2))   # just below the film bed
-    # beyond the insert the deck is opened up and lowered under the film, so the film never drags on it
+    # beyond the insert the deck slopes down under the film, so the film never drags on it
     for sx in (1, -1):
-        xa, xb = sorted((sx * FILM_GAP_X0, sx * FILM_GAP_X1))
-        p = p.cut(box(xa, xb, -FILM_GAP_Y, FILM_GAP_Y, -DECK_T - 1, 1))
-        xa, xb = sorted((sx * (FILM_GAP_X1 - 0.01), sx * (DECK_X1 + 1)))
-        p = p.cut(box(xa, xb, -FILM_GAP_Y, FILM_GAP_Y, -1.5, 1))
+        prof = [(sx * FILM_RAMP_X0, 0), (sx * FILM_RAMP_X1, -FILM_DROP), (sx * (DECK_X1 + 1), -FILM_DROP),
+                (sx * (DECK_X1 + 1), 1), (sx * FILM_RAMP_X0, 1)]
+        p = p.cut(cq.Workplane("XZ").polyline(prof).close().extrude(-2 * FILM_RAMP_Y).translate((0, -FILM_RAMP_Y, 0)))
 
     # servo wall with U cut-out for the body and two screw holes
     body_y0 = SERVO_SHAFT_Y - SERVO_SHAFT_FROM_END
