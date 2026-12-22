@@ -29,12 +29,16 @@
     }
 
     # The newest release that has an installer: releases come newest first, without
-    # pre-releases (the download page offers the same), and one can have no files at all.
-    $releases = Invoke-RestMethod -UseBasicParsing -Uri "$api/releases?limit=20&pre-release=false"
+    # pre-releases (the download page offers the same). Many have no files at all: look
+    # further back, page by page, until an empty page.
     $asset = $null
-    foreach ($release in $releases) {
-        $asset = $release.assets | Where-Object { $_.name -like '*_x64-setup.exe' } | Select-Object -First 1
-        if ($asset) { break }
+    for ($page = 1; -not $asset; $page++) {
+        $releases = Invoke-RestMethod -UseBasicParsing -Uri "$api/releases?limit=20&page=$page&pre-release=false"
+        if (-not $releases) { break }
+        foreach ($release in $releases) {
+            $asset = $release.assets | Where-Object { $_.name -like '*_x64-setup.exe' } | Select-Object -First 1
+            if ($asset) { break }
+        }
     }
     if (-not $asset) {
         Write-Host "Rollscan: no release has a Windows installer to download. See $docs" -ForegroundColor Red
