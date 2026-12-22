@@ -49,7 +49,7 @@ scanner works the same: an unwired button reads as not pressed.
 - No resistors are needed: the firmware turns on the Arduino's own pull-ups.
 
 Held, **FWD** and **BACK** lift the pressure frame and move the film, faster after a
-second. **FRAME** advances one frame. The app's **Turn the motor the other way** setting
+second. **FRAME** advances one 35mm frame. The app's **Turn the motor the other way** setting
 doesn't change them. Never press **FRAME** during a scan.
 
 ## Flashing with arduino-cli
