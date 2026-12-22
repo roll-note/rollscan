@@ -144,7 +144,8 @@ is found and an amber one when it isn't. **Marks** (or `M`), at its right, hides
 marks and shows them again, to see the film alone.
 
 The live view freezes a few seconds at each shot. If it stops, the picture says so:
-check the camera, then press **Refresh**.
+check the camera, then press **Refresh**. It is off while **Convert** is shown, unless a
+scan runs, and starts again in a few seconds when you come back to **Scan**.
 
 **Without a live view** (some cameras don't send one; the **Activity** log then says
 *Live view not available*), the app still works. The picture is the last shot, and
@@ -180,7 +181,8 @@ frame and never replaces a picture: make the frames in RollNote first.
 - **Server**: leave it empty for RollNote itself. A self-hosted RollNote has an API
   address of its own (the one its web app talks to, `https://api.example.org` say): type
   it before the key. It is kept with the key; to change it, **Remove** the key and type
-  both again.
+  both again. An address that redirects to another is refused, so that the key never goes
+  elsewhere: type the one it redirects to.
 - **API key**: make one in RollNote, under Profile, Connected apps, Rollscan, and paste
   it here. It is checked with the server above, and kept on this computer only;
   **Remove** forgets it, and the server with it.
@@ -302,7 +304,8 @@ the frame to the middle. Stop, calibrate again, and restart from that frame with
 number**.
 
 **Quit** releases the camera and the scanner after asking. Use it before uploading
-firmware or using the camera elsewhere: the open app keeps both.
+firmware or using the camera elsewhere: the open app keeps both. While Convert is saving
+or sending positives, the app can't be quit or closed: wait for them to be done.
 
 ## Convert
 
@@ -465,8 +468,9 @@ save.
      slider (1 to 100, 90 at first).
 
    Files are named after the RAW file: `DSCF0012_positive.tif`, or `.jpg`. The dialog
-   says when files of those names are already there, which saving replaces. The folder,
-   the type and the quality are kept for next time.
+   says when files of those names are already there, which saving replaces. Two RAW files
+   of the same name saved together do not replace each other: the second becomes
+   `DSCF0012_positive_2.tif`. The folder, the type and the quality are kept for next time.
 
    ![The Save dialog: the folder, and TIFF, 16 bits picked](images/app-convert-save.png)
 
@@ -543,8 +547,10 @@ many and to which shoot.
 They go in file order (`roll_07` before `roll_14`) to the shoot's frames without a
 picture; when there are fewer such frames than negatives, the last ones aren't sent. No
 frame is added and no picture replaced. When a negative would land on a frame of another
-number (`roll_14` on frame 1), the app says which and asks before sending. What was
-sent, and to which frame, shows under **All negatives**, **Saved**.
+number (`roll_14` on frame 1), the app says which and asks before sending. If one can't be
+sent, the ones after it aren't either, as they would take its frame: the app says which one
+failed, and you send again from that one on. What was sent, and to which frame, shows under
+**All negatives**, **Saved**.
 
 ## Keyboard shortcuts
 

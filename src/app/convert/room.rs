@@ -775,6 +775,20 @@ impl Room {
         }
     }
 
+    /// The base drawn at `area` on the negative `id` was measured. Not kept when it was
+    /// drawn elsewhere since; an answer that isn't the `latest` only serves until that one
+    /// comes. Whether the base changed.
+    pub fn base_measured(&mut self, id: u64, area: Area, rgb: [f32; 3], latest: bool) -> bool {
+        let Some(base) = self
+            .base
+            .as_mut()
+            .filter(|b| b.from == Some(id) && b.area == area && (latest || b.rgb.is_none()))
+        else {
+            return false;
+        };
+        base.rgb.replace(rgb) != Some(rgb)
+    }
+
     /// The grey picked last taken back: the app refused it.
     pub fn grey_refused(&mut self) {
         if let Some(greys) = &mut self.greys {
@@ -1090,6 +1104,23 @@ mod tests {
         // removed, its measure still serves
         room.remove(1);
         assert_eq!(room.recipe_for(2).base, Some([0.6, 0.3, 0.15]));
+    }
+
+    #[test]
+    fn a_base_measured_late_is_kept_unless_drawn_again() {
+        let (old, new) = ([10, 100, 10, 100], [200, 300, 10, 100]);
+        let mut room = room(2);
+        room.drawn(Tool::Base, old);
+        room.drawn(Tool::Base, new);
+        room.current = Some(2);
+        assert!(!room.base_measured(1, old, [0.1; 3], true), "drawn again");
+        assert!(!room.base_measured(2, new, [0.1; 3], true), "not on it");
+        assert!(room.base_measured(1, new, [0.6, 0.3, 0.15], false));
+        assert_eq!(room.recipe_for(2).base, Some([0.6, 0.3, 0.15]));
+        // an older answer that comes last changes nothing; the latest does
+        assert!(!room.base_measured(1, new, [0.1; 3], false));
+        assert!(room.base_measured(1, new, [0.5; 3], true));
+        assert!(!room.base_measured(1, new, [0.5; 3], true), "the same");
     }
 
     #[test]

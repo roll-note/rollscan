@@ -46,6 +46,7 @@ impl ScanView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let shown = self.picture.is_some();
+        let note = self.live_note.clone().filter(|_| snap.live);
         let picture_area = div()
             .relative()
             .flex_1()
@@ -56,32 +57,32 @@ impl ScanView {
             .border_color(cx.theme().border)
             .bg(rgb(theme::VIEWER))
             .child(self.render_picture(cx))
-            .when(!shown, |area| area.child(self.render_empty(snap, cx)))
-            .when_some(
-                self.live_note.clone().filter(|_| snap.live),
-                |area, note| {
-                    area.child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                div()
-                                    .max_w(px(320.))
-                                    .px_4()
-                                    .py_3()
-                                    .rounded(cx.theme().radius)
-                                    .bg(gpui_kit::black().opacity(0.7))
-                                    .text_color(gpui_kit::white())
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_center()
-                                    .child(SelectableText::new("live-note", note)),
-                            ),
-                    )
-                },
-            )
+            // the note alone says why there is no picture
+            .when(!shown && note.is_none(), |area| {
+                area.child(self.render_empty(snap, cx))
+            })
+            .when_some(note, |area, note| {
+                area.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .max_w(px(320.))
+                                .px_4()
+                                .py_3()
+                                .rounded(cx.theme().radius)
+                                .bg(gpui_kit::black().opacity(0.7))
+                                .text_color(gpui_kit::white())
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_center()
+                                .child(SelectableText::new("live-note", note)),
+                        ),
+                )
+            })
             .when(
                 shown && self.marks_shown && self.showing_live && snap.waiting.is_none(),
                 |area| {

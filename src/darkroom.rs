@@ -1,10 +1,14 @@
 //! The negatives given to the app to convert: kept while the app runs, shown as positives
 //! while their conversion is adjusted, and saved as TIFF files when it is right.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use crate::negative::{self, Area, FileType, Linear, Options, Point, Positive, Report};
+use rayon::prelude::*;
+
+use crate::negative::{
+    self, Adjust, Area, FileType, Linear, Measured, Options, Point, Positive, Report,
+};
 use crate::operations::Rgb;
 use crate::{Error, Result};
 
@@ -38,7 +42,7 @@ pub struct Recipe {
     pub black: Option<[f32; 3]>,
     pub white: Option<[f32; 3]>,
     /// What is changed on this negative's positive.
-    pub adjust: negative::Adjust,
+    pub adjust: Adjust,
 }
 
 impl Recipe {
@@ -91,19 +95,103 @@ pub struct Saved {
     pub report: Report,
 }
 
+/// A small copy on 16 bits a channel, half of what it weighs to work on: every negative
+/// taken in keeps one. The square root of each value is kept, as a share of the
+/// picture's largest: rounded so, even the densest film moves by less than a tenth of a
+/// percent. Values below 0, noise under the black level, are kept as 0: a conversion
+/// reads both as no light.
+struct Packed {
+    w: usize,
+    h: usize,
+    /// The square root of the picture's largest value.
+    top: f32,
+    px: Vec<[u16; 3]>,
+}
+
+impl Packed {
+    fn new(picture: &Linear) -> Packed {
+        let largest = picture.px.iter().flatten().copied().fold(0.0, f32::max);
+        let top = largest.sqrt();
+        let pack = |v: f32| (v.max(0.0).sqrt() / top * 65535.0).round() as u16;
+        Packed {
+            w: picture.w,
+            h: picture.h,
+            top,
+            px: picture.px.par_iter().map(|p| p.map(pack)).collect(),
+        }
+    }
+
+    fn unpacked(&self) -> Linear {
+        let unpack = |q: u16| (q as f32 / 65535.0 * self.top).powi(2);
+        Linear {
+            w: self.w,
+            h: self.h,
+            px: self.px.par_iter().map(|p| p.map(unpack)).collect(),
+        }
+    }
+}
+
 struct Negative {
-    name: String,
     raw: PathBuf,
     /// How many times smaller the copy looked at is.
     scale: usize,
-    small: Arc<Linear>,
-    /// The copy straightened last, and by how many degrees.
-    straight: Option<(f32, Arc<Linear>)>,
+    small: Arc<Packed>,
+}
+
+/// The small copy of the negative looked at, straightened and ready to convert.
+struct Looked {
+    id: u64,
+    angle: f32,
+    /// How many times smaller than the RAW file it is.
+    scale: usize,
+    picture: Linear,
+    /// What was measured on it last, and the options it was measured with.
+    measured: Mutex<Option<(Options, Measured)>>,
+}
+
+impl Looked {
+    fn options(&self, recipe: &Recipe) -> Options {
+        recipe.options(self.scale, 1, &self.picture)
+    }
+
+    /// What a conversion measures, kept from one to the next: moving a slider asks for the
+    /// same again and again.
+    fn measured(&self, options: &Options) -> Result<Measured> {
+        // all but what is only used after measuring
+        let asked = Options {
+            black: None,
+            white: None,
+            adjust: Adjust::default(),
+            ..options.clone()
+        };
+        if let Some((with, measured)) = &*self.measured.lock().unwrap()
+            && *with == asked
+        {
+            return Ok(*measured);
+        }
+        let measured = negative::measure(&self.picture, &asked)?;
+        *self.measured.lock().unwrap() = Some((asked, measured));
+        Ok(measured)
+    }
+
+    fn converted(&self, options: &Options) -> Result<(Positive, Report)> {
+        negative::convert_measured(&self.picture, &self.measured(options)?, options)
+    }
+}
+
+/// What the darkroom holds. Locked only to look something up or put it back, never
+/// while a picture is worked on.
+#[derive(Default)]
+struct Kept {
+    last_id: u64,
+    negatives: BTreeMap<u64, Negative>,
+    /// One for all the negatives: it weighs twice what each of them keeps.
+    looked: Option<Arc<Looked>>,
 }
 
 pub struct Darkroom {
     load: fn(&Path) -> Result<Linear>,
-    negatives: Mutex<(u64, BTreeMap<u64, Negative>)>,
+    kept: Mutex<Kept>,
 }
 
 fn missing(id: u64) -> Error {
@@ -117,7 +205,7 @@ impl Darkroom {
     pub fn new(load: fn(&Path) -> Result<Linear>) -> Darkroom {
         Darkroom {
             load,
-            negatives: Mutex::new((0, BTreeMap::new())),
+            kept: Mutex::default(),
         }
     }
 
@@ -136,16 +224,14 @@ impl Darkroom {
         let picture = (self.load)(path)?;
         let scale = negative::levels_shrink(picture.w, picture.h);
         let negative = Negative {
-            name: name.clone(),
             raw: path.to_path_buf(),
             scale,
-            small: Arc::new(picture.shrunk(scale)),
-            straight: None,
+            small: Arc::new(Packed::new(&picture.shrunk(scale))),
         };
-        let mut negatives = self.negatives.lock().unwrap();
-        negatives.0 += 1;
-        let id = negatives.0;
-        negatives.1.insert(id, negative);
+        let mut kept = self.kept.lock().unwrap();
+        kept.last_id += 1;
+        let id = kept.last_id;
+        kept.negatives.insert(id, negative);
         Ok(Added {
             id,
             name,
@@ -156,15 +242,20 @@ impl Darkroom {
 
     /// Forgets a negative. Its file is left where it is.
     pub fn remove(&self, id: u64) -> Result<()> {
-        let gone = self.negatives.lock().unwrap().1.remove(&id);
+        let mut kept = self.kept.lock().unwrap();
+        if kept.looked.as_ref().is_some_and(|looked| looked.id == id) {
+            kept.looked = None;
+        }
+        let gone = kept.negatives.remove(&id);
         gone.map(|_| ()).ok_or_else(|| missing(id))
     }
 
     /// The negative as it was shot, straightened by `angle`, small, to look at and to
     /// draw on: the sensor's values, brightened so that the clearest film is nearly white.
     pub fn negative(&self, id: u64, angle: f32) -> Result<Rgb> {
-        let (small, _) = self.small(id, angle)?;
-        let clearest = negative::guess_base(&small)?
+        let looked = self.looked(id, angle)?;
+        let small = &looked.picture;
+        let clearest = negative::guess_base(small)?
             .into_iter()
             .fold(f32::MIN_POSITIVE, f32::max);
         let px = small
@@ -180,30 +271,44 @@ impl Darkroom {
         })
     }
 
-    /// The small copy looked at, straightened by `angle`, and how many times smaller
-    /// than the RAW file it is.
-    fn small(&self, id: u64, angle: f32) -> Result<(Arc<Linear>, usize)> {
-        let mut negatives = self.negatives.lock().unwrap();
-        let negative = negatives.1.get_mut(&id).ok_or_else(|| missing(id))?;
-        if angle == 0.0 {
-            return Ok((negative.small.clone(), negative.scale));
-        }
-        let straight = match &negative.straight {
-            Some((at, straight)) if *at == angle => straight.clone(),
-            _ => {
-                let straight = Arc::new(negative.small.straightened(angle));
-                negative.straight = Some((angle, straight.clone()));
-                straight
+    /// The small copy of a negative straightened by `angle`, made again only when another
+    /// one was looked at since.
+    fn looked(&self, id: u64, angle: f32) -> Result<Arc<Looked>> {
+        let (scale, small) = {
+            let kept = self.kept.lock().unwrap();
+            let negative = kept.negatives.get(&id).ok_or_else(|| missing(id))?;
+            if let Some(looked) = &kept.looked
+                && looked.id == id
+                && looked.angle == angle
+            {
+                return Ok(looked.clone());
             }
+            (negative.scale, negative.small.clone())
         };
-        Ok((straight, negative.scale))
+        let mut picture = small.unpacked();
+        if angle != 0.0 {
+            picture = picture.straightened(angle);
+        }
+        let looked = Arc::new(Looked {
+            id,
+            angle,
+            scale,
+            picture,
+            measured: Mutex::default(),
+        });
+        let mut kept = self.kept.lock().unwrap();
+        // not when it was removed meanwhile
+        if kept.negatives.contains_key(&id) {
+            kept.looked = Some(looked.clone());
+        }
+        Ok(looked)
     }
 
     /// The positive of a negative as the recipe makes it, small, to look at, and what the
     /// conversion found.
     pub fn preview(&self, id: u64, recipe: &Recipe) -> Result<(Rgb, Report)> {
-        let (small, scale) = self.small(id, recipe.angle)?;
-        let (positive, report) = negative::convert(&small, &recipe.options(scale, 1, &small))?;
+        let looked = self.looked(id, recipe.angle)?;
+        let (positive, report) = looked.converted(&looked.options(recipe))?;
         let picture = Rgb {
             w: positive.w,
             h: positive.h,
@@ -212,24 +317,32 @@ impl Darkroom {
         Ok((picture, report))
     }
 
+    /// The film's base a conversion with this recipe uses, without converting.
+    pub fn base(&self, id: u64, recipe: &Recipe) -> Result<[f32; 3]> {
+        let looked = self.looked(id, recipe.angle)?;
+        negative::film_base(&looked.picture, &looked.options(recipe))
+    }
+
     /// Each layer's contrast as a share of green's, solved from areas of this negative
     /// that were grey in the scene, the film's base as the recipe gives it.
     pub fn layers_from(&self, id: u64, recipe: &Recipe, greys: &[[usize; 4]]) -> Result<[f32; 3]> {
-        let (small, scale) = self.small(id, recipe.angle)?;
-        let base = negative::film(&small, &recipe.options(scale, 1, &small))?.base;
+        let looked = self.looked(id, recipe.angle)?;
+        let small = &looked.picture;
+        let base = negative::film_base(small, &looked.options(recipe))?;
         let greys: Vec<Area> = greys
             .iter()
-            .map(|&a| shrink_area(a, scale, &small))
+            .map(|&a| shrink_area(a, looked.scale, small))
             .collect();
-        negative::layers_from_greys(&small, base, &greys)
+        negative::layers_from_greys(small, base, &greys)
     }
 
     /// The warmth and the tint, from -1 to 1, that make an area of this negative come out
     /// grey with the rest of the recipe.
     pub fn neutral(&self, id: u64, recipe: &Recipe, area: [usize; 4]) -> Result<(f32, f32)> {
-        let (small, scale) = self.small(id, recipe.angle)?;
-        let options = recipe.options(scale, 1, &small);
-        negative::neutral(&small, &options, shrink_area(area, scale, &small))
+        let looked = self.looked(id, recipe.angle)?;
+        let (small, options) = (&looked.picture, looked.options(recipe));
+        let area = shrink_area(area, looked.scale, small);
+        negative::neutral(small, &looked.measured(&options)?, &options, area)
     }
 
     /// The colour of an area of this negative, as the sensor read it, to be its black
@@ -242,17 +355,18 @@ impl Darkroom {
         area: [usize; 4],
         white: bool,
     ) -> Result<[f32; 3]> {
-        let (small, scale) = self.small(id, recipe.angle)?;
-        let options = recipe.options(scale, 1, &small);
-        negative::picked_point(&small, &options, shrink_area(area, scale, &small), white)
+        let looked = self.looked(id, recipe.angle)?;
+        let (small, options) = (&looked.picture, looked.options(recipe));
+        let area = shrink_area(area, looked.scale, small);
+        negative::picked_point(small, &looked.measured(&options)?, &options, area, white)
     }
 
     /// The whole RAW file straightened and converted with `recipe`, cropped and turned as
     /// it is saved.
     pub fn positive(&self, id: u64, recipe: &Recipe) -> Result<(Positive, Report)> {
         let (raw, scale) = {
-            let negatives = self.negatives.lock().unwrap();
-            let negative = negatives.1.get(&id).ok_or_else(|| missing(id))?;
+            let kept = self.kept.lock().unwrap();
+            let negative = kept.negatives.get(&id).ok_or_else(|| missing(id))?;
             (negative.raw.clone(), negative.scale)
         };
         let mut picture = (self.load)(&raw)?;
@@ -262,32 +376,42 @@ impl Darkroom {
         // the levels are measured on the picture as small as the one looked at, so that
         // what is saved is what was shown
         let options = recipe.options(1, scale, &picture);
-        let (mut positive, report) = negative::convert(&picture, &options)?;
-        let crop = if recipe.crop { options.frame } else { None };
-        if crop.is_some() || !recipe.rotate.is_multiple_of(4) {
-            positive = positive.oriented(crop, recipe.rotate);
-        }
-        Ok((positive, report))
+        let (positive, report) = negative::convert(&picture, &options)?;
+        drop(picture); // hundreds of megabytes, not kept while the positive is turned
+        Ok((finished(positive, recipe, options.frame), report))
     }
 
-    /// Converts the whole RAW file and saves the positive in `folder` as `kind`, named
-    /// after the file. A positive saved before under that name is replaced.
-    pub fn save(&self, id: u64, recipe: &Recipe, folder: &Path, kind: FileType) -> Result<Saved> {
-        let name = {
-            let negatives = self.negatives.lock().unwrap();
-            negatives
-                .1
-                .get(&id)
-                .ok_or_else(|| missing(id))?
-                .name
-                .clone()
+    /// `positive`, for a use that needs no more than `long_edge` pixels on its long edge:
+    /// made from the small copy when that leaves as many, without reading the RAW file.
+    pub fn positive_for(
+        &self,
+        id: u64,
+        recipe: &Recipe,
+        long_edge: usize,
+    ) -> Result<(Positive, Report)> {
+        let looked = self.looked(id, recipe.angle)?;
+        let options = looked.options(recipe);
+        let (w, h) = match options.frame {
+            Some((x0, x1, y0, y1)) if recipe.crop => (x1 - x0, y1 - y0),
+            _ => (looked.picture.w, looked.picture.h),
         };
+        if w.max(h) < long_edge {
+            return self.positive(id, recipe);
+        }
+        let (positive, report) = looked.converted(&options)?;
+        Ok((finished(positive, recipe, options.frame), report))
+    }
+
+    /// Converts the whole RAW file and saves the positive at `path` as `kind`. What was
+    /// there before is replaced.
+    pub fn save(&self, id: u64, recipe: &Recipe, path: &Path, kind: FileType) -> Result<Saved> {
         let (positive, report) = self.positive(id, recipe)?;
-        std::fs::create_dir_all(folder)?;
-        let path = positive_path(folder, &name, kind);
-        positive.save(&path, kind)?;
+        if let Some(folder) = path.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        positive.save(path, kind)?;
         Ok(Saved {
-            path,
+            path: path.to_path_buf(),
             w: positive.w,
             h: positive.h,
             report,
@@ -295,20 +419,45 @@ impl Darkroom {
     }
 }
 
-/// Where the positive of the RAW file `name` is saved in `folder` as `kind`: named after
-/// the file.
-pub fn positive_path(folder: &Path, name: &str, kind: FileType) -> PathBuf {
-    let stem = Path::new(name)
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("negative");
-    folder.join(format!("{stem}_positive.{}", kind.extension()))
+/// A positive as it is saved: cropped to the frame if the recipe asks, then turned.
+fn finished(positive: Positive, recipe: &Recipe, frame: Option<Area>) -> Positive {
+    let crop = if recipe.crop { frame } else { None };
+    if crop.is_some() || !recipe.rotate.is_multiple_of(4) {
+        positive.oriented(crop, recipe.rotate)
+    } else {
+        positive
+    }
+}
+
+/// Where the positives of the RAW files `names` are saved in `folder` as `kind`, in
+/// order: each named after its file, and numbered when an earlier one has that name, as
+/// two files of the same name from two folders would. Capitals make no difference: they
+/// don't on Windows and macOS.
+pub fn positive_paths(folder: &Path, names: &[&str], kind: FileType) -> Vec<PathBuf> {
+    let extension = kind.extension();
+    let mut given = HashSet::new();
+    names
+        .iter()
+        .map(|name| {
+            let stem = Path::new(name)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("negative");
+            let mut file = format!("{stem}_positive.{extension}");
+            let mut n = 1;
+            while !given.insert(file.to_lowercase()) {
+                n += 1;
+                file = format!("{stem}_positive_{n}.{extension}");
+            }
+            folder.join(file)
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::negative::{Adjust, Curves};
+    use crate::negative::Curves;
 
     const BASE: [f32; 3] = [0.6, 0.3, 0.15];
 
@@ -409,7 +558,7 @@ mod tests {
         };
         let (_, shown) = room.preview(1, &straight).unwrap();
         let saved = room
-            .save(1, &straight, &dir.join("out"), FileType::Tiff16)
+            .save(1, &straight, &dir.join("out/a.tif"), FileType::Tiff16)
             .unwrap();
         assert_eq!((saved.w, saved.h), (2800, 1400));
         for (a, b) in [
@@ -429,7 +578,7 @@ mod tests {
         add(&room, &dir, "a.RAF");
         let (_, shown) = room.preview(1, &recipe()).unwrap();
         let saved = room
-            .save(1, &recipe(), &dir.join("out"), FileType::Tiff16)
+            .save(1, &recipe(), &dir.join("out/a.tif"), FileType::Tiff16)
             .unwrap();
         for (a, b) in [
             (shown.levels.lo, saved.report.levels.lo),
@@ -446,11 +595,13 @@ mod tests {
     fn a_jpeg_is_saved_as_jpg_beside_the_tiff_of_the_same_negative() {
         let (room, dir) = darkroom("jpeg");
         add(&room, &dir, "a.RAF");
-        let out = dir.join("out");
-        let tiff = room.save(1, &recipe(), &out, FileType::Tiff8).unwrap();
-        let jpeg = room.save(1, &recipe(), &out, FileType::Jpeg(80)).unwrap();
-        assert_eq!(tiff.path, out.join("a_positive.tif"));
-        assert_eq!(jpeg.path, out.join("a_positive.jpg"));
+        let save = |kind| {
+            let paths = positive_paths(&dir.join("out"), &["a.RAF"], kind);
+            room.save(1, &recipe(), &paths[0], kind).unwrap()
+        };
+        let (tiff, jpeg) = (save(FileType::Tiff8), save(FileType::Jpeg(80)));
+        assert_eq!(tiff.path, dir.join("out/a_positive.tif"));
+        assert_eq!(jpeg.path, dir.join("out/a_positive.jpg"));
         let luma = crate::image::jpeg_luma(&std::fs::read(&jpeg.path).unwrap(), None).unwrap();
         assert_eq!((luma.w, luma.h), (jpeg.w, jpeg.h));
         assert!(tiff.path.exists(), "saving a JPEG leaves the TIFF");
@@ -471,7 +622,7 @@ mod tests {
         };
         let weight = |recipe: &Recipe| {
             let saved = room
-                .save(1, recipe, &dir.join("out"), FileType::Tiff16)
+                .save(1, recipe, &dir.join("out/a.tif"), FileType::Tiff16)
                 .unwrap();
             let tiff = std::fs::read(saved.path).unwrap();
             tiff.iter().map(|&b| b as u64).sum::<u64>()
@@ -537,7 +688,7 @@ mod tests {
         };
         let size = |recipe: &Recipe| {
             let saved = room
-                .save(1, recipe, &dir.join("out"), FileType::Tiff16)
+                .save(1, recipe, &dir.join("out/a.tif"), FileType::Tiff16)
                 .unwrap();
             std::fs::metadata(saved.path).unwrap().len()
         };
@@ -566,11 +717,6 @@ mod tests {
         let added = room.add_path(&raw).unwrap();
         assert_eq!(added.name, "DSCF0003.RAF");
         assert!(room.preview(1, &recipe()).is_ok());
-        let saved = room
-            .save(1, &recipe(), &dir.join("out"), FileType::Tiff16)
-            .unwrap();
-        assert_eq!(saved.path, dir.join("out/DSCF0003_positive.tif"));
-
         assert!(room.add_path(&pictures).is_err(), "a folder is no RAW file");
         assert!(room.add_path(&pictures.join("missing.RAF")).is_err());
         room.remove(1).unwrap();
@@ -595,13 +741,12 @@ mod tests {
     fn the_positive_is_saved_whole_or_cropped_to_the_frame() {
         let (room, dir) = darkroom("save");
         add(&room, &dir, "DSCF0002.RAF");
-        let out = dir.join("out");
+        // in a folder that is not there yet
+        let out = dir.join("out/DSCF0002_positive.tif");
         let saved = room.save(1, &recipe(), &out, FileType::Tiff16).unwrap();
-        assert_eq!(saved.path, out.join("DSCF0002_positive.tif"));
+        assert_eq!(saved.path, out);
         assert_eq!((saved.w, saved.h), (4000, 2000));
-        let whole = std::fs::metadata(out.join("DSCF0002_positive.tif"))
-            .unwrap()
-            .len();
+        let whole = std::fs::metadata(&out).unwrap().len();
         assert!(whole > 4000 * 2000 * 6);
 
         let cropped = Recipe {
@@ -676,6 +821,173 @@ mod tests {
         assert!(
             room.point_at(1, &recipe(), [40, 360, 100, 1900], true)
                 .is_err()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn positives_of_files_with_the_same_name_do_not_replace_each_other() {
+        let names = ["a.RAF", "b.RAF", "A.raf", "a.dng", "a_positive_2.RAF"];
+        let paths = positive_paths(Path::new("out"), &names, FileType::Tiff16);
+        let want = [
+            "a_positive.tif",
+            "b_positive.tif",
+            "A_positive_2.tif",
+            "a_positive_3.tif",
+            "a_positive_2_positive.tif",
+        ];
+        assert_eq!(paths, want.map(|name| Path::new("out").join(name)));
+    }
+
+    #[test]
+    fn a_small_copy_packed_keeps_the_densest_film_to_a_tenth_of_a_percent() {
+        let picture = Linear {
+            w: 2,
+            h: 2,
+            // over the sensor's ceiling, clear, as dense as film gets, noise under black
+            px: vec![[1.3; 3], [0.6, 0.3, 0.15], [0.0005; 3], [0.0, -0.001, 0.0]],
+        };
+        let back = Packed::new(&picture).unpacked();
+        assert_eq!((back.w, back.h), (2, 2));
+        for (a, b) in picture.px.iter().flatten().zip(back.px.iter().flatten()) {
+            let a = a.max(0.0);
+            assert!((a - b).abs() <= a * 0.001, "{a} packed, {b} back");
+        }
+        let nothing = Linear {
+            w: 1,
+            h: 1,
+            px: vec![[0.0; 3]],
+        };
+        assert_eq!(Packed::new(&nothing).unpacked(), nothing);
+    }
+
+    #[test]
+    fn what_was_measured_serves_again_until_what_it_depends_on_changes() {
+        // a ramp of film, its base at the left
+        let (w, h) = (100, 20);
+        let px = (0..w * h)
+            .map(|i| {
+                let log_h = (i % w) as f32 / 50.0;
+                std::array::from_fn(|c| BASE[c] * 10f32.powf(-[0.55, 0.65, 0.75][c] * log_h))
+            })
+            .collect();
+        let looked = Looked {
+            id: 1,
+            angle: 0.0,
+            scale: 1,
+            picture: Linear { w, h, px },
+            measured: Mutex::default(),
+        };
+        let plain = Options {
+            base_area: Some((0, 5, 0, h)),
+            frame: Some((5, 95, 0, h)),
+            shrink: 1,
+            ..Options::default()
+        };
+        let fresh = |options: &Options| negative::measure(&looked.picture, options).unwrap();
+        let first = looked.measured(&plain).unwrap();
+        assert_eq!(first, fresh(&plain));
+        for changed in [
+            Options {
+                base: Some([0.5, 0.3, 0.2]),
+                ..plain.clone()
+            },
+            Options {
+                base_area: Some((10, 20, 0, h)),
+                ..plain.clone()
+            },
+            Options {
+                frame: Some((5, 60, 0, h)),
+                ..plain.clone()
+            },
+            Options {
+                layers: Some([1.0; 3]),
+                ..plain.clone()
+            },
+            Options {
+                clip_shadows: 10.0,
+                ..plain.clone()
+            },
+            Options {
+                clip_highlights: 10.0,
+                ..plain.clone()
+            },
+        ] {
+            let measured = looked.measured(&changed).unwrap();
+            assert_eq!(measured, fresh(&changed), "{changed:?}");
+            assert_ne!(measured, first, "{changed:?}");
+        }
+        // Sliders and points given by hand measure nothing again: what is kept comes back,
+        // here something else than what this picture gives, to tell.
+        let kept = fresh(&Options {
+            clip_shadows: 10.0,
+            ..plain.clone()
+        });
+        *looked.measured.lock().unwrap() = Some((plain.clone(), kept));
+        let moved = Options {
+            black: Some(Point::Encoded([0.1; 3])),
+            white: Some(Point::Encoded([0.9; 3])),
+            adjust: Adjust {
+                brightness: 0.5,
+                ..Adjust::default()
+            },
+            ..plain
+        };
+        assert_eq!(looked.measured(&moved).unwrap(), kept);
+    }
+
+    #[test]
+    fn one_copy_is_worked_on_at_a_time_and_goes_with_its_negative() {
+        let (room, dir) = darkroom("looked");
+        add(&room, &dir, "a.RAF");
+        add(&room, &dir, "b.RAF");
+        let shown = |id| room.preview(id, &recipe()).unwrap().0.px;
+        let first = shown(1);
+        let straight = room.looked(1, 5.0).unwrap();
+        assert!(Arc::ptr_eq(&straight, &room.looked(1, 5.0).unwrap()));
+        assert_eq!(room.looked(2, 0.0).unwrap().id, 2);
+        assert_eq!(Arc::strong_count(&straight), 1, "the one before is let go");
+        assert!(shown(1) == first, "the same once looked at again");
+        room.remove(2).unwrap();
+        assert!(room.kept.lock().unwrap().looked.is_some());
+        room.remove(1).unwrap();
+        assert!(room.kept.lock().unwrap().looked.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_base_is_told_without_converting() {
+        let (room, dir) = darkroom("base");
+        add(&room, &dir, "a.RAF");
+        let measured = room.base(1, &recipe()).unwrap();
+        for c in 0..3 {
+            assert!((measured[c] - BASE[c]).abs() < 1e-3, "{measured:?}");
+        }
+        let given = Recipe {
+            base: Some([0.5, 0.4, 0.3]),
+            ..recipe()
+        };
+        assert_eq!(room.base(1, &given).unwrap(), [0.5, 0.4, 0.3]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_small_positive_is_made_without_the_raw_file_when_the_small_copy_will_do() {
+        let (room, dir) = darkroom("small");
+        add(&room, &dir, "a.RAF");
+        // the small copy is 2000 x 1000, and 1800 x 1000 once cropped
+        std::fs::remove_file(dir.join("in/a.RAF")).unwrap();
+        let turned = Recipe {
+            crop: true,
+            rotate: 1,
+            ..recipe()
+        };
+        let (positive, report) = room.positive_for(1, &turned, 1800).unwrap();
+        assert_eq!((positive.w, positive.h), (1000, 1800));
+        assert_eq!(report, room.preview(1, &recipe()).unwrap().1);
+        assert!(
+            room.positive_for(1, &turned, 1801).is_err(),
+            "larger, it takes the RAW file, gone here"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

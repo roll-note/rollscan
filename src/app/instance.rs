@@ -26,12 +26,15 @@ pub fn show_running(port: u16) -> bool {
     asked().unwrap_or(false)
 }
 
-/// The app's port, open on this machine only. None (after saying why) if it can't be had.
+/// The app's port, open on this machine only. None (after saying so in the log) if another
+/// program has it: the app works without, but opened again it opens a second window.
 pub fn listen(port: u16, log: &Log) -> Option<TcpListener> {
     TcpListener::bind((HOST, port))
         .inspect_err(|e| {
-            eprintln!("Can't start the app: port {port} of this computer is taken ({e})");
-            log.write("ERROR", &format!("can't listen on port {port}: {e}"));
+            log.write(
+                "WARNING",
+                &format!("can't listen on port {port}, opening the app again won't find it: {e}"),
+            );
         })
         .ok()
 }

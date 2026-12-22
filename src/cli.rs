@@ -617,30 +617,28 @@ fn convert_file(command: &Command, cli: &mut Cli) -> Result<()> {
     };
     let layers_given = layers.is_some() || !layers_from.is_empty();
     if !layers_from.is_empty() {
-        let film_base = match (options.base, options.base_area) {
-            (Some(rgb), _) => rgb,
-            (None, Some(area)) => negative::measure_base(&img, area)?,
-            (None, None) => negative::guess_base(&img)?,
-        };
+        let film_base = negative::film_base(&img, &options)?;
         options.layers = Some(negative::layers_from_greys(&img, film_base, layers_from)?);
     }
+    let measured = negative::measure(&img, &options)?;
     // a point picked on the negative is checked against the other one, and encoded with
     // the film the conversion uses
     if let Some(area) = black_at {
-        let colour = negative::picked_point(&img, &options, *area, false)?;
+        let colour = negative::picked_point(&img, &measured, &options, *area, false)?;
         options.black = Some(negative::Point::OnNegative(colour));
     }
     if let Some(area) = white_at {
-        let colour = negative::picked_point(&img, &options, *area, true)?;
+        let colour = negative::picked_point(&img, &measured, &options, *area, true)?;
         options.white = Some(negative::Point::OnNegative(colour));
     }
     if let Some(area) = grey_at {
-        let (warmth, tint) = negative::neutral(&img, &options, *area)?;
+        let (warmth, tint) = negative::neutral(&img, &measured, &options, *area)?;
         options.adjust.warmth = warmth;
         options.adjust.tint = tint;
         writeln!(cli.out, "Grey picked: warmth {warmth:.3}, tint {tint:.3}")?;
     }
-    let (mut positive, report) = negative::convert(&img, &options)?;
+    let (mut positive, report) = negative::convert_measured(&img, &measured, &options)?;
+    drop(img); // hundreds of megabytes, not kept while the positive is turned
     if *rotate != 0 {
         positive = positive.oriented(None, *rotate);
     }

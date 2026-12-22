@@ -1,10 +1,14 @@
 //! Scan settings the app remembers between sessions (settings.json, in `config_dir`).
+use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::detect::Polarity;
+use crate::files::write_whole;
 use crate::{Error, Result};
 
 /// film -> frame sizes it can be scanned at, first = default
@@ -273,67 +277,122 @@ impl Settings {
     }
 }
 
+/// What was last read of a file, read again only once the file has changed: the live view
+/// needs the settings and the calibration at each of its frames.
+pub(crate) struct Kept<T>(Option<(SystemTime, u64, T)>);
+
+impl<T: Clone> Kept<T> {
+    pub fn new() -> Self {
+        Kept(None)
+    }
+
+    /// When the file at `path` was written, and what `read` makes of it.
+    pub fn get(
+        &mut self,
+        path: &Path,
+        read: impl FnOnce(&Path) -> io::Result<T>,
+    ) -> io::Result<(SystemTime, T)> {
+        // looked at before it is read: changed in between, it is read again next time
+        let file = std::fs::metadata(path)?;
+        let (written, len) = (file.modified()?, file.len());
+        if let Some((at, was, value)) = &self.0
+            && (*at, *was) == (written, len)
+        {
+            return Ok((written, value.clone()));
+        }
+        let value = read(path)?;
+        self.0 = Some((written, len, value.clone()));
+        Ok((written, value))
+    }
+
+    /// The file was just written: it is read again, even if its time and length don't tell.
+    pub fn forget(&mut self) {
+        self.0 = None;
+    }
+}
+
+/// The settings saved in the file at `path`; anything missing, unknown or invalid falls
+/// back to the default.
+fn read(path: &Path) -> io::Result<Settings> {
+    let mut settings = Settings::default();
+    let Ok(Value::Object(saved)) = serde_json::from_slice(&std::fs::read(path)?) else {
+        return Ok(settings);
+    };
+    let mut whole = settings.to_map();
+    for (key, value) in &mut whole {
+        if let Some(saved) = saved.get(key) {
+            *value = saved.clone();
+        }
+    }
+    if let Ok(valid) = Settings::from_map(&whole) {
+        return Ok(valid);
+    }
+    // Something in there makes no sense: the rest is kept.
+    // film and frame only make sense together, so they are taken (or dropped) as a pair
+    let groups: [&[&str]; 12] = [
+        &["film", "frame"],
+        &["polarity"],
+        &["name"],
+        &["file_name"],
+        &["out_dir"],
+        &["frames"],
+        &["start"],
+        &["port"],
+        // the name is only what the window shows of the shoot: it goes with its id
+        &["rollnote_shoot", "rollnote_shoot_name"],
+        &["rollnote_send"],
+        &["rollnote_sends"],
+        &["reverse_motor"],
+    ];
+    for group in groups {
+        let mut trial = settings.to_map();
+        for &key in group {
+            if let Some(value) = saved.get(key) {
+                trial.insert(key.to_string(), value.clone());
+            }
+        }
+        if let Ok(valid) = Settings::from_map(&trial) {
+            settings = valid;
+        }
+    }
+    Ok(settings)
+}
+
 pub struct SettingsStore {
     pub path: PathBuf,
+    /// The settings as last read. Held for as long as a change takes.
+    kept: Mutex<Kept<Settings>>,
 }
 
 impl SettingsStore {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        SettingsStore { path: path.into() }
+        SettingsStore {
+            path: path.into(),
+            kept: Mutex::new(Kept::new()),
+        }
+    }
+
+    fn kept(&self) -> MutexGuard<'_, Kept<Settings>> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Saved settings; anything missing, unknown or invalid falls back to the default.
     pub fn load(&self) -> Settings {
-        let mut settings = Settings::default();
-        let saved = std::fs::read_to_string(&self.path)
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok());
-        let Some(Value::Object(saved)) = saved else {
-            return settings;
-        };
-        // film and frame only make sense together, so they are taken (or dropped) as a pair
-        let groups: [&[&str]; 12] = [
-            &["film", "frame"],
-            &["polarity"],
-            &["name"],
-            &["file_name"],
-            &["out_dir"],
-            &["frames"],
-            &["start"],
-            &["port"],
-            // the name is only what the window shows of the shoot: it goes with its id
-            &["rollnote_shoot", "rollnote_shoot_name"],
-            &["rollnote_send"],
-            &["rollnote_sends"],
-            &["reverse_motor"],
-        ];
-        for group in groups {
-            let mut trial = settings.to_map();
-            for &key in group {
-                if let Some(value) = saved.get(key) {
-                    trial.insert(key.to_string(), value.clone());
-                }
-            }
-            if let Ok(valid) = Settings::from_map(&trial) {
-                settings = valid;
-            }
-        }
-        settings
-    }
-
-    pub fn save(&self, settings: &Settings) -> Result<()> {
-        let settings = Settings::from_map(&settings.to_map())?;
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let text = serde_json::to_string_pretty(&settings).map_err(std::io::Error::from)?;
-        Ok(std::fs::write(&self.path, text)?)
+        self.kept()
+            .get(&self.path, read)
+            .map_or_else(|_| Settings::default(), |(_, settings)| settings)
     }
 
     /// Apply changes, validate, save. Changing the film picks its first frame size if the
     /// current one doesn't fit.
     pub fn update(&self, changes: &Map<String, Value>) -> Result<Settings> {
-        let current = self.load();
+        // held until saved: of two changes at once, the second would undo the first
+        let mut kept = self.kept();
+        let current = match kept.get(&self.path, read) {
+            Ok((_, settings)) => settings,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Settings::default(),
+            Err(e) => return Err(e.into()), // there, but unreadable: not written over
+        };
         let mut new = current.to_map();
         // sorted: the order the keys were given in says nothing
         let mut unknown: Vec<&str> = changes
@@ -379,7 +438,13 @@ impl SettingsStore {
             new.insert("frames".into(), usual.into());
         }
         let new = Settings::from_map(&new)?;
-        self.save(&new)?;
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        write_whole(&self.path, |file| {
+            serde_json::to_writer_pretty(file, &new).map_err(io::Error::from)
+        })?;
+        kept.forget();
         Ok(new)
     }
 }
@@ -514,6 +579,48 @@ mod tests {
             assert_eq!(update(&store, changes).unwrap_err().to_string(), message);
         }
         assert!(!store.path.exists());
+    }
+
+    #[test]
+    fn changes_made_at_once_are_all_kept() {
+        let store = store();
+        std::thread::scope(|scope| {
+            for key in ["name", "file_name"] {
+                let store = &store;
+                scope.spawn(move || {
+                    for i in 0..20 {
+                        let value = format!("roll{i}");
+                        update(store, json!({ key: value })).unwrap();
+                        let saved = store.load();
+                        let saved = if key == "name" {
+                            saved.name
+                        } else {
+                            saved.file_name
+                        };
+                        assert_eq!(saved, value);
+                    }
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn a_file_is_read_again_only_once_it_has_changed() {
+        let path = tmp_dir().join("kept.txt");
+        std::fs::write(&path, "one").unwrap();
+        let mut kept = Kept::new();
+        let mut reads = 0;
+        let mut get = || {
+            let read = |path: &Path| {
+                reads += 1;
+                std::fs::read_to_string(path)
+            };
+            kept.get(&path, read).unwrap().1
+        };
+        assert_eq!((get(), get()), ("one".into(), "one".into()));
+        std::fs::write(&path, "three").unwrap();
+        assert_eq!(get(), "three");
+        assert_eq!(reads, 2);
     }
 
     #[test]

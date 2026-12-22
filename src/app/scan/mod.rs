@@ -26,7 +26,7 @@ use serde_json::{Map, Value, json};
 
 use super::picture::Zoom;
 use super::pixels::{self, Picture};
-use super::status::{Happened, Snapshot, Status};
+use super::status::{Logged, Snapshot, Status};
 use super::{Backend, panels, prefs, pump};
 use crate::rollnote::Shoot;
 use crate::session::{Area, Refused};
@@ -226,6 +226,8 @@ pub struct ScanView {
     picture: Option<Picture>,
     /// The picture is the live view's (not a still).
     showing_live: bool,
+    /// Scan is shown, not Convert: the live view is only followed then.
+    on_screen: Arc<AtomicBool>,
     /// Tells the live view's thread to start again from the newest frame: frames handed
     /// over before the window knew of the live view were not shown.
     live_from_newest: Arc<AtomicBool>,
@@ -307,12 +309,10 @@ impl ScanView {
             cx.observe_in(&status, window, |this, _, window, cx| {
                 this.follow(window, cx)
             }),
-            cx.subscribe(&status, |this, _, happened: &Happened, cx| {
-                if let Happened::Log(text) = happened {
-                    this.log.push(texts::log_line(text).into());
-                    this.log_scroll.scroll_to_bottom();
-                    cx.notify();
-                }
+            cx.subscribe(&status, |this, _, Logged(text): &Logged, cx| {
+                this.log.push(texts::log_line(text).into());
+                this.log_scroll.scroll_to_bottom();
+                cx.notify();
             }),
         ];
         for (state, which) in [
@@ -370,9 +370,11 @@ impl ScanView {
             },
         ));
 
-        // The live view, for as long as the camera has one: the frame after the last one
-        // shown, waited for, read, handed over; again.
+        // The live view, for as long as the camera has one and Scan is shown: the frame
+        // after the last one shown, waited for, read, handed over; again.
         let session = backend.session.clone();
+        let on_screen = Arc::new(AtomicBool::new(true));
+        let looked_at = on_screen.clone();
         let live_from_newest = Arc::new(AtomicBool::new(false));
         let from_newest = live_from_newest.clone();
         let mut seq = 0;
@@ -382,6 +384,10 @@ impl ScanView {
             cx,
             move || {
                 std::thread::sleep(std::mem::take(&mut rest));
+                if !looked_at.load(Ordering::SeqCst) {
+                    rest = Duration::from_millis(200); // nobody to find frames for
+                    return None;
+                }
                 if from_newest.swap(false, Ordering::Relaxed) {
                     seq = 0;
                 }
@@ -392,7 +398,7 @@ impl ScanView {
                 // no frames are coming: don't ask over and over
                 rest = match shot.state {
                     "down" => Duration::from_secs(1),
-                    "paused" => Duration::from_millis(200),
+                    "paused" | "off" => Duration::from_millis(200),
                     _ => Duration::ZERO,
                 };
                 let frame = shot.frame.and_then(|(n, jpeg, found)| {
@@ -446,6 +452,7 @@ impl ScanView {
             setting_up_camera: false,
             picture: None,
             showing_live: false,
+            on_screen,
             live_from_newest,
             still_version: 0,
             found: None,
@@ -474,7 +481,7 @@ impl ScanView {
         view
     }
 
-    fn snap<'a>(&self, cx: &'a App) -> &'a Snapshot {
+    fn snap<'a>(&self, cx: &'a App) -> &'a Arc<Snapshot> {
         self.status.read(cx).snap()
     }
 
@@ -510,6 +517,37 @@ impl ScanView {
             self.setup_open = true;
         }
         window.set_window_title(&texts::window_title(&snap));
+        cx.notify();
+    }
+
+    /// Scan is shown, or Convert in its place. While it isn't, the camera's live view is
+    /// off, and what it last showed is let go of. A still stays: nothing would bring it back.
+    pub fn set_on_screen(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.on_screen.swap(on, Ordering::SeqCst) == on {
+            return;
+        }
+        let (session, wanted) = (self.backend.session.clone(), self.on_screen.clone());
+        cx.background_spawn(async move {
+            // It may wait for the camera, and two of these may overtake each other: each
+            // looks again once done, so that what is shown last has the last word.
+            loop {
+                let on = wanted.load(Ordering::SeqCst);
+                session.watch_live(on);
+                if wanted.load(Ordering::SeqCst) == on {
+                    break;
+                }
+            }
+        })
+        .detach();
+        if !self.showing_live {
+            return;
+        }
+        pixels::replace(&mut self.picture, None, window);
+        self.found = None;
+        self.live_status = None;
+        self.drag = None;
+        self.live_note = texts::live_note("off", None);
+        self.live_from_newest.store(true, Ordering::Relaxed);
         cx.notify();
     }
 
@@ -891,18 +929,8 @@ impl ScanView {
     }
 
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if Controls::of(self.snap(cx)).refresh {
-            self.ask(|backend| backend.session.refresh(), window, cx);
-            // apart: the camera and the scanner never wait on RollNote
-            self.ask(
-                |backend| {
-                    backend.session.read_rollnote();
-                    Ok(())
-                },
-                window,
-                cx,
-            );
-        }
+        self.status
+            .update(cx, |status, cx| status.refresh(window, cx));
     }
 
     fn set_up_camera(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -939,7 +967,7 @@ impl ScanView {
     }
 
     fn show_live(&mut self, live: LiveFrame, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.showing_live {
+        if !self.showing_live || !self.on_screen.load(Ordering::SeqCst) {
             return; // a frame from before the live view went
         }
         if let Some((picture, found)) = live.frame {
@@ -984,7 +1012,8 @@ impl Focusable for ScanView {
 impl Render for ScanView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snap = self.snap(cx).clone();
-        let controls = Controls::of(&snap);
+        let mut controls = Controls::of(&snap);
+        controls.refresh &= !self.status.read(cx).refreshing();
         h_flex()
             .id("scan")
             .key_context(CONTEXT)
@@ -1189,6 +1218,7 @@ mod tests {
             "live": live,
             "waiting": null,
             "measured_base": null,
+            "last_event_id": 0,
         }))
         .unwrap()
     }

@@ -1,12 +1,13 @@
 //! What the session is doing, as the window shows it: read again each time the session
 //! says something happened, and after each thing the window asks of it.
+use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::*;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Backend, pump};
+use super::{Backend, alert, pump};
 use crate::devices::Port;
 use crate::rollnote::{Cause, Frame, Shoot};
 use crate::session::State;
@@ -42,6 +43,8 @@ pub struct Snapshot {
     pub measured_base: Option<BaseShown>,
     #[serde(default)]
     pub rollnote: RollNoteShown,
+    /// The newest event it takes in: tells which of two snapshots is the older.
+    pub last_event_id: u64,
 }
 
 impl Snapshot {
@@ -125,36 +128,32 @@ pub enum WaitingFor {
     BareFilm,
 }
 
-/// What the session said happened, beyond its new state.
+/// A line the session wrote for the activity log.
 #[derive(Clone, Debug)]
-pub enum Happened {
-    /// A line for the activity log.
-    Log(String),
-    /// A new picture was checked: `Session::latest_jpeg`.
-    Image,
-}
+pub struct Logged(pub String);
 
-impl Happened {
-    fn from_event(event: &Value) -> Option<Happened> {
-        Some(match event["type"].as_str()? {
-            "log" => Happened::Log(event["text"].as_str()?.to_string()),
-            "image" => Happened::Image,
-            _ => return None,
-        })
+impl Logged {
+    fn from_event(event: &Value) -> Option<Logged> {
+        (event["type"] == "log").then_some(Logged(event["text"].as_str()?.to_string()))
     }
 }
 
 /// The session as the window knows it. Observe it to follow its snapshot, subscribe to
-/// it for what happened.
+/// it for the activity log.
 pub struct Status {
     backend: Backend,
-    snap: Snapshot,
+    snap: Arc<Snapshot>,
+    /// The first look for the camera and the scanner is over.
+    looked: bool,
+    /// A look asked for by the window is under way (`refresh`).
+    refreshing: bool,
+    reading_rollnote: bool,
 }
 
-impl EventEmitter<Happened> for Status {}
+impl EventEmitter<Logged> for Status {}
 
-fn read(backend: &Backend) -> Snapshot {
-    serde_json::from_value(backend.session.snapshot()).expect("the session's snapshot")
+fn read(backend: &Backend) -> Arc<Snapshot> {
+    Arc::new(serde_json::from_value(backend.session.snapshot()).expect("the session's snapshot"))
 }
 
 impl Status {
@@ -173,19 +172,88 @@ impl Status {
                 Some((events, read(&reader)))
             },
             |status: &mut Status, (events, snap), _, cx| {
-                status.snap = snap;
-                for happened in events.iter().filter_map(Happened::from_event) {
-                    cx.emit(happened);
+                status.take(snap);
+                status.looked |= events.iter().any(|event| event["type"] == "devices");
+                for line in events.iter().filter_map(Logged::from_event) {
+                    cx.emit(line);
                 }
                 cx.notify();
                 true
             },
         );
-        Status { backend, snap }
+        Status {
+            backend,
+            snap,
+            looked: false,
+            refreshing: false,
+            reading_rollnote: false,
+        }
     }
 
-    pub fn snap(&self) -> &Snapshot {
+    /// The camera and the scanner were looked for at least once.
+    pub fn looked(&self) -> bool {
+        self.looked
+    }
+
+    /// The camera and the scanner are being looked for, at the start or again.
+    pub fn refreshing(&self) -> bool {
+        self.refreshing || !self.looked
+    }
+
+    /// Looks for the camera and the scanner again, and reads RollNote again. One look at a
+    /// time: a key held down, or pressed again, doesn't queue them up.
+    pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.refreshing() || !self.snap.idle() {
+            return;
+        }
+        self.refreshing = true;
+        cx.notify();
+        let refreshed = self.backend.run(cx, |backend| backend.session.refresh());
+        cx.spawn_in(window, async move |status, cx| {
+            let done = refreshed.await;
+            let _ = status.update_in(cx, |status, window, cx| {
+                status.refreshing = false;
+                if let Err(e) = done {
+                    alert::error(e, window, cx);
+                }
+                status.reload(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+        self.read_rollnote(cx);
+    }
+
+    /// Reads RollNote again, apart: the camera and the scanner never wait on it. What went
+    /// wrong is in the snapshot.
+    pub fn read_rollnote(&mut self, cx: &mut Context<Self>) {
+        if self.reading_rollnote {
+            return;
+        }
+        self.reading_rollnote = true;
+        let read = self.backend.run(cx, |backend| {
+            backend.session.read_rollnote();
+            Ok(())
+        });
+        cx.spawn(async move |status, cx| {
+            let _ = read.await;
+            let _ = status.update(cx, |status, cx| {
+                status.reading_rollnote = false;
+                status.reload(cx);
+            });
+        })
+        .detach();
+    }
+
+    pub fn snap(&self) -> &Arc<Snapshot> {
         &self.snap
+    }
+
+    /// Two reads can end in the other order: one older than what is held is dropped.
+    fn take(&mut self, snap: Arc<Snapshot>) {
+        if snap.last_event_id >= self.snap.last_event_id {
+            self.snap = snap;
+        }
     }
 
     /// Reads the session again: after the window asked something of it.
@@ -194,7 +262,7 @@ impl Status {
         cx.spawn(async move |status, cx| {
             if let Ok(snap) = read.await {
                 let _ = status.update(cx, |status, cx| {
-                    status.snap = snap;
+                    status.take(snap);
                     cx.notify();
                 });
             }

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use super::synth::{Rng, strip_sized};
 use crate::arduino::Arduino;
-use crate::camera::{Camera, Live};
+use crate::camera::{Camera, Live, LiveState};
 use crate::devices::Port;
 use crate::session::Devices;
 use crate::{Gray, Result};
@@ -90,7 +90,8 @@ pub struct RigState {
     pub moves: Vec<i64>,
     pub button_presses: u32, // FRAME presses the Arduino hasn't reported yet
     pub captured: Vec<(PathBuf, f64)>, // (stem, offset of the frame nearest center at capture)
-    pub events: Vec<&'static str>, // "preview", "capture", and whatever a test adds
+    /// "preview", "capture", "live on", "live off", and whatever a test adds.
+    pub events: Vec<&'static str>,
     pub on_capture: Option<OnCapture>,
     pub unplugged: bool,                  // the Arduino stops answering
     pub move_takes: Duration,             // how long the motor takes over each move
@@ -98,14 +99,18 @@ pub struct RigState {
     pub camera_bug: Option<&'static str>, // the camera code panics with this
     last_dir: i64,
     pub live: Option<Live>,         // the camera's live view, when it has one
+    pub live_on: bool,              // it is not switched off
     pub shot_shift_px: Option<f64>, // shots are real JPEGs, this far from what previews show
     pub window_rows: Option<(usize, usize)>, // the rows the pressure frame's window shows
 }
 
 impl RigState {
-    /// A new frame of the live view (when the rig's camera has one): the film as it is.
+    /// A new frame of the live view (when the rig's camera has one, switched on): the film
+    /// as it is.
     pub fn show_live(&self) {
-        let Some(live) = &self.live else { return };
+        let Some(live) = self.live.as_ref().filter(|_| self.live_on) else {
+            return;
+        };
         let gray = self.render();
         live.publish(to_jpeg(&gray), gray);
     }
@@ -253,6 +258,7 @@ impl Rig {
             camera_bug: None,
             last_dir: 0,
             live: spec.live.then(Live::default),
+            live_on: true,
             shot_shift_px: spec.shot_shift_px,
             window_rows: spec.window_rows,
         }));
@@ -305,6 +311,28 @@ fn fake_arduino(state: &Arc<Mutex<RigState>>) -> Arduino {
 pub struct FakeCamera(Arc<Mutex<RigState>>);
 
 impl Camera for FakeCamera {
+    /// A camera just connected sends its live view, as a real one does.
+    fn setup(&mut self) -> Result<()> {
+        let mut rig = self.0.lock().unwrap();
+        rig.live_on = true;
+        rig.show_live();
+        Ok(())
+    }
+
+    fn watch(&mut self, on: bool) {
+        let mut rig = self.0.lock().unwrap();
+        let Some(live) = rig.live.clone().filter(|_| rig.live_on != on) else {
+            return;
+        };
+        rig.live_on = on;
+        rig.events.push(if on { "live on" } else { "live off" });
+        if on {
+            rig.show_live();
+        } else {
+            live.set_state(LiveState::Off);
+        }
+    }
+
     fn preview(&mut self) -> Result<Gray> {
         let mut rig = self.0.lock().unwrap();
         if let Some(bug) = rig.camera_bug {

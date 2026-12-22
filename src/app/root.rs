@@ -21,6 +21,7 @@ use super::scan::{self, ScanEvent, ScanView};
 use super::status::Status;
 use super::tips::Tip as _;
 use super::{Backend, instance, prefs, pump};
+use crate::session::Session;
 use crate::updates::{self, NewVersion};
 
 actions!(rollscan, [ShowShortcuts, Quit]);
@@ -67,17 +68,30 @@ pub struct Rollscan {
     convert: Entity<ConvertView>,
     port: Entity<SelectState<Vec<SharedString>>>,
     ports_shown: Vec<SharedString>,
-    /// The first look for the camera and the scanner is done.
-    looked: bool,
     newer: Option<NewVersion>,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
+/// Why the app can't be closed now, when it can't: what is under way would be cut short.
+fn quit_refused(
+    session: &Session,
+    convert: &Entity<ConvertView>,
+    cx: &App,
+) -> Option<&'static str> {
+    if !session.quit_allowed() {
+        Some("Stop the scan first")
+    } else if convert.read(cx).busy() {
+        Some("Wait for the positives to be done first")
+    } else {
+        None
+    }
+}
+
 impl Rollscan {
     pub fn new(
         backend: Backend,
-        listener: TcpListener,
+        listener: Option<TcpListener>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -92,7 +106,6 @@ impl Rollscan {
 
         let subscriptions = vec![
             cx.observe_in(&status, window, |this, _, window, cx| {
-                this.looked = true;
                 this.follow_status(window, cx);
             }),
             cx.subscribe_in(
@@ -125,23 +138,25 @@ impl Rollscan {
         ];
 
         // A second double-click on the app brings this window to the front.
-        pump(
-            window,
-            cx,
-            move || instance::wait_for_ask(&listener).then_some(()),
-            |_: &mut Rollscan, (), window, _| {
-                window.activate_window();
-                true
-            },
-        );
-        // Closing the window quits the app: refused while a scan runs, as Quit is.
-        let session = backend.session.clone();
+        if let Some(listener) = listener {
+            pump(
+                window,
+                cx,
+                move || instance::wait_for_ask(&listener).then_some(()),
+                |_: &mut Rollscan, (), window, _| {
+                    window.activate_window();
+                    true
+                },
+            );
+        }
+        // Closing the window quits the app: refused when Quit is.
+        let (session, converting) = (backend.session.clone(), convert.clone());
         window.on_window_should_close(cx, move |window, cx| {
-            let allowed = session.quit_allowed();
-            if !allowed {
-                alert::warning("Stop the scan first", window, cx);
+            let refused = quit_refused(&session, &converting, cx);
+            if let Some(why) = refused {
+                alert::warning(why, window, cx);
             }
-            allowed
+            refused.is_none()
         });
         // A newer release, said in the bar. Asked once: no answer is nothing to say.
         let log = backend.log.clone();
@@ -169,7 +184,6 @@ impl Rollscan {
             convert,
             port,
             ports_shown: Vec::new(),
-            looked: false,
             newer: None,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
@@ -177,14 +191,18 @@ impl Rollscan {
         root.follow_status(window, cx);
         root.show(mode, window, cx);
         // RollNote's shoots, and the picked one's frames, read once the window is open
-        root.read_rollnote(window, cx);
+        root.status
+            .update(cx, |status, cx| status.read_rollnote(cx));
         root
     }
 
-    /// Shows Scan or Convert, with the keyboard on it.
+    /// Shows Scan or Convert, with the keyboard on it. The live view runs for Scan only.
     fn show(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
         self.mode = mode;
         prefs::set("mode", json!(mode.key()));
+        self.scan.update(cx, |scan, cx| {
+            scan.set_on_screen(mode == Mode::Scan, window, cx)
+        });
         match mode {
             Mode::Scan => self.scan.focus_handle(cx).focus(window, cx),
             Mode::Convert => {
@@ -218,7 +236,7 @@ impl Rollscan {
             self.port
                 .update(cx, |select, cx| select.set_items(ports, window, cx));
         }
-        let connected = snap.arduino.map(SharedString::from);
+        let connected = snap.arduino.clone().map(SharedString::from);
         self.port.update(cx, |select, cx| match &connected {
             Some(port) => select.set_selected_value(port, window, cx),
             None => select.set_selected_index(None::<IndexPath>, window, cx),
@@ -250,35 +268,23 @@ impl Rollscan {
         .detach();
     }
 
-    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let refreshed = self.backend.run(cx, |backend| backend.session.refresh());
-        self.after(refreshed, window, cx);
-        self.read_rollnote(window, cx);
-    }
-
-    /// Reads RollNote again, apart: the camera and the scanner never wait on it.
-    fn read_rollnote(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let read = self.backend.run(cx, |backend| {
-            backend.session.read_rollnote();
-            Ok(())
-        });
-        self.after(read, window, cx);
-    }
-
     fn quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let session = self.backend.session.clone();
+        let (session, convert) = (self.backend.session.clone(), self.convert.clone());
+        if let Some(why) = quit_refused(&session, &convert, cx) {
+            return alert::warning(why, window, cx);
+        }
         window.open_alert_dialog(cx, move |alert, _, _| {
-            let session = session.clone();
+            let (session, convert) = (session.clone(), convert.clone());
             alert
                 .title("Quit Rollscan?")
                 .description("This releases the camera and the scanner.")
                 .ok_text("Quit")
                 .show_cancel(true)
                 .on_ok(move |_, window, cx| {
-                    if session.quit_allowed() {
-                        cx.quit();
-                    } else {
-                        alert::warning("Stop the scan first", window, cx);
+                    // something may have started since the dialog opened
+                    match quit_refused(&session, &convert, cx) {
+                        Some(why) => alert::warning(why, window, cx),
+                        None => cx.quit(),
                     }
                     true
                 })
@@ -320,8 +326,9 @@ impl Rollscan {
     }
 
     fn camera_chip(&self, cx: &App) -> impl IntoElement {
-        let snap = self.status.read(cx).snap();
-        let (state, tip): (SharedString, SharedString) = match (&snap.camera, self.looked) {
+        let status = self.status.read(cx);
+        let snap = status.snap();
+        let (state, tip): (SharedString, SharedString) = match (&snap.camera, status.looked()) {
             (Some(model), _) => {
                 let untested = if model.contains("X-T5") {
                     ""
@@ -413,7 +420,8 @@ impl Render for Rollscan {
         // photo editors set their panels small: every rem-sized text and space follows
         window.set_rem_size(cx.theme().font_size);
         let theme = cx.theme();
-        let idle = self.status.read(cx).snap().idle();
+        let status = self.status.read(cx);
+        let can_refresh = status.snap().idle() && !status.refreshing();
         let mode = self.mode;
         // the window's identity and its two sides at the left, as a photo editor's
         // modules; the devices and the app's own buttons at the right
@@ -434,9 +442,12 @@ impl Render for Rollscan {
                     .mx_0p5()
                     .icon(IconName::RefreshCw)
                     .label("Refresh")
-                    .disabled(!idle)
+                    .disabled(!can_refresh)
                     .tip("Look for the camera and the scanner again (R)")
-                    .on_click(cx.listener(|this, _, window, cx| this.refresh(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.status
+                            .update(cx, |status, cx| status.refresh(window, cx))
+                    })),
             );
         let bar = h_flex()
             .h(px(52.))

@@ -8,7 +8,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
@@ -22,7 +22,7 @@ use crate::detect::{Detection, FilmBase, Polarity, Status, base_out_of_date, det
 use crate::devices::{self, Port};
 use crate::operations::{self, CAL_STEPS, NUDGE_STEPS};
 use crate::rollnote::{self, ApiError, RollNote};
-use crate::settings::{SettingsStore, expand_user};
+use crate::settings::{Kept, Settings, SettingsStore, expand_user};
 use crate::winusb::{self, UsbCamera};
 use crate::{Error, Gray, Result, formats, process};
 
@@ -239,12 +239,16 @@ const THUMB_WIDTH: usize = 320;
 /// How often a wait for a live frame looks at whether the live view is still running.
 const LIVE_STATE_CHECK: Duration = Duration::from_millis(100);
 
+/// How long quitting waits for a look for the devices to let go of them.
+const CLOSE_WAIT: Duration = Duration::from_millis(500);
+
 /// What the page is given when it asks for the live view.
 pub struct LiveShot {
     /// The frame's number, the camera's JPEG, and what was found in it: the picture's size
     /// (`w`, `h`), `status`, `offset_px`, `frame_width_px` and `gaps`, as for a shot.
     pub frame: Option<(u64, Arc<Vec<u8>>, Value)>,
-    /// "running", "paused" (a picture is being taken) or "down".
+    /// "running", "paused" (a picture is being taken), "off" (switched off, or starting
+    /// again) or "down".
     pub state: &'static str,
     /// Why it is down.
     pub reason: Option<String>,
@@ -284,6 +288,8 @@ struct Events {
 pub struct Session {
     pub store: SettingsStore,
     cal_path: PathBuf,
+    /// The calibration as last read from there.
+    cal: Mutex<Kept<Calibration>>,
     devices: Devices,
     /// Held by each command from the page for as long as it takes, so they run one at a time.
     control: Mutex<()>,
@@ -294,6 +300,8 @@ pub struct Session {
     /// The connected camera's live view, if it has one. Read without waiting for the
     /// hardware: the page shows it while an operation runs.
     live: Mutex<Option<Live>>,
+    /// The window shows the live view: it is off otherwise (`watch_live`).
+    watched: AtomicBool,
     events: Mutex<Events>,
     new_event: Condvar,
     stop: AtomicBool,
@@ -311,6 +319,19 @@ pub type Area = (usize, usize, usize, usize);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The same, given up when it isn't free within `limit`.
+fn lock_within<T>(mutex: &Mutex<T>, limit: Duration) -> Option<MutexGuard<'_, T>> {
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        match mutex.try_lock() {
+            Ok(held) => return Some(held),
+            Err(TryLockError::Poisoned(held)) => return Some(held.into_inner()),
+            Err(TryLockError::WouldBlock) if std::time::Instant::now() >= deadline => return None,
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(10)),
+        }
+    }
 }
 
 /// A time as the page reads it (ISO 8601, UTC).
@@ -352,6 +373,7 @@ impl Session {
         Arc::new(Session {
             store,
             cal_path: cal_path.into(),
+            cal: Mutex::new(Kept::new()),
             devices,
             control: Mutex::new(()),
             status: Mutex::new(Shown {
@@ -373,6 +395,7 @@ impl Session {
             base_area: Mutex::new(None),
             measured_base: Mutex::new(None),
             live: Mutex::new(None),
+            watched: AtomicBool::new(true),
             events: Mutex::new(Events {
                 log: VecDeque::new(),
                 next_id: 1,
@@ -468,6 +491,12 @@ impl Session {
 
     fn refresh_devices(&self) -> std::result::Result<(), Refused> {
         self.require_idle()?;
+        let connected = self.connect_devices();
+        self.emit("devices", json!({})); // the look is over, whatever came of it
+        connected
+    }
+
+    fn connect_devices(&self) -> std::result::Result<(), Refused> {
         let ports = (self.devices.list_ports)();
         let to_set_up = (self.devices.cameras_to_set_up)();
         // gphoto2 may list a camera it can't open: it isn't tried until it is set up
@@ -511,8 +540,28 @@ impl Session {
             (None, None) => self.message(),
         };
         self.set_state(State::Idle, &message);
-        self.emit("devices", json!({}));
+        self.follow_watched(&mut hardware);
         Ok(())
+    }
+
+    /// Turns the live view on or off: the window shows it, or no longer does. Off, the
+    /// camera sends nothing until it is shown again, or until something that runs looks at
+    /// the film through it. May wait for the camera.
+    pub fn watch_live(&self, on: bool) {
+        self.watched.store(on, Ordering::SeqCst); // before the state is read: see below
+        if self.quit_allowed() {
+            self.follow_watched(&mut lock(&self.hardware));
+        }
+    }
+
+    /// Turns the live view on or off as last asked. An operation does it as it ends, once
+    /// the state says idle and with the hardware still held. That order leaves no gap: a
+    /// `watch_live` that saw the operation running stored its answer before the state
+    /// changed, so it is read here; one that comes later sees idle, and does it itself.
+    fn follow_watched(&self, hardware: &mut Hardware) {
+        if let Some(camera) = &mut hardware.camera {
+            camera.watch(self.watched.load(Ordering::SeqCst));
+        }
     }
 
     /// Switches the cameras that need it to the driver gphoto2 can use (Windows asks the
@@ -603,35 +652,48 @@ impl Session {
     }
 
     /// Before quitting: a scan under way stops after its current frame, then the camera
-    /// and the Arduino are let go of.
+    /// and the Arduino are let go of. With nothing running, a look for the devices may still
+    /// hold them, for up to a minute: the window doesn't wait for it, and they are let go of
+    /// as the app ends.
     pub fn close(&self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(pause) = &lock(&self.status).pause {
             let _ = pause.answer.send(PauseAnswer::Stop);
         }
-        self.disconnect(&mut lock(&self.hardware));
+        let hardware = if self.quit_allowed() {
+            lock_within(&self.hardware, CLOSE_WAIT)
+        } else {
+            Some(lock(&self.hardware))
+        };
+        if let Some(mut hardware) = hardware {
+            self.disconnect(&mut hardware);
+        }
     }
 
     // ------------------------------------------------------------------ status
-    /// The calibration, for the motor turning the way the settings say now.
-    fn calibration(&self) -> Option<Calibration> {
-        let cal = Calibration::load(&self.cal_path).ok()?;
-        Some(cal.facing(self.store.load().reverse_motor))
+    /// When the calibration was made, and the calibration as it was saved.
+    fn saved_calibration(&self) -> Option<(SystemTime, Calibration)> {
+        lock(&self.cal).get(&self.cal_path, Calibration::load).ok()
+    }
+
+    /// The calibration, for the motor turning the way the settings `s` say.
+    fn calibration(&self, s: &Settings) -> Option<Calibration> {
+        let (_, cal) = self.saved_calibration()?;
+        Some(cal.facing(s.reverse_motor))
     }
 
     /// What this rig loses between the motor and the film, if it was calibrated.
     fn play(&self) -> Play {
-        self.calibration()
-            .map_or(Play::UNMEASURED, |cal| cal.play())
+        self.saved_calibration()
+            .map_or(Play::UNMEASURED, |(_, cal)| cal.play())
     }
 
     pub fn snapshot(&self) -> Value {
+        // read first: everything up to that event is in what is read after it
+        let last_event_id = lock(&self.events).next_id - 1;
         let settings = self.store.load();
         let format = settings.format();
-        let calibration = self.calibration().map(|cal| {
-            let made = std::fs::metadata(&self.cal_path)
-                .and_then(|m| m.modified())
-                .unwrap_or(UNIX_EPOCH);
+        let calibration = self.saved_calibration().map(|(made, cal)| {
             json!({
                 "format": cal.format,
                 "date": iso_utc(made),
@@ -643,7 +705,6 @@ impl Session {
         });
         let mut settings = serde_json::to_value(&settings).expect("settings are a JSON object");
         settings["format"] = json!(format);
-        let last_event_id = lock(&self.events).next_id - 1;
         let status = lock(&self.status);
         json!({
             "state": status.state.as_str(),
@@ -709,11 +770,13 @@ impl Session {
         let (state, reason) = match live.state() {
             LiveState::Running => ("running", None),
             LiveState::Paused => ("paused", None),
+            LiveState::Off => ("off", None),
             LiveState::Down(reason) => ("down", Some(reason)),
         };
         let frame = frame.map(|frame| {
-            let cal = self.calibration();
-            let polarity = self.store.load().polarity;
+            let settings = self.store.load();
+            let cal = self.calibration(&settings);
+            let polarity = settings.polarity;
             // The base was measured in the mean of a few frames at rest: one frame alone
             // is grainier by the square root of their number.
             let base = cal
@@ -776,18 +839,20 @@ impl Session {
         let _control = lock(&self.control);
         self.require_idle()?;
         self.require(op != Operation::TransportTest)?;
+        // read once: a change saved from here on is for the next operation, so that a scan
+        // never writes where nobody checked
+        let settings = self.store.load();
         if op == Operation::Scan {
-            self.check_scan()?;
+            self.check_scan(&settings)?;
             self.stop.store(false, Ordering::SeqCst);
-            let frames = self.store.load().frames;
             let mut status = lock(&self.status);
-            status.progress = Some((0, frames));
+            status.progress = Some((0, settings.frames));
             status.scanned.clear();
             status.saved.clear();
         }
         self.set_state(op.running(), "");
         let session = self.clone();
-        std::thread::spawn(move || session.run(op));
+        std::thread::spawn(move || session.run(op, &settings));
         Ok(())
     }
 
@@ -810,9 +875,8 @@ impl Session {
         Ok(())
     }
 
-    fn check_scan(&self) -> std::result::Result<(), Refused> {
-        let s = self.store.load();
-        let Some(cal) = self.calibration() else {
+    fn check_scan(&self, s: &Settings) -> std::result::Result<(), Refused> {
+        let Some(cal) = self.calibration(s) else {
             return not_available("Calibrate first");
         };
         let live = lock(&self.live).is_some();
@@ -838,10 +902,12 @@ impl Session {
         Ok(())
     }
 
-    fn run(&self, op: Operation) {
+    fn run(&self, op: Operation, s: &Settings) {
         let mut hardware = lock(&self.hardware);
         // a bug in there must never leave the app stuck in a busy state
-        let outcome = catch_unwind(AssertUnwindSafe(|| self.run_operation(op, &mut hardware)));
+        let outcome = catch_unwind(AssertUnwindSafe(|| {
+            self.run_operation(op, s, &mut hardware)
+        }));
         lock(&self.status).pause = None;
         let wrong = |what: &dyn std::fmt::Display| {
             format!("Something went wrong: {what}. Press Refresh to try again.")
@@ -851,7 +917,7 @@ impl Session {
             Ok(Err(Error::Calibration(message))) => {
                 self.log(&message);
                 self.set_state(State::Idle, &message);
-                return;
+                return self.follow_watched(&mut hardware);
             }
             Ok(Err(Error::Invalid(message))) => self.fail(&wrong(&message)),
             Ok(Err(e)) => self.fail(&format!("{e}. Check the connections, then press Refresh.")),
@@ -867,6 +933,7 @@ impl Session {
             self.disconnect(&mut hardware);
         } else {
             self.set_state(State::Idle, "");
+            self.follow_watched(&mut hardware);
         }
     }
 
@@ -876,8 +943,7 @@ impl Session {
         self.set_state(State::Error, message);
     }
 
-    fn run_operation(&self, op: Operation, hardware: &mut Hardware) -> Result<()> {
-        let s = self.store.load();
+    fn run_operation(&self, op: Operation, s: &Settings, hardware: &mut Hardware) -> Result<()> {
         let missing = |what: &str| Error::Camera(format!("the {what} is not connected"));
         let arduino = hardware
             .arduino
@@ -893,6 +959,7 @@ impl Session {
             .camera
             .as_deref_mut()
             .ok_or_else(|| missing("camera"))?;
+        camera.watch(true); // the film is looked at through it, whatever the window shows
         match op {
             Operation::FilmBase => {
                 let area = lock(&self.base_area).take();
@@ -922,6 +989,7 @@ impl Session {
                     );
                 }
                 cal.save(&self.cal_path)?;
+                lock(&self.cal).forget();
                 let width = cal
                     .frame_width_px
                     .map_or(String::new(), |w| format!(", frames {w:.0} px wide"));
@@ -938,7 +1006,7 @@ impl Session {
             }
             Operation::TestShot => {
                 let (img, d) =
-                    operations::test_shot(camera, s.polarity, self.calibration().as_ref())?;
+                    operations::test_shot(camera, s.polarity, self.calibration(s).as_ref())?;
                 self.show(&img, &d)?;
                 match (d.status, d.offset_px) {
                     (Status::Ok, Some(off)) => {
@@ -952,7 +1020,7 @@ impl Session {
             }
             Operation::Scan => {
                 let cal = self
-                    .calibration()
+                    .calibration(s)
                     .ok_or_else(|| Error::Calibration("Calibrate first".into()))?;
                 let format =
                     formats::by_name(&s.format()).expect("every setting's format is a known one");
@@ -980,8 +1048,9 @@ impl Session {
                 // the pictures are sent while the scan goes on; it ends once they all are
                 let (files, sent) = std::thread::scope(|scope| {
                     let (to_send, frames) = mpsc::channel();
-                    let sender =
-                        sending.map(|shoot| scope.spawn(move || self.send_scans(shoot, frames)));
+                    let name = s.rollnote_shoot_name.as_str();
+                    let sender = sending
+                        .map(|shoot| scope.spawn(move || self.send_scans(shoot, name, frames)));
                     let mut report = ScanReport {
                         session: self,
                         negatives: s.polarity == Polarity::Negative,
@@ -1011,14 +1080,14 @@ impl Session {
     }
 
     /// Sends to RollNote each frame the scan hands over, one at a time, as they come, each
-    /// to the shoot's next frame without a picture. The line the log ends the scan with,
-    /// when the scan handed over any frame.
+    /// to the next frame without a picture of the shoot, called `name`. The line the log
+    /// ends the scan with, when the scan handed over any frame.
     fn send_scans(
         &self,
         shoot: &str,
+        name: &str,
         frames: mpsc::Receiver<(u32, Option<PathBuf>)>,
     ) -> Option<String> {
-        let name = self.store.load().rollnote_shoot_name;
         let (mut sent, mut tried, mut refused) = (0, 0, false);
         // a network that hangs costs a timeout per picture, and the scan's end waits on the
         // sender: past two failures in a row, only one picture in SKIPPED + 1 is tried
@@ -1221,7 +1290,10 @@ impl Session {
                     &format!("{e}. Check the connections, then press Refresh."),
                 );
             }
-            _ => self.set_state(State::Idle, ""),
+            _ => {
+                self.set_state(State::Idle, "");
+                self.follow_watched(&mut hardware);
+            }
         }
         Ok(())
     }
@@ -1713,6 +1785,72 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_live_view_is_switched_off_and_on_while_nothing_runs() {
+        let rig = live_rig();
+        let s = session(&rig);
+        let calibrated = s.snapshot()["calibration"].clone();
+        s.watch_live(false);
+        s.watch_live(false);
+        let shot = s.live_frame(0, Duration::from_secs(30)).unwrap();
+        assert!(shot.frame.is_none() && shot.state == "off");
+        // the camera still has a live view
+        let snap = s.snapshot();
+        assert_eq!(
+            (&snap["live"], &snap["calibration"]),
+            (&json!(true), &calibrated)
+        );
+        s.watch_live(true);
+        assert_eq!(rig.state().events, ["live off", "live on"]);
+        let shot = s.live_frame(0, Duration::from_millis(50)).unwrap();
+        assert!(shot.frame.is_some() && shot.state == "running");
+    }
+
+    #[test]
+    fn a_live_view_switched_off_during_a_scan_goes_off_once_it_ends() {
+        let rig = live_rig();
+        let s = scan_session(&rig, 3);
+        s.start("calibrate").unwrap();
+        wait_for(&s, State::Idle);
+        let leaving = s.clone();
+        rig.on_capture(move |n, _| {
+            if n == 1 {
+                leaving.watch_live(false);
+            }
+        });
+        s.start("scan").unwrap();
+        wait_for(&s, State::Idle);
+        drop(lock(&s.hardware)); // held until the live view is off
+        assert_eq!(captured(&rig), 3);
+        let events = rig.state().events.clone();
+        assert_eq!(events.last(), Some(&"live off"));
+        assert_eq!(events.iter().filter(|&&e| e == "live off").count(), 1);
+    }
+
+    #[test]
+    fn what_looks_at_the_film_switches_the_live_view_on_and_off_again() {
+        let rig = live_rig();
+        let s = session(&rig);
+        s.watch_live(false);
+        s.start("test_shot").unwrap();
+        wait_for(&s, State::Idle);
+        drop(lock(&s.hardware));
+        assert_eq!(
+            rig.state().events,
+            ["live off", "live on", "preview", "live off"]
+        );
+    }
+
+    #[test]
+    fn a_camera_connected_while_nobody_watches_has_its_live_view_off() {
+        let rig = live_rig();
+        let s = session(&rig);
+        s.close();
+        s.watch_live(false);
+        s.refresh().unwrap();
+        assert_eq!(rig.state().events, ["live off"]);
+    }
+
+    #[test]
     fn a_live_frame_is_waited_for_as_long_as_asked() {
         let rig = live_rig();
         let s = session(&rig);
@@ -1806,7 +1944,8 @@ pub(crate) mod tests {
 
         s.start("calibrate").unwrap();
         wait_for(&s, State::Idle);
-        assert_eq!(s.calibration().unwrap().source.as_deref(), Some("live"));
+        let (_, cal) = s.saved_calibration().unwrap();
+        assert_eq!(cal.source.as_deref(), Some("live"));
         assert_eq!(s.snapshot()["calibration"]["matches_camera"], true);
         s.start("scan").unwrap();
         wait_for(&s, State::Idle);
@@ -2016,7 +2155,27 @@ pub(crate) mod tests {
                 .clone(),
         )
         .unwrap();
-        assert!((s.calibration().unwrap().px_per_step - 0.5).abs() < 0.02);
+        let cal = s.calibration(&s.store.load()).unwrap();
+        assert!((cal.px_per_step - 0.5).abs() < 0.02);
+    }
+
+    #[test]
+    fn a_scan_keeps_the_settings_it_was_started_with() {
+        let rig = strip_of(3, &[]);
+        let s = scan_session(&rig, 3);
+        let held = lock(&s.hardware); // the scan's thread waits for it
+        s.start("scan").unwrap();
+        let changes = json!({ "file_name": "other", "frames": 1 });
+        s.update_settings(changes.as_object().unwrap().clone())
+            .unwrap();
+        drop(held);
+        wait_for(&s, State::Idle);
+        let state = rig.state();
+        assert_eq!(state.captured.len(), 3);
+        assert!(state.captured.iter().all(|(stem, _)| {
+            let name = stem.file_name().unwrap().to_string_lossy();
+            name.starts_with("roll_")
+        }));
     }
 
     #[test]
@@ -2210,6 +2369,22 @@ pub(crate) mod tests {
             "Couldn't connect to the scanner on /dev/ttyACM0: could not open port /dev/ttyACM0: busy"
         );
         assert_eq!(s.snapshot()["arduino"], Value::Null);
+    }
+
+    #[test]
+    fn a_look_for_the_devices_that_fails_is_over_too() {
+        let mut devices = Rig::new(RigSpec::default()).devices(true, arduino_port());
+        devices.make_camera = Box::new(|| Err(Error::Camera("couldn't run gphoto2".into())));
+        let dir = tmp_dir();
+        let s = Session::new(
+            SettingsStore::new(dir.join("settings.json")),
+            dir.join("calibration.json"),
+            devices,
+            no_rollnote(&dir),
+        );
+        assert!(s.refresh().is_err());
+        let events = s.events_after(0, Duration::ZERO);
+        assert_eq!(events.last().unwrap()["type"], "devices");
     }
 
     #[test]
@@ -2558,6 +2733,16 @@ pub(crate) mod tests {
             (&Value::Null, &Value::Null)
         );
         assert_eq!(captured(&rig), 1);
+    }
+
+    #[test]
+    fn closing_during_a_look_for_the_devices_does_not_wait_for_it() {
+        let s = session(&Rig::new(RigSpec::default()));
+        let looking = lock(&s.hardware); // as a look that takes its time holds it
+        s.close(); // comes back
+        drop(looking);
+        s.close();
+        assert_eq!(s.snapshot()["camera"], Value::Null);
     }
 
     #[test]

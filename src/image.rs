@@ -85,20 +85,14 @@ fn block_means(src: &Luma, n: usize) -> Luma {
     Luma { w, h, px }
 }
 
-fn read_jpeg(path: &Path, at_least: Option<usize>) -> Result<Luma> {
-    let data = std::fs::read(path)?;
-    jpeg_luma(&data, at_least)
-        .map_err(|e| Error::Camera(format!("couldn't read the picture {}: {e}", path.display())))
-}
-
-/// A JPEG as a grayscale picture, at its own size.
-pub fn load_gray(path: &Path) -> Result<Gray> {
-    Ok(read_jpeg(path, None)?.to_gray())
-}
-
 /// A shot's JPEG scaled down to `analysis_width` for the detector.
 pub fn load_shot(path: &Path, analysis_width: usize) -> Result<Gray> {
-    let mut img = read_jpeg(path, Some(analysis_width))?; // fast scaled JPEG decode
+    let data = std::fs::read(path)?;
+    let mut img =
+        jpeg_luma(&data, Some(analysis_width)) // fast scaled JPEG decode
+            .map_err(|e| {
+                Error::Camera(format!("couldn't read the picture {}: {e}", path.display()))
+            })?;
     if img.w > analysis_width {
         let h = (img.h as f64 * analysis_width as f64 / img.w as f64).round_ties_even() as usize;
         img = resize_bicubic(&img, analysis_width, h);

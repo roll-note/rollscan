@@ -97,7 +97,7 @@ impl Calibration {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(path, serde_json::to_string_pretty(self)?)
+        crate::files::write_whole(path, |file| Ok(serde_json::to_writer_pretty(file, self)?))
     }
 
     pub fn load(path: &Path) -> std::io::Result<Calibration> {
