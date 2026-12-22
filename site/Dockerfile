@@ -24,6 +24,10 @@ RUN --mount=type=cache,id=rollscan-site-pnpm,target=/pnpm/store \
     pnpm install --frozen-lockfile --store-dir /pnpm/store
 
 COPY . /repo
+# Docker can't see that a release or an issue changed, and would reuse the last build. It
+# does fetch these again on every build, and builds again when the answer is different.
+ADD https://forgejo.eliottbidault.fr/api/v1/repos/RollNote/rollscan/releases?limit=50 /tmp/releases.json
+ADD https://forgejo.eliottbidault.fr/api/v1/repos/RollNote/rollscan/issues?state=open&type=issues&limit=50 /tmp/issues.json
 RUN pnpm build
 
 # Pre-compress text assets; nginx serves the .gz siblings (gzip_static).

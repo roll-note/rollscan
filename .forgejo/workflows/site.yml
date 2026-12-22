@@ -1,9 +1,10 @@
 name: website
 
-# Builds the website (site/) on every pull request that changes something it shows:
-# its own code, the docs, the hardware files, the brand's tokens, or the files it reads
-# facts from. The build fails on a doc page left out of site/scripts/docs-map.mjs, a link
-# or a picture that points to nothing, or a README table it can no longer read.
+# Builds the website (site/) on every pull request that changes something it shows or
+# links to: its own code, the docs, the hardware files, the brand, the install scripts it
+# serves, or the source files the docs point to. The build fails on a doc page left out of
+# site/src/lib/docs-map.ts, a link or a picture that points to nothing, or a README table
+# it can no longer read. The shell scripts in packaging/ are checked for syntax errors.
 on:
   pull_request:
     paths:
@@ -11,9 +12,12 @@ on:
       - 'docs/**'
       - 'hardware/**'
       - 'icons/icon.svg'
-      - 'brand/tokens.css'
-      - 'brand/fonts/**'
-      - 'src/formats.rs'
+      - 'brand/**'
+      - 'src/**'
+      - 'firmware/**'
+      - 'packaging/**'
+      - 'reference/**'
+      - '.cargo/**'
       - 'Cargo.toml'
       - 'README.md'
       - 'CONTRIBUTING.md'
@@ -33,6 +37,14 @@ jobs:
       # pins as the Rollnote repositories.
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # One file per command: `sh -n` only reads the first one it is given.
+      - name: Install scripts
+        working-directory: packaging
+        run: |
+          sh -n install.sh
+          sh -n postinst.sh
+          sh -n linux/build.sh
 
       # No `version` here: package.json `packageManager` is authoritative.
       - name: Set up pnpm

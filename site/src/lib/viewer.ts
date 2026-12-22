@@ -25,10 +25,45 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 
 export interface Viewer {
-	show(src: string, color?: string): Promise<void>;
+	/** False when another model was asked for while this one loaded: that one is shown instead. */
+	show(src: string, color?: string): Promise<boolean>;
+	/** Frees the graphics card's memory and stops watching the page: for when the view goes. */
+	dispose(): void;
 }
 
 const css = (el: Element, name: string) => getComputedStyle(el).getPropertyValue(name).trim();
+
+async function load(src: string, color: string): Promise<Group> {
+	const holder = new Group();
+	if (src.endsWith('.stl')) {
+		const geometry: BufferGeometry = await new STLLoader().loadAsync(src);
+		geometry.computeVertexNormals();
+		holder.add(
+			new Mesh(geometry, new MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.05 })),
+		);
+		// STL files from the CAD script are Z-up; three.js is Y-up (glTF already is).
+		holder.rotation.x = -Math.PI / 2;
+	} else {
+		const object = (await new GLTFLoader().loadAsync(src)).scene;
+		object.traverse((o) => {
+			if (o instanceof Mesh && o.material instanceof MeshStandardMaterial) {
+				o.material.roughness = 0.55;
+				o.material.metalness = 0.05;
+			}
+		});
+		holder.add(object);
+	}
+	return holder;
+}
+
+/** Frees a model's memory on the graphics card, which three.js never does by itself. */
+function dispose(model: Object3D) {
+	model.traverse((o) => {
+		if (!(o instanceof Mesh)) return;
+		o.geometry.dispose();
+		for (const material of [o.material].flat()) material.dispose();
+	});
+}
 
 export function createViewer(host: HTMLElement): Viewer {
 	const canvas = host.querySelector('canvas');
@@ -70,6 +105,8 @@ export function createViewer(host: HTMLElement): Viewer {
 	canvas.style.touchAction = 'pan-y';
 
 	let model: Object3D | undefined;
+	/** Counts the calls to show(): a download that ends after a newer call is dropped. */
+	let latest = 0;
 	let grid: GridHelper | undefined;
 	let frame = 0;
 	let visible = true;
@@ -95,11 +132,13 @@ export function createViewer(host: HTMLElement): Viewer {
 		camera.updateProjectionMatrix();
 		redraw();
 	};
-	new ResizeObserver(resize).observe(canvas);
-	new IntersectionObserver(([entry]) => {
+	const resized = new ResizeObserver(resize);
+	resized.observe(canvas);
+	const seen = new IntersectionObserver(([entry]) => {
 		visible = entry.isIntersecting;
 		if (visible) redraw();
-	}).observe(canvas);
+	});
+	seen.observe(canvas);
 
 	/** Fits the camera to the model, looking down at it from the front left, like the renders. */
 	const frameModel = (object: Object3D) => {
@@ -115,7 +154,10 @@ export function createViewer(host: HTMLElement): Viewer {
 		controls.minDistance = sphere.radius * 0.6;
 		controls.maxDistance = distance * 3;
 
-		if (grid) scene.remove(grid);
+		if (grid) {
+			scene.remove(grid);
+			grid.dispose();
+		}
 		const size = Math.ceil((sphere.radius * 3) / 10) * 10;
 		const line = new Color(css(host, '--color-stage-grid') || '#1f1f1f');
 		grid = new GridHelper(size, size / 10, line, line);
@@ -125,30 +167,35 @@ export function createViewer(host: HTMLElement): Viewer {
 
 	return {
 		async show(src, color = '#9ca3af') {
-			const holder = new Group();
-			if (src.endsWith('.stl')) {
-				const geometry: BufferGeometry = await new STLLoader().loadAsync(src);
-				geometry.computeVertexNormals();
-				holder.add(
-					new Mesh(geometry, new MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.05 })),
-				);
-				// STL files from the CAD script are Z-up; three.js is Y-up (glTF already is).
-				holder.rotation.x = -Math.PI / 2;
-			} else {
-				const object = (await new GLTFLoader().loadAsync(src)).scene;
-				object.traverse((o) => {
-					if (o instanceof Mesh && o.material instanceof MeshStandardMaterial) {
-						o.material.roughness = 0.55;
-						o.material.metalness = 0.05;
-					}
-				});
-				holder.add(object);
+			const mine = ++latest;
+			let next: Group;
+			try {
+				next = await load(src, color);
+			} catch (error) {
+				if (mine !== latest) return false;
+				throw error;
 			}
-			if (model) scene.remove(model);
-			model = holder;
-			scene.add(holder);
-			frameModel(holder);
+			if (mine !== latest) return false;
+			if (model) {
+				scene.remove(model);
+				dispose(model);
+			}
+			model = next;
+			scene.add(next);
+			frameModel(next);
 			resize();
+			return true;
+		},
+		dispose() {
+			latest++; // a model still on its way is dropped
+			resized.disconnect();
+			seen.disconnect();
+			controls.dispose();
+			cancelAnimationFrame(frame);
+			if (model) dispose(model);
+			grid?.dispose();
+			renderer.dispose();
+			renderer.forceContextLoss();
 		},
 	};
 }

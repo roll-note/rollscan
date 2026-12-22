@@ -32,6 +32,8 @@ file, when:
 - a `docs/*.md` is not listed in `src/lib/docs-map.ts` (add it to a group there);
 - a link or a picture in the docs points to a file that does not exist, or a link to a
   section points to a heading that is not there;
+- a link in the docs is neither to a file nor `http:`, `https:` or `mailto:` (in release
+  notes, such a link is shown as plain text instead);
 - a table the website reads (`README.md` "Status", `hardware/README.md` "What to print",
   `docs/installation.md` "Platform") can no longer be found, or an STL file is not in
   "What to print".
@@ -83,8 +85,12 @@ docker compose up -d --build
 It joins the external `websites` network, like the Rollnote sites; point the reverse proxy
 at `rollscan-site:8080`. The proxy terminates TLS and sets the security headers.
 
-**Rebuild after each release**: the download page and the changelog are read from Forgejo
-when the image is built (Forgejo's API cannot be read from a browser on another site).
+**Rebuild after each release**, and after adding files to one or editing its notes: the
+download page, the changelog and the open issues are read from Forgejo when the image is
+built (Forgejo's API cannot be read from a browser on another site). The same command does
+it, even when nothing changed in the repository: the Dockerfile asks Forgejo for its 50
+newest releases and open issues, and builds again when they changed. After a change to an
+older one only, run `docker compose build --no-cache` first.
 
 ## Visits
 

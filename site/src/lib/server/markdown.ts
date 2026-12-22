@@ -53,6 +53,16 @@ export interface Options {
 	idPrefix?: string;
 }
 
+/**
+ * Whether a link or a picture may keep this address: a relative one, an anchor, or http, https
+ * or mailto. Anything else ("javascript:") could run code on the page. Spaces and control
+ * characters are ignored, as browsers ignore them in "java\tscript:".
+ */
+export function safeUrl(url: string): boolean {
+	const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(url.replace(/[\u0000-\u0020]/g, ''))?.[1];
+	return !scheme || /^(https?|mailto)$/i.test(scheme);
+}
+
 /** Shiki's colours for `code` in `lang` (plain text for a language it doesn't know). */
 export async function highlight(code: string, lang: string): Promise<Element> {
 	const hl = await highlighter;
@@ -107,6 +117,12 @@ export async function render(markdown: string, options: Options = {}): Promise<R
 	const pictures: Promise<void>[] = [];
 	const blocks: { code: Element; index: number; parent: Element | HtmlRoot }[] = [];
 	visit(html, 'element', (el, index, parent) => {
+		// Checked here, where reference-style links have their address too. The text stays; the
+		// docs refuse such a link before this (docs.ts), naming the file.
+		for (const name of ['href', 'src']) {
+			const url = el.properties[name];
+			if (typeof url === 'string' && !safeUrl(url)) delete el.properties[name];
+		}
 		const id = el.properties.id;
 		if (/^h[2-6]$/.test(el.tagName) && typeof id === 'string') {
 			const depth = Number(el.tagName[1]);
