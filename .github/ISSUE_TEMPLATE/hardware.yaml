@@ -1,5 +1,5 @@
 name: A printed part is wrong
-about: A part doesn't fit, breaks, or doesn't hold or move the film as it should.
+description: A part doesn't fit, breaks, or doesn't hold or move the film as it should.
 labels:
   - Kind/Bug
 body:

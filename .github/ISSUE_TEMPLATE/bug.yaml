@@ -1,5 +1,5 @@
 name: Something doesn't work
-about: The app, the camera, the Arduino or finding the frames doesn't do what it should.
+description: The app, the camera, the Arduino or finding the frames doesn't do what it should.
 labels:
   - Kind/Bug
 body:

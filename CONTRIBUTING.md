@@ -10,10 +10,12 @@ contributions now are **reports from real builds**:
 - Tried **your camera**? Say which model, and whether `rollscan calibrate` and `scan`
   worked.
 
-[New issue](https://forgejo.eliottbidault.fr/RollNote/rollscan/issues/new/choose) offers
-four forms: how it went with your camera, something that doesn't work, a printed part
-that's wrong, and something you'd like to do. They ask for what is needed to understand
-the problem: your system, camera, lens, film, printer and filament.
+Rollscan is developed on [Forgejo](https://forgejo.eliottbidault.fr/RollNote/rollscan),
+and mirrored to [GitHub](https://github.com/roll-note/rollscan), where anyone can open an
+issue or a pull request. [New issue](https://github.com/roll-note/rollscan/issues/new/choose)
+offers four forms: how it went with your camera, something that doesn't work, a printed
+part that's wrong, and something you'd like to do. They ask for what is needed to
+understand the problem: your system, camera, lens, film, printer and filament.
 
 ## Development
 
@@ -49,10 +51,13 @@ A test that runs out of memory is then stopped alone, and counts as having notic
 change; `TMPDIR` keeps the copies of the code it builds in on the disk, not in memory.
 It takes hours.
 
-Every pull request into `main` is checked on Forgejo
-([`.forgejo/workflows/`](.forgejo/workflows/)): formatting, Clippy and tests on Linux,
-Clippy on the Windows-only code and, when what they cover changed, the firmware's
-compilation and the website's build.
+Every branch is checked on the GitHub mirror
+([`.github/workflows/checks.yml`](.github/workflows/checks.yml)), and the result shows on
+its Forgejo pull request: formatting on Linux, Clippy and the tests on Linux, Windows and
+macOS, and, when what they cover changed, the firmware's compilation and the website's
+build. A pull request opened on GitHub is checked the same way.
+[`.forgejo/workflows/`](.forgejo/workflows/) holds the same checks, run by hand on Forgejo
+when GitHub can't.
 
 ## Changing the printed parts
 
@@ -71,7 +76,11 @@ copy over when you change them. [site/README.md](site/README.md) says how to run
 
 Keep each to one change, say what you tested and on which hardware, and make sure the
 checks above pass. A new pull request starts from a template
-([`.forgejo/PULL_REQUEST_TEMPLATE.md`](.forgejo/PULL_REQUEST_TEMPLATE.md)): a few words
+([`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)): a few words
 on what changes for someone using the scanner, the issue it closes, and what was and
 wasn't tested. Its title is the issue number and what changes, as a plain sentence:
 `#12 - Live view in the app, with the detector's findings drawn on it`.
+
+The GitHub repository is a copy of Forgejo's, which overwrites it: a pull request isn't
+merged there. Once it is ready, its commits are brought to Forgejo, with you as their
+author, and merged there.
