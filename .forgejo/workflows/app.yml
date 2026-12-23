@@ -1,19 +1,12 @@
 name: app
 
-# Checks the app on every pull request into main that changes it: formatting, Clippy and
-# the tests on Linux, and Clippy on the Windows code, which only builds for Windows. The
-# tests need no hardware: they run against a simulated scanner (src/testing/rig.rs).
+# Checks the app: formatting, Clippy and the tests on Linux, and Clippy on the Windows
+# code, which only builds for Windows. The tests need no hardware: they run against a
+# simulated scanner (src/testing/rig.rs).
+#
+# Run by hand only: every branch is checked on the GitHub mirror
+# (.github/workflows/checks.yml), which reports back to Forgejo. This is for when it can't.
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'icons/**'
-      - 'build.rs'
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - '.forgejo/actions/rust/**'
-      - '.forgejo/workflows/app.yml'
   workflow_dispatch:
 
 env:

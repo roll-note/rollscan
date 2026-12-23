@@ -1,13 +1,11 @@
 name: firmware
 
-# Compiles the Arduino sketch on every pull request into main that changes it, for the
-# Arduino Uno the build guide uses, with the same libraries (docs/build-guide.md).
+# Compiles the Arduino sketch for the Arduino Uno the build guide uses, with the same
+# libraries (docs/build-guide.md).
+#
+# Run by hand only: every branch is checked on the GitHub mirror
+# (.github/workflows/checks.yml), which reports back to Forgejo. This is for when it can't.
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'firmware/**'
-      - '.forgejo/workflows/firmware.yml'
   workflow_dispatch:
 
 jobs:
