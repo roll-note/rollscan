@@ -65,6 +65,9 @@ springs for 2.5 mm O-rings are **not printed**):
   slip on film.
 - **A deck printed earlier** has an 8 mm shorter light opening. It only hides the two ends
   of the 6x9 window; everything else fits.
+- **A deck printed before December 2026** has a slot through it past each end of the
+  insert: the film's end can catch in it. The deck now slopes down there, solid. Only the
+  deck needs reprinting; the legs are unchanged.
 
 ## Changing the design
 
