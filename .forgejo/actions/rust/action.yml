@@ -1,11 +1,14 @@
 name: Rust
 description: >-
-  Installs what the app needs to build on Linux (the libraries GPUI draws the window
-  with, a C compiler), a pinned Rust toolchain, and restores the build cache.
+  Installs a pinned Rust toolchain, and on Linux what the app needs to build there (the
+  libraries GPUI draws the window with, a C compiler), then restores the build cache.
+  Optionally installs cargo-packager, which makes the packages. Used by the Forgejo
+  workflows and by the GitHub mirror's (.github/workflows/), on Linux, macOS and Windows.
 
 inputs:
   # Pinned so that a new Rust release, and the lints it brings, can't fail a pull
   # request that changed nothing. Bump it on purpose, and fix what the new lints find.
+  # packaging/linux/release.sh uses the same version.
   rust:
     description: The Rust version.
     default: '1.100.0'
@@ -13,13 +16,17 @@ inputs:
     description: An extra target to install, to check the code of another system.
     default: ''
   packages:
-    description: More Debian packages to install, for that target.
+    description: More Debian packages to install, for that target (Linux only).
+    default: ''
+  packager:
+    description: The cargo-packager version to install; none when empty.
     default: ''
 
 runs:
   using: composite
   steps:
     - name: Install GPUI's libraries
+      if: runner.os == 'Linux'
       shell: bash
       env:
         PACKAGES: ${{ inputs.packages }}
@@ -28,16 +35,23 @@ runs:
         apt-get install -y --no-install-recommends build-essential pkg-config \
           libxkbcommon-x11-dev libfontconfig-dev libfreetype-dev libxcb1-dev $PACKAGES
 
+    # GitHub's macOS and Windows runners come with rustup; the Linux containers don't.
     - name: Install Rust
       shell: bash
       env:
         RUST: ${{ inputs.rust }}
         TARGET: ${{ inputs.target }}
       run: |
-        curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
-          | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST" \
-              --component rustfmt,clippy ${TARGET:+--target "$TARGET"}
-        echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        if command -v rustup >/dev/null 2>&1; then
+          rustup toolchain install "$RUST" --profile minimal \
+            --component rustfmt,clippy ${TARGET:+--target "$TARGET"}
+          rustup default "$RUST"
+        else
+          curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
+            | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "$RUST" \
+                --component rustfmt,clippy ${TARGET:+--target "$TARGET"}
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+        fi
 
     # Saved once per Cargo.lock: later runs restore it and build only the app's crate.
     - name: Restore the build cache
@@ -48,5 +62,21 @@ runs:
           ~/.cargo/registry/cache
           ~/.cargo/git/db
           target
-        key: rust-${{ inputs.rust }}-${{ github.job }}-${{ inputs.target }}-${{ hashFiles('Cargo.lock') }}
-        restore-keys: rust-${{ inputs.rust }}-${{ github.job }}-${{ inputs.target }}-
+        key: rust-${{ inputs.rust }}-${{ runner.os }}-${{ github.job }}-${{ inputs.target }}-${{ hashFiles('Cargo.lock') }}
+        restore-keys: rust-${{ inputs.rust }}-${{ runner.os }}-${{ github.job }}-${{ inputs.target }}-
+
+    # Building it takes minutes: kept once built, per version.
+    - name: Restore cargo-packager
+      id: packager
+      if: inputs.packager != ''
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cargo/bin/cargo-packager*
+        key: cargo-packager-${{ inputs.packager }}-${{ runner.os }}
+
+    - name: Install cargo-packager
+      if: inputs.packager != '' && steps.packager.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.packager }}
+      run: cargo install cargo-packager --locked --version "$VERSION"

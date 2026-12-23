@@ -1,27 +1,12 @@
 name: website
 
-# Builds the website (site/) on every pull request that changes something it shows or
-# links to: its own code, the docs, the hardware files, the brand, the install scripts it
-# serves, or the source files the docs point to. The build fails on a doc page left out of
+# Builds the website (site/). The build fails on a doc page left out of
 # site/src/lib/docs-map.ts, a link or a picture that points to nothing, or a README table
 # it can no longer read. The shell scripts in packaging/ are checked for syntax errors.
+#
+# Run by hand only: every branch is checked on the GitHub mirror
+# (.github/workflows/checks.yml), which reports back to Forgejo. This is for when it can't.
 on:
-  pull_request:
-    paths:
-      - 'site/**'
-      - 'docs/**'
-      - 'hardware/**'
-      - 'icons/icon.svg'
-      - 'brand/**'
-      - 'src/**'
-      - 'firmware/**'
-      - 'packaging/**'
-      - 'reference/**'
-      - '.cargo/**'
-      - 'Cargo.toml'
-      - 'README.md'
-      - 'CONTRIBUTING.md'
-      - '.forgejo/workflows/site.yml'
   workflow_dispatch:
 
 jobs:
@@ -46,6 +31,7 @@ jobs:
           sh -n postinst.sh
           sh -n linux/build.sh
           sh -n linux/release.sh
+          sh -n macos/build.sh
 
       # No `version` here: package.json `packageManager` is authoritative.
       - name: Set up pnpm

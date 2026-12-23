@@ -7,6 +7,14 @@ Rust app, drawn with GPUI, that centers and shoots every frame. See `README.md` 
 The repository lives on Forgejo at `forgejo.eliottbidault.fr/RollNote/rollscan`. Use the
 `fj` command for issues, pull requests and releases.
 
+Forgejo pushes every branch and tag to the GitHub mirror, `github.com/roll-note/rollscan`,
+which runs the CI: `.github/workflows/checks.yml` checks each branch and sets the
+`github/checks` status of its commit on Forgejo, and `.github/workflows/release.yml`
+builds the packages of each release. The mirror is overwritten by every push: never push
+or merge there (its rules refuse it anyway). A pull request opened on GitHub is brought
+to Forgejo with its author kept, and merged there. `.forgejo/workflows/` holds the same
+checks, run by hand only, for when GitHub can't.
+
 ## The website
 
 `site/` is the website, [scan.roll-note.com](https://scan.roll-note.com) (SvelteKit,
@@ -123,34 +131,36 @@ The next version follows the commits since the last tag (`git describe --tags
 (the minor while below 1.0), a `feat` the minor, anything else the patch.
 
 Every pull request merged into `main` is released, right after the merge, whoever
-merged it, without waiting to be asked, with the Linux packages attached:
+merged it, without waiting to be asked:
 
 ```bash
 git fetch origin --tags
 version=$(git show origin/main:Cargo.toml | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
 git tag -l "v$version"   # must print nothing: that version is not released yet
-CARGO_BUILD_JOBS=4 packaging/linux/release.sh origin/main   # Docker; ten minutes or more
 fj release create "v$version" --create-tag --branch main --body "$(cat notes.md)"
-for file in target/linux-release/rollscan_*; do
-  fj release asset create "v$version" "$file"
-done
 ```
 
-- Build first: if it fails, there is no release yet. Say so, and fix it.
 - A version with a hyphen (`1.0.0-rc.1`) also takes `--prerelease`. The install command
   and the download page skip those: they give the newest stable release that has files.
-- The Windows installer is only built on Windows (`packaging/windows/build.ps1`). Say in
-  the final message that the release lacks it, so that the maintainer can add it.
+- The tag reaches the GitHub mirror, whose release workflow builds the `.deb`, the
+  AppImage, the Windows installer and the Mac `.dmg`, attaches them and `SHA256SUMS` to
+  the Forgejo release, and copies the release to GitHub. It takes about half an hour:
+  follow it at `github.com/roll-note/rollscan/actions`. If it fails, say so, and fix it;
+  run it again by hand with the tag (`workflow_dispatch`), which replaces the files.
+  If it never starts, the mirror hasn't pushed the tag yet: **Synchronize now** in the
+  Forgejo repository's mirror settings.
+- `packaging/linux/release.sh` still builds the Linux packages on your computer, for when
+  GitHub can't (`fj release asset create "v$version" <file>` attaches each).
 
-There is no release workflow: the release is made with `fj`, from `main`. Write the
-notes first (`notes.md` above, not committed), and give them in the message that says
-the release was made. Never release a version that already has a tag: if `git tag -l`
-prints it, the merged pull request did not bump the version; say so, and open a pull
-request that bumps it rather than releasing. Never bump the version outside a pull
-request.
+The release is made with `fj`, from `main`; only its packages are built by a workflow.
+Write the notes first (`notes.md` above, not committed), and give them in the message
+that says the release was made. Never release a version that already has a tag: if
+`git tag -l` prints it, the merged pull request did not bump the version; say so, and
+open a pull request that bumps it rather than releasing. Never bump the version outside
+a pull request.
 
 The website's download page and changelog are read from Forgejo when it is built: once
-the release exists, say that the website needs rebuilding (`docker compose up -d
+the release has its packages, say that the website needs rebuilding (`docker compose up -d
 --build` in `site/` on the server). The website itself has no version of its own.
 
 Release notes are for people who built a scanner, not for people who read the code:

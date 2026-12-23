@@ -1,0 +1,225 @@
+name: release
+
+# Builds the packages: the .deb and the AppImage (on Debian 13), the Windows installer and
+# the Mac .dmg (Apple Silicon).
+#
+# - A release tag (v1.2.3) reaching the mirror: the release is made on Forgejo first
+#   (fj release create, which makes the tag), and this attaches the packages, their
+#   SHA256SUMS and a build attestation to it, then copies the release to GitHub. The
+#   website, the install commands and the app read the release on Forgejo.
+# - A branch that changes how the packages are made: they are built, kept as the run's
+#   artifacts for a week, and published nowhere.
+# - By hand, with a tag: builds and publishes that release again (a file that is already
+#   there is replaced). Without one: builds the branch chosen, publishes nothing.
+on:
+  push:
+    tags: ['v*']
+    branches: ['**']
+    # Not evaluated for tags: every release tag builds.
+    paths:
+      - 'packaging/**'
+      - 'icons/**'
+      - 'build.rs'
+      - '.forgejo/actions/rust/**'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The release to build and publish again (v1.2.3). Empty, the branch is only built.
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PACKAGER: 0.11.8
+  REF: ${{ inputs.tag || github.ref }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    # Debian 13, the oldest system the packages are for: built on a newer one, the app
+    # would ask for its newer glibc. As packaging/linux/release.sh does.
+    container:
+      image: node:24-trixie
+    timeout-minutes: 45
+
+    steps:
+      # Third-party actions are pinned to commit SHAs (tag in the comment).
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: ./.forgejo/actions/rust
+        with:
+          packages: file
+          packager: ${{ env.CARGO_PACKAGER }}
+
+      - name: Build the .deb and the AppImage
+        run: packaging/linux/build.sh
+
+      - name: Keep them
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: |
+            target/release/rollscan_*_amd64.deb
+            target/release/rollscan_*_x86_64.AppImage
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    # Visual Studio 2022, which libwdi's solution is made for (packaging/windows/build.ps1)
+    runs-on: windows-2022
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+
+      # The runner's own MSYS2 (C:\msys64, where build.ps1 looks), brought up to date:
+      # its package list may be too old to download gphoto2 from.
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2.35.0
+        with:
+          msystem: UCRT64
+          release: false
+          update: true
+          install: mingw-w64-ucrt-x86_64-gphoto2 mingw-w64-ucrt-x86_64-ntldd
+
+      - name: Set up Rust
+        uses: ./.forgejo/actions/rust
+        with:
+          packager: ${{ env.CARGO_PACKAGER }}
+
+      - name: Build the installer
+        shell: pwsh
+        run: ./packaging/windows/build.ps1
+
+      - name: Keep it
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: target/release/rollscan_*_x64-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  macos:
+    # Apple Silicon
+    runs-on: macos-15
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.REF }}
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: ./.forgejo/actions/rust
+        with:
+          packager: ${{ env.CARGO_PACKAGER }}
+
+      - name: Build the .dmg
+        run: packaging/macos/build.sh
+
+      - name: Keep it
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: target/release/Rollscan_*.dmg
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [linux, windows, macos]
+    if: github.ref_type == 'tag' || inputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # the GitHub release
+      id-token: write # the attestation
+      attestations: write
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      FORGEJO: https://forgejo.eliottbidault.fr/RollNote/rollscan
+      API: https://forgejo.eliottbidault.fr/api/v1/repos/RollNote/rollscan
+
+    steps:
+      - name: Get the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Their checksums
+        working-directory: dist
+        run: |
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      # Anyone can then check that a file was built here, from this tag:
+      # gh attestation verify <file> --repo roll-note/rollscan
+      - name: Attest where they were built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+
+      - name: Attach them to the Forgejo release
+        env:
+          TOKEN: ${{ secrets.FORGEJO_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -z "$TOKEN" ]; then
+            echo "::error::No FORGEJO_TOKEN secret: the packages can't be attached to the Forgejo release."
+            exit 1
+          fi
+          auth=(-H "Authorization: token $TOKEN")
+          if ! curl -fsS "${auth[@]}" -o release.json "$API/releases/tags/$TAG"; then
+            echo "::error::Forgejo has no release $TAG. Make it (fj release create), then run this workflow by hand with the tag $TAG."
+            exit 1
+          fi
+          id=$(jq -r .id release.json)
+          for file in dist/*; do
+            name=${file##*/}
+            for old in $(jq -r --arg name "$name" '.assets[] | select(.name == $name) | .id' release.json); do
+              curl -fsS "${auth[@]}" -X DELETE "$API/releases/$id/assets/$old"
+            done
+            curl -fsS --retry 3 "${auth[@]}" -o /dev/null -F "attachment=@$file" \
+              "$API/releases/$id/assets?name=$name"
+            echo "Attached $name to $FORGEJO/releases/tag/$TAG"
+          done
+
+      # The same notes, with their (#12) pointing to Forgejo's issues, not GitHub's.
+      - name: Copy the release to GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          title=$(jq -r '.name // empty' release.json)
+          prerelease=$(jq -r .prerelease release.json)
+          jq -r '.body // ""' release.json \
+            | perl -pe 's{(?<=[(\s,])#(\d+)(?=[),\s])}{[#$1]($ENV{FORGEJO}/issues/$1)}g' > notes.md
+          printf '\n\nRollscan is developed on Forgejo: [this release there](%s/releases/tag/%s).\n' \
+            "$FORGEJO" "$TAG" >> notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release edit "$TAG" --title "${title:-$TAG}" --notes-file notes.md --prerelease="$prerelease"
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "${title:-$TAG}" \
+              --notes-file notes.md --prerelease="$prerelease"
+          fi

@@ -1,5 +1,5 @@
 name: How it went with your camera
-about: Your camera, lens and film, what worked, and what you did to make it work. Whether it worked or not.
+description: Your camera, lens and film, what worked, and what you did to make it work. Whether it worked or not.
 title: "Scan report: "
 body:
   - type: markdown

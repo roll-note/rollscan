@@ -1,5 +1,5 @@
 name: Something you'd like to do
-about: Something the scanner or the app can't do yet.
+description: Something the scanner or the app can't do yet.
 labels:
   - Kind/Feature
 body:

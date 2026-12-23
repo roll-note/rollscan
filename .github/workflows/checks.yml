@@ -1,0 +1,260 @@
+name: checks
+
+# The checks of every branch, run on the GitHub mirror: Forgejo pushes each branch here,
+# and the result goes back to Forgejo as the commit's `github/checks` status, shown on
+# its pull request. A pull request opened on GitHub is checked too, without the status.
+#
+# Each part only runs when a file it covers changed since the branch left main (since
+# the last push, on main itself):
+# - app: formatting, Clippy and the tests, on Linux, Windows and macOS. The tests need no
+#   hardware: they run against a simulated scanner (src/testing/rig.rs).
+# - firmware: the Arduino sketch compiles, for the Uno the build guide uses.
+# - site: the website builds. It fails on a doc page left out of site/src/lib/docs-map.ts,
+#   a link or a picture that points to nothing, or a README table it can no longer read.
+#   The shell scripts in packaging/ are checked for syntax errors.
+#
+# .forgejo/workflows/ holds the same checks, to run by hand on Forgejo when GitHub can't.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  # Nothing is debugged here: no debug info and no incremental build keep the build
+  # and its cache small.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+      firmware: ${{ steps.diff.outputs.firmware }}
+      site: ${{ steps.diff.outputs.site }}
+
+    steps:
+      # Third-party actions are pinned to commit SHAs (tag in the comment), the same
+      # pins as the Forgejo workflows.
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Tell Forgejo the checks started
+        if: github.event_name == 'push'
+        uses: ./.github/actions/forgejo-status
+        with:
+          token: ${{ secrets.FORGEJO_TOKEN }}
+          state: pending
+          description: Running on GitHub
+
+      # Everything runs when the base can't be found (a new history, a manual run).
+      - name: What changed
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BRANCH: ${{ github.ref_name }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          case "$EVENT" in
+            pull_request) base=$PR_BASE ;;
+            push) if [ "$BRANCH" = main ]; then base=$BEFORE; else base=$(git merge-base origin/main HEAD || true); fi ;;
+            *) base= ;;
+          esac
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            git diff --name-only "$base" HEAD > changed.txt
+          else
+            echo '.github/workflows/checks.yml' > changed.txt
+          fi
+          echo "Changed since ${base:-nothing}:"
+          cat changed.txt
+          ours='^(\.github/workflows/checks\.yml|\.github/actions/)'
+          part() {
+            if grep -Eq "$ours|$2" changed.txt; then echo "$1=true"; else echo "$1=false"; fi >> "$GITHUB_OUTPUT"
+          }
+          part app '^(src/|icons/|build\.rs$|Cargo\.(toml|lock)$|\.forgejo/actions/rust/)'
+          part firmware '^firmware/'
+          part site '^(site/|docs/|hardware/|icons/icon\.svg$|brand/|src/|firmware/|packaging/|reference/|\.cargo/|Cargo\.toml$|README\.md$|CONTRIBUTING\.md$)'
+
+  linux:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-latest
+    # Debian 13, as the released packages: GPUI's libraries come from Debian.
+    container:
+      image: node:24-trixie
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: ./.forgejo/actions/rust
+
+      - name: Format
+        run: cargo fmt --check
+
+      # All features: the simulated scanner (--simulated) is compiled nowhere else.
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+  # The code behind cfg(windows) and cfg(target_os = "macos") is only compiled there.
+  native:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        # The runners the release is built on (release.yml)
+        os: [windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        uses: ./.forgejo/actions/rust
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+
+      - name: Tests
+        run: cargo test --locked
+
+  firmware:
+    needs: changes
+    if: needs.changes.outputs.firmware == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # A pinned release, checked against its published SHA-256; the board package and
+      # the libraries are pinned too.
+      - name: Install arduino-cli
+        env:
+          ARDUINO_CLI_VERSION: 1.5.1
+          ARDUINO_CLI_SHA256: 28a8e119c498a25607821c36cb2dc49e8463941b261a0d99091baa7bc692dd2b
+        run: |
+          curl -fsSL -o /tmp/arduino-cli.tar.gz "https://github.com/arduino/arduino-cli/releases/download/v${ARDUINO_CLI_VERSION}/arduino-cli_${ARDUINO_CLI_VERSION}_Linux_64bit.tar.gz"
+          echo "${ARDUINO_CLI_SHA256}  /tmp/arduino-cli.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf /tmp/arduino-cli.tar.gz -C "$HOME/.local/bin" arduino-cli
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install the board and the libraries
+        run: |
+          arduino-cli core install arduino:avr@1.8.8
+          arduino-cli lib install Stepper@1.1.3 Servo@1.3.0
+
+      - name: Compile
+        run: arduino-cli compile --fqbn arduino:avr:uno firmware/film_scanner
+
+  site:
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: site
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # One file per command: `sh -n` only reads the first one it is given.
+      - name: Install scripts
+        working-directory: packaging
+        run: |
+          sh -n install.sh
+          sh -n postinst.sh
+          sh -n linux/build.sh
+          sh -n linux/release.sh
+          sh -n macos/build.sh
+
+      # No `version` here: package.json `packageManager` is authoritative.
+      - name: Set up pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: site/package.json
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: site/.nvmrc
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Format
+        run: pnpm lint
+
+      - name: Type check
+        run: pnpm check
+
+      - name: Build
+        run: pnpm build
+
+  # The one result Forgejo shows: failed if any part failed or was cancelled, passed
+  # otherwise (a part with nothing to check is skipped, and counts as passed).
+  report:
+    needs: [changes, linux, native, firmware, site]
+    if: always() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+
+      - name: The result
+        id: result
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          case " $RESULTS " in
+            *" failure "* | *" cancelled "*) echo "state=failure" >> "$GITHUB_OUTPUT" ;;
+            *) echo "state=success" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      - name: Tell Forgejo
+        uses: ./.github/actions/forgejo-status
+        with:
+          token: ${{ secrets.FORGEJO_TOKEN }}
+          state: ${{ steps.result.outputs.state }}
+          description: ${{ steps.result.outputs.state == 'success' && 'Passed on GitHub' || 'Failed on GitHub' }}

@@ -1,0 +1,40 @@
+name: Forgejo status
+description: >-
+  Sets the `github/checks` status of the commit being checked on Forgejo, where the
+  repository lives, so that its pull request shows how the checks went here.
+
+inputs:
+  token:
+    description: A Forgejo token that can write to the repository (secrets.FORGEJO_TOKEN).
+    required: true
+  state:
+    description: pending, success or failure.
+    required: true
+  description:
+    description: A few words shown next to the status.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Without the secret (not set yet, or a pull request from a fork, which gets no
+    # secrets) the checks still run: Forgejo just isn't told.
+    - name: Set the status
+      shell: bash
+      env:
+        TOKEN: ${{ inputs.token }}
+        STATE: ${{ inputs.state }}
+        DESCRIPTION: ${{ inputs.description }}
+        URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        SHA: ${{ github.sha }}
+        API: https://forgejo.eliottbidault.fr/api/v1/repos/RollNote/rollscan
+      run: |
+        if [ -z "$TOKEN" ]; then
+          echo "::notice::No FORGEJO_TOKEN secret: Forgejo is not told that the checks are $STATE."
+          exit 0
+        fi
+        jq -n --arg state "$STATE" --arg description "$DESCRIPTION" --arg url "$URL" \
+          '{state: $state, description: $description, target_url: $url, context: "github/checks"}' \
+          | curl -fsS --retry 3 -o /dev/null -X POST \
+              -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' \
+              --data @- "$API/statuses/$SHA"
