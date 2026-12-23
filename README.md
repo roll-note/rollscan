@@ -128,7 +128,6 @@ calibration. More in [how it works](docs/how-it-works.md).
 | [`src/`](src/) | The app (Rust), with its tests, run against a simulated scanner |
 | [`packaging/`](packaging/), [`icons/`](icons/) | What goes into the installable packages |
 | [`brand/`](brand/) | The logo (the mark, the wordmark and the lockup, for light and dark backgrounds), and the colours and fonts the website uses (`tokens.css`, `fonts/`) |
-| [`reference/`](reference/) | The Python the app was ported from, which draws the figures of the frame detection doc |
 | [`docs/`](docs/) | Build guide, installation, using the app, negative conversion, troubleshooting, command line, how it works, frame detection |
 | [`site/`](site/) | The website, built from the docs and the hardware files |
 
