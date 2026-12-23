@@ -12,9 +12,9 @@ one, a real shot otherwise; from section 3 on, both are handled alike unless sai
 | [`centering.rs`](../src/centering.rs) | `center_frame`: the detect → move → detect loop. `scan_strip`: the whole strip, and the check of each photo. |
 | [`camera.rs`](../src/camera.rs) | `frame_at_rest`: the film in the live view once it has stopped moving. |
 
-The plots come from the real detector run on synthetic shots (see
-[Reproducing the figures](#14-reproducing-the-figures)). They predate the live view: where
-a figure says "shoot", read "look at the film".
+The plots come from the detector run on synthetic shots (see
+[Where the figures and the code come from](#14-where-the-figures-and-the-code-come-from)).
+They predate the live view: where a figure says "shoot", read "look at the film".
 
 ---
 
@@ -615,30 +615,16 @@ All brightness values are on the 0–1 scale, after the slide flip.
 
 ---
 
-## 14. Reproducing the figures
+## 14. Where the figures and the code come from
 
-All figures come from
-[`images/frame-detection/make_figures.py`](images/frame-detection/make_figures.py). It runs
-the Python the app was ported from, kept in [`reference/`](../reference/README.md), on
-synthetic strips from [`reference/tests/synth.py`](../reference/tests/synth.py).
+The app was first written in Python, then ported to Rust. The figures were drawn by
+running that Python detector on synthetic strips, and the code on this page is that
+Python too: it reads more easily than the loops of [`detect.rs`](../src/detect.rs). It is
+the detection as it was when the app was ported to Rust; where the two differ now,
+`detect.rs` is what the app runs. (The Python had no measured base: it guessed the base
+from each picture.)
 
-The code on this page is that Python too: it reads more easily than the loops of
-[`detect.rs`](../src/detect.rs). It is the detection as it was when the app was ported to
-Rust; where the two differ now, `detect.rs` is what the app runs. (The Python has no
-measured base: it guesses the base from each picture.)
-
-The script needs Python; [uv](https://docs.astral.sh/uv/) fetches what it imports:
-
-```sh
-uv run --no-project --with matplotlib --with numpy --with pillow --with pyserial \
-    python docs/images/frame-detection/make_figures.py
-```
-
-Any real shot can be explored the same way, from the `reference/` folder:
-
-```python
-from film_scanner.detect import load_gray, _profiles, detect_frame
-img = load_gray("shot.jpg")
-mean, std = _profiles(img, "negative")      # plot these two
-print(detect_frame(img, "negative", expected_width_px=758, gap_px=42))
-```
+The Python is no longer in the repository. Version 1.0.0-rc.15 still has it, in
+[`reference/`](https://forgejo.eliottbidault.fr/RollNote/rollscan/src/tag/v1.0.0-rc.15/reference),
+with the script that drew the figures,
+[`make_figures.py`](https://forgejo.eliottbidault.fr/RollNote/rollscan/src/tag/v1.0.0-rc.15/docs/images/frame-detection/make_figures.py).

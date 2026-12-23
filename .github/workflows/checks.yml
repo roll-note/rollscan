@@ -87,7 +87,7 @@ jobs:
           }
           part app '^(src/|icons/|build\.rs$|Cargo\.(toml|lock)$|\.forgejo/actions/rust/)'
           part firmware '^firmware/'
-          part site '^(site/|docs/|hardware/|icons/icon\.svg$|brand/|src/|firmware/|packaging/|reference/|\.cargo/|Cargo\.toml$|README\.md$|CONTRIBUTING\.md$)'
+          part site '^(site/|docs/|hardware/|icons/icon\.svg$|brand/|src/|firmware/|packaging/|\.cargo/|Cargo\.toml$|README\.md$|CONTRIBUTING\.md$)'
 
   linux:
     needs: changes
