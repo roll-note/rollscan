@@ -16,6 +16,14 @@ set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 
+# cargo-packager gives the AppImage's launcher a mode other users can't run it with, which
+# appimagetool refuses. It leaves one already in its cache as it is: put it there first.
+tools="${XDG_CACHE_HOME:-$HOME/.cache}/.cargo-packager/AppImage"
+mkdir -p "$tools"
+[ -f "$tools/AppRun-x86_64" ] || curl -fsSL --retry 3 -o "$tools/AppRun-x86_64" \
+    https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+chmod 755 "$tools/AppRun-x86_64"
+
 # linuxdeploy's own strip is too old for the libraries of a recent system (Arch):
 # leave them as they are. linuxdeploy and its plugin are AppImages themselves: unpacked
 # rather than mounted, they run without FUSE (in a container).

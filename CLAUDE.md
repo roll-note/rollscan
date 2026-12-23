@@ -123,14 +123,24 @@ The next version follows the commits since the last tag (`git describe --tags
 (the minor while below 1.0), a `feat` the minor, anything else the patch.
 
 Every pull request merged into `main` is released, right after the merge, whoever
-merged it, without waiting to be asked:
+merged it, without waiting to be asked, with the Linux packages attached:
 
 ```bash
 git fetch origin --tags
 version=$(git show origin/main:Cargo.toml | sed -n 's/^version = "\(.*\)"/\1/p' | head -1)
 git tag -l "v$version"   # must print nothing: that version is not released yet
+CARGO_BUILD_JOBS=4 packaging/linux/release.sh origin/main   # Docker; ten minutes or more
 fj release create "v$version" --create-tag --branch main --body "$(cat notes.md)"
+for file in target/linux-release/rollscan_*; do
+  fj release asset create "v$version" "$file"
+done
 ```
+
+- Build first: if it fails, there is no release yet. Say so, and fix it.
+- A version with a hyphen (`1.0.0-rc.1`) also takes `--prerelease`. The install command
+  and the download page skip those: they give the newest stable release that has files.
+- The Windows installer is only built on Windows (`packaging/windows/build.ps1`). Say in
+  the final message that the release lacks it, so that the maintainer can add it.
 
 There is no release workflow: the release is made with `fj`, from `main`. Write the
 notes first (`notes.md` above, not committed), and give them in the message that says

@@ -45,6 +45,7 @@ jobs:
           sh -n install.sh
           sh -n postinst.sh
           sh -n linux/build.sh
+          sh -n linux/release.sh
 
       # No `version` here: package.json `packageManager` is authoritative.
       - name: Set up pnpm

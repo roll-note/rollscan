@@ -20,6 +20,13 @@ port, as [the AppImage steps](installation.md#other-linux-appimage) do by hand. 
 each command it runs as root before running it. The script is
 [`packaging/install.sh`](../packaging/install.sh): read it first if you like.
 
+It installs the newest stable release. To try the next version before it is ready, add
+`--pre`: the newest release then counts even when it is a pre-release (`1.0.0-rc.1`).
+
+```bash
+curl -fsSL https://scan.roll-note.com/install.sh | sh -s -- --pre
+```
+
 On **macOS** there is no Mac build to download yet, so the command builds the app on your
 Mac from the latest release's source, and puts it in Applications (`~/Applications` if you
 can't write to `/Applications`). First it installs what that needs: Apple's command line
@@ -113,7 +120,8 @@ The packages are made by [cargo-packager](https://docs.crabnebula.dev/packager/)
 - **Linux:** `packaging/linux/build.sh` makes the `.deb` and the AppImage. It runs
   `cargo packager --release` and adds to the `.deb` the script that makes the serial port
   rule count at once, which cargo-packager can't add itself. Packages built on a newer
-  system than Debian 13 need that system's glibc: the released ones are built on Debian 13.
+  system than Debian 13 need that system's glibc: the released ones are built on Debian 13,
+  by `packaging/linux/release.sh`, in a container (it needs only Docker).
 - **macOS:** `cargo packager --release` makes `Rollscan.app` and the `.dmg`.
 
 The Windows installer bundles gphoto2 and wdi-simple (the camera setup tool), so a script
