@@ -147,6 +147,9 @@ fj release create "v$version" --create-tag --branch main --body "$(cat notes.md)
   the Forgejo release, and copies the release to GitHub. It takes about half an hour:
   follow it at `github.com/roll-note/rollscan/actions`. If it fails, say so, and fix it;
   run it again by hand with the tag (`workflow_dispatch`), which replaces the files.
+  The Linux and Windows files go out without waiting for the Mac: when GitHub has no Mac
+  free, the Mac job is dropped after about fifteen minutes. Say so, and re-run the run's
+  failed jobs later, which adds the `.dmg`.
   If it never starts, the mirror hasn't pushed the tag yet: **Synchronize now** in the
   Forgejo repository's mirror settings.
 - `packaging/linux/release.sh` still builds the Linux packages on your computer, for when
