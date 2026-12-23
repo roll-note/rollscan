@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::arduino::{Arduino, TAKE_UP_STEPS};
-use crate::camera::{Camera, files_of};
+use crate::camera::Camera;
 use crate::centering::{Calibration, source_of};
 use crate::detect::{
     Detection, FilmBase, Polarity, Status, detect_frame, detect_frame_with, film_height_px,
@@ -17,7 +17,7 @@ pub const CAL_STEPS: i64 = 200; // how far calibration moves the film between it
 // millimetre (the real scanner: 1 to 2.5% apart, 5% on a thin roll); further apart than
 // this, the calibration warns that one of them is wrong.
 pub const HEIGHT_AGREEMENT: f64 = 0.10;
-pub const NUDGE_STEPS: i64 = 20; // same as the firmware's + / - (about 0.5 mm of film)
+pub const NUDGE_STEPS: i64 = 20; // about 0.5 mm of film
 
 /// Measure how far the picture moves per motor step, for the format being scanned, and
 /// what the rig loses between the motor and the film.
@@ -364,10 +364,30 @@ pub fn transport_test(arduino: &mut Arduino) -> Result<()> {
     arduino.move_steps(-NUDGE_STEPS)
 }
 
-/// The files a scan of `frames` frames from number `start` would write that are already there.
+/// The files a scan of `frames` frames from number `start` would write that are already
+/// there. Capitals don't count: on Windows and macOS, `Paris_01.RAF` replaces `paris_01.raf`.
 pub fn existing_files(out: &Path, name: &str, start: u32, frames: u32) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = (start..start.saturating_add(frames))
-        .flat_map(|n| files_of(&out.join(format!("{name}_{n:02}"))))
+    let prefix = format!("{name}_").to_lowercase();
+    let numbers = start..start.saturating_add(frames);
+    let in_the_way = |file: &str| {
+        let file = file.to_lowercase();
+        let Some((number, extension)) = file
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.split_once('.'))
+        else {
+            return false;
+        };
+        !extension.is_empty()
+            && number
+                .parse::<u32>()
+                .is_ok_and(|n| numbers.contains(&n) && number == format!("{n:02}"))
+    };
+    let mut files: Vec<PathBuf> = std::fs::read_dir(out)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| in_the_way(&entry.file_name().to_string_lossy()))
+        .map(|entry| entry.path())
         .collect();
     files.sort();
     files
@@ -769,6 +789,27 @@ mod tests {
             [out.join("Paris [2024]_01.RAF")]
         );
         assert!(existing_files(&out.join("missing"), "roll", 1, 3).is_empty());
+    }
+
+    #[test]
+    fn existing_files_whatever_their_capitals_and_the_length_of_their_number() {
+        let out = tmp_dir();
+        for name in [
+            "paris_09.RAF",
+            "Paris_10.jpg",
+            "PARIS_100.raf",
+            "paris_8.raf",
+        ] {
+            std::fs::write(out.join(name), b"x").unwrap();
+        }
+        assert_eq!(
+            existing_files(&out, "Paris", 8, 3),
+            [out.join("Paris_10.jpg"), out.join("paris_09.RAF")]
+        );
+        assert_eq!(
+            existing_files(&out, "Paris", 99, 2),
+            [out.join("PARIS_100.raf")]
+        );
     }
 
     #[test]

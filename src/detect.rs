@@ -382,6 +382,16 @@ pub fn learn_base(img: &Gray, polarity: Polarity, found: &Detection) -> Option<F
     })
 }
 
+/// Whether a view of a slide film shows the lamp alone. A slide's base is the darkest thing
+/// on it, so where the film ends nothing looks like the base: it is bright, and even from
+/// side to side.
+fn only_lamp(img: &Gray, gap_cols: &[bool]) -> bool {
+    let (lo, hi) = lit_columns(img, img);
+    !gap_cols[lo..hi].contains(&true)
+        && measure_base(img, Polarity::Positive, None)
+            .is_some_and(|seen| seen.level < 0.5 && seen.grain < GAP_MAX_STD)
+}
+
 /// `expected_width_px` and `gap_px` come from the calibration: how wide a frame is in the
 /// picture, and how wide the gap between two frames.
 pub fn detect_frame(
@@ -421,7 +431,9 @@ pub fn detect_frame_with(
     };
     let gap_cols = bright_and(even);
     let share = gap_cols.iter().filter(|&&g| g).count() as f64 / w as f64;
-    if share >= EMPTY_FRACTION {
+    let past_a_slide =
+        || polarity == Polarity::Positive && base.is_some() && only_lamp(img, &gap_cols);
+    if share >= EMPTY_FRACTION || past_a_slide() {
         return Detection::without_frame(Status::Empty, Vec::new());
     }
 
@@ -1623,6 +1635,34 @@ mod tests {
             detect_frame(&img, Negative, None, None).status,
             Status::Empty
         );
+    }
+
+    #[test]
+    fn past_the_end_of_a_slide_film_whose_base_is_known_there_is_no_film() {
+        let slide = strip(1024, 768, &[(100, 140), (884, 924)], Positive);
+        let found = detect_frame(&slide, Positive, Some(744.0), Some(40.0));
+        let base = learn_base(&slide, Positive, &found).unwrap();
+        let look =
+            |img: &Gray| detect_frame_with(img, Positive, Some(744.0), Some(40.0), Some(&base));
+
+        // the lamp alone, falling off to one side, between the window's edges
+        let mut lamp = strip_1024(&[(0, 1024)]);
+        for x in 0..1024 {
+            lamp.fill(0..768, x..x + 1, |v| v - 0.06 * x as f32 / 1024.0);
+        }
+        lamp.fill(0..768, 0..40, |_| 0.01);
+        lamp.fill(0..768, 984..1024, |_| 0.01);
+        assert_eq!(look(&lamp).status, Status::Empty);
+
+        // film: a frame between its gaps, unexposed film, an even picture as dark as a night
+        let d = look(&slide);
+        assert_eq!(d.status, Status::Ok);
+        assert!(close(d.offset_px, 0.0, 2.0));
+        let blank = strip(1024, 768, &[(0, 1024)], Positive);
+        assert_eq!(look(&blank).status, Status::Empty);
+        let mut night = strip_1024(&[(0, 1024)]);
+        night.fill(0..768, 0..1024, |v| v - 0.7);
+        assert_eq!(look(&night).status, Status::None);
     }
 
     #[test]

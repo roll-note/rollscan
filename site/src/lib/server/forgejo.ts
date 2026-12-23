@@ -7,10 +7,20 @@ import { render } from './markdown';
 
 const API = REPO_URL.replace('forgejo.eliottbidault.fr/', 'forgejo.eliottbidault.fr/api/v1/repos/');
 
-async function get<T>(route: string): Promise<T> {
-	const res = await fetch(`${API}${route}`, { headers: { accept: 'application/json' } });
-	if (!res.ok) throw new Error(`Forgejo answered ${res.status} for ${API}${route}`);
-	return res.json() as Promise<T>;
+/**
+ * Every item of a list, whatever its length. Read until an empty page, not a short one: the
+ * server may give fewer items per page than asked for.
+ */
+async function getAll<T>(route: string): Promise<T[]> {
+	const all: T[] = [];
+	for (let page = 1; ; page++) {
+		const url = `${API}${route}&limit=50&page=${page}`;
+		const res = await fetch(url, { headers: { accept: 'application/json' } });
+		if (!res.ok) throw new Error(`Forgejo answered ${res.status} for ${url}`);
+		const items = (await res.json()) as T[];
+		if (!items.length) return all;
+		all.push(...items);
+	}
 }
 
 export interface Asset {
@@ -44,7 +54,7 @@ let releasesOnce: Promise<Release[]> | undefined;
 /** Published releases, newest first, with their notes as HTML. */
 export function releases(): Promise<Release[]> {
 	releasesOnce ??= (async () => {
-		const list = await get<ApiRelease[]>('/releases?limit=50');
+		const list = await getAll<ApiRelease>('/releases?draft=false');
 		return Promise.all(
 			list
 				.filter((r) => !r.draft)
@@ -90,9 +100,12 @@ export interface Issue {
 
 /** Open issues (not pull requests): what is planned or known to be missing. */
 export async function openIssues(): Promise<Issue[]> {
-	const list = await get<
-		{ number: number; title: string; html_url: string; labels: { name: string }[] }[]
-	>('/issues?state=open&type=issues&limit=50');
+	const list = await getAll<{
+		number: number;
+		title: string;
+		html_url: string;
+		labels: { name: string }[];
+	}>('/issues?state=open&type=issues');
 	return list.map((i) => ({
 		number: i.number,
 		title: i.title,

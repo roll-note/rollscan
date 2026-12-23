@@ -17,7 +17,7 @@ import {
 	type NavLink,
 } from '#lib/docs-map.js';
 import { picture } from './images';
-import { render, type Rendered } from './markdown';
+import { render, type Rendered, safeUrl } from './markdown';
 import { REPO } from './repo';
 
 export interface DocMeta extends DocPage {
@@ -103,6 +103,9 @@ function linkUrl(target: string, source: string): string {
 	if (target.startsWith('#')) return target;
 	// A link to this website from the docs (written for Forgejo) stays on the website.
 	if (target.startsWith(`${SITE_URL}/`)) return target.slice(SITE_URL.length);
+	if (!safeUrl(target)) {
+		throw new Error(`${source}: "${target}" is not a link to a file, http, https or mailto.`);
+	}
 	if (/^[a-z][a-z0-9+.-]*:/i.test(target)) return target;
 
 	const [file, hash] = target.split('#');

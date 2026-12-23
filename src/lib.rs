@@ -8,6 +8,7 @@ pub mod cli;
 pub mod darkroom;
 pub mod detect;
 pub mod devices;
+pub mod files;
 pub mod formats;
 pub mod image;
 pub mod log;

@@ -8,26 +8,22 @@
 // to a GND pin on the Uno header.
 //   BACK / FWD   hold to lift the frame and move the film slowly backwards / forwards
 //                for as long as you hold it. Keep holding and it speeds up after a second.
-//   FRAME        next frame. With scan.py listening, the laptop takes the picture first,
-//                then the film advances one frame. Without the laptop the film just advances.
+//   FRAME        advance one 35mm frame. The laptop, if it is listening, is told with CLICK.
 //
-// Laptop commands over USB (9600 baud), each answered with OK
+// Laptop command over USB (9600 baud), answered with OK
 //   M<steps>  lift, move that many steps (negative = backwards), lower
-//   F<steps>  set how many steps the FRAME button advances (default: one 35mm frame)
-//   +  /  -   nudge the film a little
 
 const int PIN_BACK = 10;
 const int PIN_FWD = 11;
 const int PIN_FRAME = 12;
 
 const int STEPS_PER_REV = 2048;    // 28BYJ-48 as seen by the Stepper library
-const int NUDGE = 20;              // about 0.5 mm of film
 const int PLATE_UP = 35, PLATE_DOWN = 0;  // servo angles, tune
 const int JOG_SLOW = 2, JOG_FAST = 10;    // rpm when you start holding / after JOG_RAMP_MS
 const unsigned long JOG_RAMP_MS = 1000;
 const int RUN_SPEED = 10;          // rpm for full-frame moves, this motor tops out near 15
 
-long frameSteps = 1630;            // one standard 35mm frame with the 10-tooth sprocket
+const long FRAME_STEPS = 1630;     // one standard 35mm frame with the 10-tooth sprocket
 bool frameWasDown;
 
 Stepper film(STEPS_PER_REV, 4, 6, 5, 7);  // IN1, IN3, IN2, IN4
@@ -70,24 +66,10 @@ void jog(int pin, int dir) {       // move for as long as the button is held
   plate.write(PLATE_DOWN); delay(500);
 }
 
-void click() {
-  Serial.println("CLICK");
-  // If scan.py is listening it answers S within a moment: it will take the picture
-  // and then send the move itself. Otherwise advance one frame right away.
-  unsigned long t = millis();
-  while (millis() - t < 400) {
-    if (Serial.available() && Serial.read() == 'S') return;
-  }
-  move(frameSteps);
-}
-
 void loop() {
-  if (Serial.available()) {
-    char c = Serial.read();
-    if (c == 'M') { move(Serial.parseInt()); Serial.println("OK"); }
-    else if (c == 'F') { frameSteps = Serial.parseInt(); Serial.println("OK"); }
-    else if (c == '+') { move(NUDGE); Serial.println("OK"); }
-    else if (c == '-') { move(-NUDGE); Serial.println("OK"); }
+  if (Serial.available() && Serial.read() == 'M') {
+    move(Serial.parseInt());
+    Serial.println("OK");
   }
 
   // Jog buttons: only one at a time, ignore both held together.
@@ -103,7 +85,10 @@ void loop() {
   bool frameDown = down(PIN_FRAME);
   if (frameDown && !frameWasDown) {
     delay(30);                     // debounce
-    if (down(PIN_FRAME)) click();
+    if (down(PIN_FRAME)) {
+      Serial.println("CLICK");     // a command sent while the film moves waits its turn
+      move(FRAME_STEPS);
+    }
   }
   frameWasDown = frameDown;
 }

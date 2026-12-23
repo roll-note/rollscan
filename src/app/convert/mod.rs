@@ -42,7 +42,7 @@ use super::{panels, prefs};
 use crate::darkroom::Added;
 use crate::negative::{FileType, Report};
 use crate::operations::Rgb;
-use crate::rollnote::{self, ApiError};
+use crate::rollnote;
 use crate::session::Refused;
 
 actions!(
@@ -712,6 +712,11 @@ impl ConvertView {
         }
     }
 
+    /// Positives are being saved or sent, or the shoot's frames read before sending.
+    pub fn busy(&self) -> bool {
+        self.room.busy
+    }
+
     /// RAW files dropped on the window, picked, or saved by the latest scan: each taken
     /// in where it lies, the ones that can't be read said so. A file already in the list,
     /// or on its way there, is not taken twice.
@@ -887,7 +892,8 @@ impl ConvertView {
         if id.is_none() {
             self.say("", Say::Info, cx);
         } else {
-            self.develop(window, cx);
+            // an arrow key held passes over many: only the one it stops on is made
+            self.develop_soon(window, cx);
         }
     }
 
@@ -961,16 +967,23 @@ impl ConvertView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // kept even when another negative is shown by now: the others wait for it. Before
+        // this one is counted out, so that what it changes is made again once, below.
+        if let (
+            Ok(Developed {
+                report: Some(report),
+                ..
+            }),
+            ThumbKey::Positive(recipe),
+        ) = (&done, &key)
+            && let Some(area) = recipe.base_area
+        {
+            self.base_measured(id, area, report.base, seq == self.seq, window, cx);
+        }
         self.in_flight -= 1;
-        if seq == self.seq {
+        if seq == self.seq && self.room.current == Some(id) {
             match done {
-                Ok(made) if self.room.current == Some(id) => {
-                    if let Some(report) = &made.report
-                        && let Some(base) = &mut self.room.base
-                        && base.from == Some(id)
-                    {
-                        base.rgb = Some(report.base);
-                    }
+                Ok(made) => {
                     pixels::replace(&mut self.display, Some(made.display), window);
                     self.display_key = Some((id, made.turns));
                     self.made = Some(Made {
@@ -986,7 +999,6 @@ impl ConvertView {
                         self.say("", Say::Info, cx);
                     }
                 }
-                Ok(_) => {}
                 Err(e) => self.say(e, Say::Error, cx),
             }
         }
@@ -1054,26 +1066,42 @@ impl ConvertView {
     /// what is shown, so that it serves for the other negatives.
     fn measure_base(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         let recipe = self.room.recipe_for(id);
-        let job = self.backend.run(cx, move |backend| {
-            Ok(backend.darkroom.preview(id, &recipe)?.1.base)
-        });
+        let Some(area) = recipe.base_area else {
+            return;
+        };
+        let job = self
+            .backend
+            .run(cx, move |backend| Ok(backend.darkroom.base(id, &recipe)?));
         cx.spawn_in(window, async move |this, cx| {
             let done = job.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match done {
-                    Ok(rgb) => {
-                        if let Some(base) = &mut this.room.base
-                            && base.from == Some(id)
-                        {
-                            base.rgb = Some(rgb);
-                        }
-                    }
+                    Ok(rgb) => this.base_measured(id, area, rgb, false, window, cx),
                     Err(e) => alert::error(e, window, cx),
                 }
                 this.changed(window, cx);
             });
         })
         .detach();
+    }
+
+    /// The base drawn at `area` on the negative `id` measured: another one shown converted
+    /// is made again with it. `latest`: by the last conversion asked for.
+    fn base_measured(
+        &mut self,
+        id: u64,
+        area: Area,
+        rgb: [f32; 3],
+        latest: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.room.base_measured(id, area, rgb, latest)
+            && self.room.current != Some(id)
+            && self.room.is_converted(self.room.current)
+        {
+            self.develop_soon(window, cx);
+        }
     }
 
     /// The colour layers' contrasts, solved from the greys picked: set for every
@@ -1679,26 +1707,26 @@ impl ConvertView {
             .update(cx, |shape, cx| shape.set_selected_index(free, window, cx));
     }
 
-    /// Saves each negative in `folder` as `kind`, one after the other, said in the log.
+    /// Saves each negative at its path in `folder` as `kind`, one after the other, said in
+    /// the log.
     fn save(
         &mut self,
-        ids: Vec<u64>,
-        folder: PathBuf,
+        files: Vec<(u64, PathBuf)>,
+        folder: &Path,
         kind: FileType,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.room.busy || ids.is_empty() {
+        if self.room.busy || files.is_empty() {
             return;
         }
         self.room.busy = true;
         self.changed(window, cx);
         let shown_folder = short_path(&folder.to_string_lossy());
-        let count = ids.len();
+        let count = files.len();
         cx.spawn_in(window, async move |this, cx| {
             let mut failed = 0;
-            for (i, id) in ids.into_iter().enumerate() {
-                let folder = folder.clone();
+            for (i, (id, path)) in files.into_iter().enumerate() {
                 let Ok(Some((name, recipe, job))) = this.update(cx, |this, cx| {
                     let name = this.room.negative(id)?.name.clone();
                     let said = if count > 1 {
@@ -1710,7 +1738,7 @@ impl ConvertView {
                     let recipe = this.room.recipe_for(id);
                     let given = recipe.clone();
                     let job = this.backend.run(cx, move |backend| {
-                        Ok(backend.darkroom.save(id, &given, &folder, kind)?)
+                        Ok(backend.darkroom.save(id, &given, &path, kind)?)
                     });
                     Some((name, recipe, job))
                 }) else {
@@ -1899,12 +1927,11 @@ impl ConvertView {
     }
 
     /// Converts and sends each of `negatives` (id, file stem), in order, said in the save
-    /// log; `left_over` more found no frame. A key RollNote refuses, or RollNote out of
-    /// reach, stops the rest.
+    /// log; `left_over` more found no frame. The first that fails stops the rest.
     fn send_positives(
         &mut self,
         negatives: Vec<(u64, String)>,
-        mut left_over: usize,
+        left_over: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1919,7 +1946,10 @@ impl ConvertView {
         self.changed(window, cx);
         let count = negatives.len();
         cx.spawn_in(window, async move |this, cx| {
-            let (mut sent, mut tried) = (0, count);
+            let mut batch = Batch {
+                left_over,
+                ..Batch::default()
+            };
             for (i, (id, stem)) in negatives.iter().enumerate() {
                 let id = *id;
                 let shoot = shoot.clone();
@@ -1928,42 +1958,37 @@ impl ConvertView {
                     this.say(said, Say::Busy, cx);
                     let recipe = this.room.recipe_for(id);
                     this.backend.run(cx, move |backend| {
-                        let (positive, _) = backend.darkroom.positive(id, &recipe)?;
+                        let long_edge = rollnote::LONG_EDGE as usize;
+                        let (positive, _) =
+                            backend.darkroom.positive_for(id, &recipe, long_edge)?;
                         let jpeg = rollnote::small_jpeg_of_positive(&positive)?;
-                        Ok(backend.session.rollnote().send(&shoot, jpeg))
+                        backend
+                            .session
+                            .rollnote()
+                            .send(&shoot, jpeg)
+                            .map_err(|e| Refused::NotAvailable(e.to_string()))
                     })
                 }) else {
                     return;
                 };
-                let done = job.await;
-                // a refused key or no RollNote: the rest would fail the same way, slowly
-                let refused = matches!(done, Ok(Err(ApiError::Refused | ApiError::Unreachable(_))));
-                let line = match done {
-                    Ok(Ok(Some(on))) => {
-                        sent += 1;
-                        format!("{stem}: sent to RollNote, frame {on}")
-                    }
-                    // pictures put on the shoot's last free frames meanwhile, on the web
-                    Ok(Ok(None)) => {
-                        (tried, left_over) = (i, left_over + count - i);
-                        break;
-                    }
-                    Ok(Err(e)) => format!("{stem}: not sent to RollNote: {e}"),
-                    Err(e) => format!("{stem}: not sent to RollNote: {e}"),
-                };
+                let (line, go_on) = batch.answered(stem, count - i, job.await);
                 let _ = this.update(cx, |this, cx| {
                     this.save_log.push(line);
                     cx.notify();
                 });
-                if refused {
+                if !go_on {
                     break;
                 }
             }
             let _ = this.update_in(cx, |this, window, cx| {
                 this.room.busy = false;
-                let all = sent == count && left_over == 0;
-                let line = sent_line(sent, tried, left_over, &s.rollnote_shoot_name);
-                this.say(line, if all { Say::Info } else { Say::Error }, cx);
+                let line = batch.summary(&s.rollnote_shoot_name);
+                if batch.sent == count && batch.left_over == 0 {
+                    this.say(line, Say::Info, cx);
+                } else {
+                    this.save_log.push(line.clone());
+                    this.say(format!("{line} See All negatives, Saved."), Say::Error, cx);
+                }
                 this.changed(window, cx);
             });
         })
@@ -2319,25 +2344,82 @@ fn raw_stem(name: &str) -> String {
         .to_string()
 }
 
-/// What Send to RollNote says when done: what went to the shoot `name`, and what didn't.
-fn sent_line(sent: usize, tried: usize, left_over: usize, name: &str) -> String {
-    let mut line = format!("{sent} sent to {name}.");
-    if sent < tried {
-        line += &format!(" {} not sent: see All negatives, Saved.", tried - sent);
+/// What became of the positives sent to RollNote in one go. Each goes on the shoot's first
+/// frame without a picture, so the first that fails stops the rest: the next one would
+/// land on its frame, for good.
+#[derive(Default)]
+struct Batch {
+    sent: usize,
+    /// The one that failed, and how many were not sent for it, itself included.
+    failed: Option<(String, usize)>,
+    /// Those the shoot has no frame for.
+    left_over: usize,
+}
+
+impl Batch {
+    /// What came of `stem`, `waiting` being still to send with it: the frame it went on,
+    /// None when no frame is free. Its line in the log, and whether the next one may go.
+    fn answered(
+        &mut self,
+        stem: &str,
+        waiting: usize,
+        answer: Result<Option<u32>, SharedString>,
+    ) -> (String, bool) {
+        match answer {
+            Ok(Some(frame)) => {
+                self.sent += 1;
+                (format!("{stem}: sent to RollNote, frame {frame}"), true)
+            }
+            // pictures put on the shoot's last free frames meanwhile, on the web
+            Ok(None) => {
+                self.left_over += waiting;
+                let line = format!("{stem}: not sent to RollNote: no frame is left for it");
+                (line, false)
+            }
+            Err(e) => {
+                self.failed = Some((stem.to_string(), waiting));
+                (format!("{stem}: not sent to RollNote: {e}"), false)
+            }
+        }
     }
-    if left_over > 0 {
-        line += &format!(
-            " {left_over} not sent: every frame of {name} has a picture. Add frames in RollNote \
-             to send them."
-        );
+
+    /// What is said when done: what went to the shoot `name`, and what didn't.
+    fn summary(&self, name: &str) -> String {
+        let mut line = format!("{} sent to {name}.", self.sent);
+        match &self.failed {
+            Some((stem, 1)) => line += &format!(" 1 not sent: {stem} failed. Send it again."),
+            Some((stem, waiting)) => {
+                line += &format!(
+                    " {waiting} not sent: {stem} failed, and the ones after it would have taken \
+                     its frame. Send them again, starting from {stem}."
+                )
+            }
+            None => {}
+        }
+        if self.left_over > 0 {
+            line += &format!(
+                " {} not sent: {name} has no frame left for them. Add frames in RollNote to \
+                 send them.",
+                self.left_over
+            );
+        }
+        line
     }
-    line
+}
+
+/// The first few of a list, and how many more there are.
+fn first_few(items: &[String]) -> String {
+    const SHOWN: usize = 3;
+    let mut listed = items[..items.len().min(SHOWN)].join(", ");
+    if items.len() > SHOWN {
+        listed += &format!(" and {} more", items.len() - SHOWN);
+    }
+    listed
 }
 
 /// What Send to RollNote asks when negatives of the roll named `roll` (file stem, frame
 /// it would go on) would land on a frame of another number. None when they all match.
 fn mismatch_question(placed: &[(&str, u32)], roll: &str) -> Option<String> {
-    const SHOWN: usize = 3;
     let off: Vec<String> = placed
         .iter()
         .filter(|&&(stem, frame)| rollnote::frame_number(stem, roll) != Some(frame))
@@ -2346,13 +2428,10 @@ fn mismatch_question(placed: &[(&str, u32)], roll: &str) -> Option<String> {
     if off.is_empty() {
         return None;
     }
-    let mut listed = off[..off.len().min(SHOWN)].join(", ");
-    if off.len() > SHOWN {
-        listed += &format!(" and {} more", off.len() - SHOWN);
-    }
     Some(format!(
         "Pictures go on the shoot's frames without a picture, in order, so these would land \
-         on a frame of another number: {listed}. Send anyway?"
+         on a frame of another number: {}. Send anyway?",
+        first_few(&off)
     ))
 }
 
@@ -2651,15 +2730,55 @@ fn adjusted_of(room: &Room) -> Adjusted {
 
 #[cfg(test)]
 mod tests {
-    use super::{mismatch_question, sent_line, short_path, typed};
+    use super::{Batch, SharedString, mismatch_question, short_path, typed};
+
+    /// roll_01 and so on sent with these answers, as `send_positives` does: what became of
+    /// them, and how many were tried.
+    fn sent(left_over: usize, answers: &[Result<Option<u32>, SharedString>]) -> (Batch, usize) {
+        let mut batch = Batch {
+            left_over,
+            ..Batch::default()
+        };
+        for (i, answer) in answers.iter().enumerate() {
+            let stem = format!("roll_{:02}", i + 1);
+            let (line, go_on) = batch.answered(&stem, answers.len() - i, answer.clone());
+            assert!(line.starts_with(&stem), "{line}");
+            if !go_on {
+                return (batch, i + 1);
+            }
+        }
+        (batch, answers.len())
+    }
+
+    #[test]
+    fn a_positive_that_fails_stops_the_ones_after_it() {
+        let failed = || Err("Can't read this as a RAW file".into());
+        let (batch, tried) = sent(2, &[Ok(Some(1)), failed(), Ok(Some(2)), Ok(Some(3))]);
+        assert_eq!(tried, 2, "the third would land on the second's frame");
+        assert_eq!(
+            batch.summary("Paris"),
+            "1 sent to Paris. 3 not sent: roll_02 failed, and the ones after it would have taken \
+             its frame. Send them again, starting from roll_02. 2 not sent: Paris has no frame \
+             left for them. Add frames in RollNote to send them."
+        );
+        let (batch, _) = sent(0, &[Ok(Some(1)), failed()]);
+        assert_eq!(
+            batch.summary("Paris"),
+            "1 sent to Paris. 1 not sent: roll_02 failed. Send it again."
+        );
+    }
 
     #[test]
     fn send_to_rollnote_says_what_found_no_frame() {
-        assert_eq!(sent_line(3, 3, 0, "Paris"), "3 sent to Paris.");
+        let (batch, _) = sent(0, &[Ok(Some(1)), Ok(Some(2))]);
+        assert_eq!(batch.summary("Paris"), "2 sent to Paris.");
+        // the last free frames taken meanwhile
+        let (batch, tried) = sent(1, &[Ok(Some(1)), Ok(None), Ok(None)]);
+        assert_eq!(tried, 2);
         assert_eq!(
-            sent_line(1, 2, 4, "Paris"),
-            "1 sent to Paris. 1 not sent: see All negatives, Saved. 4 not sent: every frame of \
-             Paris has a picture. Add frames in RollNote to send them."
+            batch.summary("Paris"),
+            "1 sent to Paris. 3 not sent: Paris has no frame left for them. Add frames in \
+             RollNote to send them."
         );
     }
 

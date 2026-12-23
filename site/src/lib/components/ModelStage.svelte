@@ -28,8 +28,7 @@
 		shown = src;
 		phase = 'loading';
 		try {
-			await viewer.show(src);
-			phase = 'ready';
+			if (await viewer.show(src)) phase = 'ready';
 		} catch {
 			phase = 'fallback';
 		}
@@ -45,19 +44,25 @@
 			phase = 'fallback';
 			return;
 		}
+		let gone = false;
 		// three.js and the model load once the stage is about to be seen.
 		const start = new IntersectionObserver(
 			async ([entry]) => {
 				if (!entry.isIntersecting) return;
 				start.disconnect();
 				const { createViewer } = await import('#lib/viewer.js');
+				if (gone) return;
 				viewer = createViewer(view);
 				show(shown);
 			},
 			{ rootMargin: '200px' },
 		);
 		start.observe(stage);
-		return () => start.disconnect();
+		return () => {
+			gone = true;
+			start.disconnect();
+			viewer?.dispose();
+		};
 	});
 </script>
 

@@ -216,7 +216,9 @@ four passes:
    bright scratch, not a gap.
 
 **Empty check:** **90%** or more gap columns means no film in view (past the end of the
-strip): status `empty`.
+strip): status `empty`. Past the end of a slide film the lamp is nothing like the base, so
+once the base is known a view with no gap column, bright and even from side to side, is
+`empty` too.
 
 ---
 

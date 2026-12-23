@@ -136,7 +136,14 @@ the USB cable for a few seconds, then press **Refresh**.
 
 ### "The camera saved no JPEG"
 
-The scanner analyses each shot's JPEG. Set image quality to RAW+JPEG (or JPEG).
+Without a live view, the scanner finds the frame in each shot's JPEG. Set image quality to
+RAW+JPEG (or JPEG).
+
+### "Some files of the shot did not arrive"
+
+A shot came with fewer files than the ones before it, and so did a second try. Unplug the
+USB cable for a few seconds, then press **Refresh**. If you changed the image quality
+mid-roll, **Refresh** alone is enough.
 
 ## Calibrating
 
@@ -228,8 +235,9 @@ Read the app's log:
 - macOS: `~/Library/Logs/rollscan.log`
 - Windows: `%APPDATA%\rollscan\app.log`
 
-Most often another program already uses port 8765; `rollscan --listen-port 8766` picks
-another. Opening Rollscan twice just shows the running copy.
+Opening Rollscan twice just shows the running copy. If it opens a second window instead,
+another program already uses port 8765, and the log says so: `rollscan --listen-port 8766`
+picks another.
 
 ### The window doesn't open
 

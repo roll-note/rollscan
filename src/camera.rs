@@ -8,7 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::detect::profile_change;
-use crate::image::{jpeg_luma, load_gray, load_shot};
+use crate::image::{jpeg_luma, load_shot};
 use crate::process::{self, Runner, Starter, Talk};
 use crate::{Error, Gray, Result};
 
@@ -25,6 +25,9 @@ pub trait Camera: Send {
     fn live(&self) -> Option<Live> {
         None
     }
+    /// Switches the live view on or off, for a camera that has one. What `live` gave stays
+    /// good. Switching off waits for gphoto2 to let go of the camera.
+    fn watch(&mut self, _on: bool) {}
     /// Something the user should be told about how the camera is being used. Given once.
     fn notice(&mut self) -> Option<String> {
         None
@@ -44,6 +47,8 @@ pub enum LiveState {
     Running,
     /// Stopped for a moment: the camera is taking a picture (or starting).
     Paused,
+    /// Switched off, or switched on again and its first frame not here yet.
+    Off,
     /// Stopped for good, and why.
     Down(String),
 }
@@ -90,7 +95,11 @@ impl Live {
     }
 
     pub fn set_state(&self, state: LiveState) {
-        self.feed().state = state;
+        let mut feed = self.feed();
+        if state == LiveState::Off {
+            feed.frame = None; // nobody looks at it: its memory is given back
+        }
+        feed.state = state;
         self.0.1.notify_all();
     }
 
@@ -126,7 +135,7 @@ impl Live {
 }
 
 const QUICK: Duration = Duration::from_secs(15); // longest wait for a command that takes none
-pub const LIVEVIEW_SIZE: &str = "XGA";
+const SHOT: Duration = Duration::from_secs(120); // ...and for a shot and its download, a few seconds
 pub const ANALYSIS_WIDTH: usize = 1024; // shots are scaled to this width to find the frame in
 
 /// A new private folder for the pictures on their way from the camera.
@@ -143,7 +152,7 @@ fn make_tmp_dir() -> std::io::Result<PathBuf> {
 }
 
 /// The files `<stem>.<anything>`, sorted.
-pub(crate) fn files_of(stem: &Path) -> Vec<PathBuf> {
+fn files_of(stem: &Path) -> Vec<PathBuf> {
     let (Some(dir), Some(name)) = (stem.parent(), stem.file_name()) else {
         return Vec::new();
     };
@@ -168,6 +177,7 @@ pub(crate) fn files_of(stem: &Path) -> Vec<PathBuf> {
 pub struct Gphoto2Camera {
     run: Box<Runner>,
     tmp: PathBuf,
+    made_tmp: bool, // the folder is this camera's own, and goes with it
 }
 
 impl Gphoto2Camera {
@@ -178,45 +188,38 @@ impl Gphoto2Camera {
         // AppImage, often is), it says "Saving file as...", saves nothing, and exits 0.
         let folder = tmp.clone();
         let run = move |argv: &[&str], timeout| process::run_in(Some(&folder), argv, timeout);
-        Ok(Self::with(Box::new(run), tmp))
+        let mut camera = Self::with(Box::new(run), tmp);
+        camera.made_tmp = true;
+        Ok(camera)
     }
 
     /// With another way of running gphoto2 (tests have no camera) and a folder to work in.
     pub fn with(run: Box<Runner>, tmp: PathBuf) -> Self {
-        Gphoto2Camera { run, tmp }
+        Gphoto2Camera {
+            run,
+            tmp,
+            made_tmp: false,
+        }
     }
 
-    fn run(&self, argv: &[&str]) -> Result<process::Output> {
-        self.run_within(argv, None)
+    /// Runs gphoto2, stopped if it hangs, so that nothing waits on it for ever.
+    fn run(&self, argv: &[&str], limit: Duration) -> Result<process::Output> {
+        (self.run)(argv, Some(limit)).map_err(|e| {
+            Error::Camera(match e.kind() {
+                std::io::ErrorKind::TimedOut => format!(
+                    "the camera stopped answering ({e}): unplug its USB cable for a few \
+                     seconds, then press Refresh"
+                ),
+                _ => format!("couldn't run gphoto2: {e}"),
+            })
+        })
     }
 
-    fn run_within(&self, argv: &[&str], limit: Option<Duration>) -> Result<process::Output> {
-        (self.run)(argv, limit).map_err(|e| Error::Camera(format!("couldn't run gphoto2: {e}")))
-    }
-
-    /// A gphoto2 command that asks the camera something quick: stopped if it hangs, so
-    /// that nothing waits on it for ever. What it printed, whether it worked or not.
+    /// A gphoto2 command that asks the camera something quick. What it printed, whether it
+    /// worked or not.
     fn quick(&self, args: &[&str]) -> Result<String> {
         let argv = [&["gphoto2"], args].concat();
-        Ok(self.run_within(&argv, Some(QUICK))?.stdout)
-    }
-
-    fn gphoto2(&self, args: &[&str]) -> Result<String> {
-        let argv = [&["gphoto2"], args].concat();
-        let out = self.run(&argv)?;
-        if !out.ok() {
-            let said = if out.stderr.is_empty() {
-                &out.stdout
-            } else {
-                &out.stderr
-            };
-            return Err(Error::Camera(format!(
-                "{} failed: {}",
-                argv.join(" "),
-                said.trim()
-            )));
-        }
-        Ok(out.stdout)
+        Ok(self.run(&argv, QUICK)?.stdout)
     }
 
     /// Shoot, download (RAW + JPEG on the X-T5) and delete the shot from the camera.
@@ -233,7 +236,7 @@ impl Gphoto2Camera {
             &filename,
             "--force-overwrite",
         ];
-        let out = self.run(&argv)?;
+        let out = self.run(&argv, SHOT)?;
         let files = files_of(stem);
         if !files.is_empty() {
             return Ok(files); // downloaded: a failed delete afterwards doesn't matter
@@ -261,47 +264,11 @@ impl Gphoto2Camera {
     }
 }
 
-/// Centers from the camera's live view.
-impl Camera for Gphoto2Camera {
-    /// Largest live-view size (XGA 1024x768 on the X-T5): more pixels to find gaps with.
-    /// Only set when different: the X-T5 refuses the set (0xa002) even to the current value.
-    fn setup(&mut self) -> Result<()> {
-        let out = self.gphoto2(&["--get-config", "liveviewsize"])?;
-        let current = out
-            .lines()
-            .find_map(|line| line.strip_prefix("Current:"))
-            .map(str::trim);
-        if current != Some(LIVEVIEW_SIZE) {
-            self.gphoto2(&[
-                "--set-config-value",
-                &format!("liveviewsize={LIVEVIEW_SIZE}"),
-            ])?;
+impl Drop for Gphoto2Camera {
+    fn drop(&mut self) {
+        if self.made_tmp {
+            let _ = std::fs::remove_dir_all(&self.tmp);
         }
-        Ok(())
-    }
-
-    fn preview(&mut self) -> Result<Gray> {
-        let path = self.tmp.join("preview.jpg");
-        let written = self.tmp.join("thumb_preview.jpg"); // gphoto2 adds this prefix to previews
-        for p in [&path, &written] {
-            let _ = std::fs::remove_file(p); // never re-read an old preview
-        }
-        self.gphoto2(&[
-            "--capture-preview",
-            "--filename",
-            &path.to_string_lossy(),
-            "--force-overwrite",
-        ])?;
-        match [written, path].iter().find(|p| p.exists()) {
-            Some(saved) => load_gray(saved),
-            None => Err(Error::Camera(
-                "gphoto2 reported success but saved no preview image".into(),
-            )),
-        }
-    }
-
-    fn capture(&mut self, stem: &Path) -> Result<Vec<PathBuf>> {
-        self.shoot(stem)
     }
 }
 
@@ -316,7 +283,8 @@ pub struct Gphoto2ShotCamera {
     gphoto2: Gphoto2Camera,
     shot: Vec<PathBuf>, // files of the last shot, not kept yet
     count: u32,
-    fetched: bool, // the last shot asked for came off the camera
+    whole: usize,  // files a whole shot has: the most one has come with
+    fetched: bool, // the last shot asked for came off the camera, all of it
 }
 
 impl Gphoto2ShotCamera {
@@ -329,8 +297,41 @@ impl Gphoto2ShotCamera {
             gphoto2,
             shot: Vec::new(),
             count: 0,
+            whole: 0,
             fetched: false,
         }
+    }
+
+    /// Takes a shot, in place of the last one. One that comes with fewer files than those
+    /// before it was cut short on its way: it is taken again, once, the film being still
+    /// there, and nothing is deleted from the camera for half a shot.
+    fn take(&mut self) -> Result<()> {
+        self.fetched = false;
+        std::fs::create_dir_all(&self.gphoto2.tmp)?;
+        for _ in 0..2 {
+            self.discard();
+            self.count += 1;
+            let stem = self.gphoto2.tmp.join(format!("shot_{:04}", self.count));
+            self.shot = self.gphoto2.shoot(&stem)?;
+            if self.shot.len() >= self.whole {
+                self.whole = self.shot.len();
+                self.fetched = true;
+                return Ok(());
+            }
+        }
+        let arrived: Vec<String> = self
+            .shot
+            .iter()
+            .filter_map(|file| file.extension())
+            .map(|ext| ext.to_string_lossy().to_uppercase())
+            .collect();
+        self.discard();
+        Err(Error::Camera(format!(
+            "Some files of the shot did not arrive: twice, only {} came from the camera, where \
+             the shots before had {} files. If you changed the image quality, press Refresh.",
+            arrived.join(" and "),
+            self.whole
+        )))
     }
 
     fn discard(&mut self) {
@@ -355,17 +356,9 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::remove_file(from)
 }
 
-// Live-view size is irrelevant here (shots are analysed), so `setup` does nothing.
 impl Camera for Gphoto2ShotCamera {
     fn preview(&mut self) -> Result<Gray> {
-        self.discard();
-        self.count += 1;
-        std::fs::create_dir_all(&self.gphoto2.tmp)?;
-        self.fetched = false;
-        self.shot = self
-            .gphoto2
-            .shoot(&self.gphoto2.tmp.join(format!("shot_{:04}", self.count)))?;
-        self.fetched = true;
+        self.take()?;
         let Some(jpeg) = self
             .shot
             .iter()
@@ -380,7 +373,7 @@ impl Camera for Gphoto2ShotCamera {
 
     fn capture(&mut self, stem: &Path) -> Result<Vec<PathBuf>> {
         if self.shot.is_empty() {
-            self.preview()?;
+            self.take()?;
         }
         let mut kept = Vec::new();
         for file in std::mem::take(&mut self.shot) {
@@ -629,6 +622,7 @@ pub struct LiveCamera {
     shot: Gphoto2ShotCamera,
     start: Arc<Starter>,
     live: Live,
+    on: bool, // the live view is wanted: it comes back after a shot
     reader: Option<Reader>,
     stores: Vec<String>,
     patience: Patience,
@@ -649,6 +643,7 @@ impl LiveCamera {
             shot,
             start: Arc::from(start),
             live: Live::default(),
+            on: false,
             reader: None,
             stores: Vec::new(),
             patience: Patience::REAL,
@@ -656,19 +651,19 @@ impl LiveCamera {
         }
     }
 
-    /// Stops the live view, for the camera to do something else.
-    fn pause(&mut self) {
-        self.live.set_state(LiveState::Paused);
+    /// Stops the live view, which is `state` (paused, off) from then on.
+    fn stop(&mut self, state: LiveState) {
+        self.live.set_state(state.clone());
         if let Some(reader) = self.reader.take() {
             reader.stop.store(true, Ordering::SeqCst);
             let _ = reader.thread.join();
             // a frame that was on its way when it was told to stop said "running" again
-            self.live.set_state(LiveState::Paused);
+            self.live.set_state(state);
         }
     }
 
+    /// Starts the live view once stopped. It says it is running at its first frame.
     fn resume(&mut self) {
-        self.pause();
         let stop = Arc::new(AtomicBool::new(false));
         let (start, live, patience) = (self.start.clone(), self.live.clone(), self.patience);
         let (folder, stopped) = (self.shot.gphoto2.tmp.clone(), stop.clone());
@@ -693,21 +688,25 @@ impl LiveCamera {
         }
     }
 
-    /// Takes a picture, with the live view out of the way.
+    /// Takes a picture, with the live view out of the way, and back after if it was on.
     fn shooting<T>(
         &mut self,
         shoot: impl FnOnce(&mut Gphoto2ShotCamera) -> Result<T>,
     ) -> Result<T> {
-        self.pause();
+        if self.on {
+            self.stop(LiveState::Paused);
+        }
         self.shot.fetched = false;
         let shot = shoot(&mut self.shot);
         if self.shot.fetched {
             // Only what has arrived is deleted from the camera. A shot that arrived and
-            // then went wrong here (no JPEG in it, a disk that is full) is deleted too:
-            // left there, it would block the live view.
+            // then went wrong here (a disk that is full) is deleted too: left there, it
+            // would block the live view.
             self.clean();
         }
-        self.resume();
+        if self.on {
+            self.resume();
+        }
         shot
     }
 }
@@ -721,13 +720,14 @@ impl Camera for LiveCamera {
         self.clean(); // shots left by a run that was cut short would block the live view
         self.resume();
         if self.live.next_after(0, self.patience.first_frame).is_some() {
+            self.on = true;
             return Ok(());
         }
         let why = match self.live.state() {
             LiveState::Down(why) => why,
             _ => "the camera sends no live view".into(),
         };
-        self.pause();
+        self.stop(LiveState::Paused);
         Err(Error::Camera(why))
     }
 
@@ -743,11 +743,23 @@ impl Camera for LiveCamera {
     fn live(&self) -> Option<Live> {
         Some(self.live.clone())
     }
+
+    fn watch(&mut self, on: bool) {
+        if on == self.on {
+            return;
+        }
+        self.on = on;
+        if on {
+            self.resume();
+        } else {
+            self.stop(LiveState::Off);
+        }
+    }
 }
 
 impl Drop for LiveCamera {
     fn drop(&mut self) {
-        self.pause();
+        self.stop(LiveState::Paused);
     }
 }
 
@@ -809,6 +821,10 @@ impl Camera for TetheredCamera {
         self.camera.live()
     }
 
+    fn watch(&mut self, on: bool) {
+        self.camera.watch(on);
+    }
+
     fn notice(&mut self) -> Option<String> {
         self.notice.take()
     }
@@ -831,6 +847,19 @@ mod tests {
             assert_eq!(mode & 0o777, 0o700, "readable by this user only");
         }
         std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn the_folder_a_camera_made_goes_with_it() {
+        let camera = Gphoto2ShotCamera::new().unwrap();
+        let folder = camera.gphoto2.tmp.clone();
+        std::fs::write(folder.join("capture_preview.jpg"), b"x").unwrap();
+        drop(camera);
+        assert!(!folder.exists());
+        // a folder it was given is not its own
+        let given = tmp_dir();
+        drop(Fake::default().camera(&given));
+        assert!(given.exists());
     }
 
     /// Stands in for gphoto2: records argv, writes what gphoto2 would write.
@@ -872,14 +901,6 @@ mod tests {
                     .position(|&a| a == "--filename")
                     .map(|i| Path::new(argv[i + 1]));
                 if let (true, Some(name)) = (fake.code == 0 || fake.write_on_error, filename) {
-                    let mut name = name.to_path_buf();
-                    if argv.contains(&"--capture-preview") {
-                        // real gphoto2 adds a thumb_ prefix to previews
-                        name.set_file_name(format!(
-                            "thumb_{}",
-                            name.file_name().unwrap().to_string_lossy()
-                        ));
-                    }
                     let (w, h) = fake.size;
                     for ext in fake.outputs {
                         let path = name.to_string_lossy().replace(".%C", ext);
@@ -919,18 +940,6 @@ mod tests {
     }
 
     #[test]
-    fn preview_command_and_image() {
-        let (fake, tmp) = (Fake::default(), tmp_dir());
-        let img = fake.camera(&tmp).preview().unwrap();
-        let argv = fake.last_call();
-        assert_eq!(argv[..2], ["gphoto2", "--capture-preview"]);
-        assert!(argv.contains(&"--force-overwrite".to_string()));
-        assert_eq!((img.w, img.h), (1024, 768));
-        let mean = img.px.iter().sum::<f32>() / img.px.len() as f32;
-        assert!((mean - 200.0 / 255.0).abs() < 0.01);
-    }
-
-    #[test]
     fn capture_returns_written_files() {
         let (fake, tmp) = (
             Fake {
@@ -939,7 +948,7 @@ mod tests {
             },
             tmp_dir(),
         );
-        let files = fake.camera(&tmp).capture(&tmp.join("roll_01")).unwrap();
+        let files = fake.camera(&tmp).shoot(&tmp.join("roll_01")).unwrap();
         let argv = fake.last_call();
         assert_eq!(argv[..2], ["gphoto2", "--capture-image-and-download"]);
         let filename = &argv[argv.iter().position(|a| a == "--filename").unwrap() + 1];
@@ -952,7 +961,7 @@ mod tests {
         let (fake, tmp) = (Fake::default(), tmp_dir());
         let files = fake
             .camera(&tmp)
-            .capture(&tmp.join("Paris [2024]_01"))
+            .shoot(&tmp.join("Paris [2024]_01"))
             .unwrap();
         assert_eq!(names(&files), ["Paris [2024]_01.jpg"]);
     }
@@ -964,9 +973,11 @@ mod tests {
             stderr: "*** Error: No camera found. ***\n",
             ..Default::default()
         };
-        let err = fake.camera(&tmp_dir()).preview().unwrap_err().to_string();
+        let tmp = tmp_dir();
+        let err = fake.camera(&tmp).shoot(&tmp.join("roll_01")).unwrap_err();
+        let err = err.to_string();
         assert!(
-            err.starts_with("gphoto2 --capture-preview --filename"),
+            err.starts_with("gphoto2 --capture-image-and-download --filename"),
             "{err}"
         );
         assert!(
@@ -979,25 +990,25 @@ mod tests {
     fn gphoto2_missing_is_reported() {
         let missing: Box<Runner> = Box::new(|_, _| Err(std::io::ErrorKind::NotFound.into()));
         let err = Gphoto2Camera::with(missing, tmp_dir())
-            .preview()
+            .shoot(Path::new("roll_01"))
             .unwrap_err();
         assert!(err.to_string().starts_with("couldn't run gphoto2: "));
     }
 
     #[test]
-    fn preview_never_reads_a_stale_image() {
-        let mut cam = Fake::default().camera(&tmp_dir());
-        cam.preview().unwrap();
-        cam.run = Fake {
-            outputs: &[],
-            ..Default::default()
-        }
-        .runner(); // gphoto2 succeeds but writes nothing
-        assert!(
-            cam.preview()
-                .unwrap_err()
-                .to_string()
-                .contains("no preview")
+    fn a_shot_that_never_ends_is_given_up_on() {
+        let stalled: Box<Runner> = Box::new(|argv, limit| {
+            let limit = limit.expect("a shot has a time limit").as_secs();
+            let message = format!("{} took more than {limit} s", argv[0]);
+            Err(std::io::Error::new(std::io::ErrorKind::TimedOut, message))
+        });
+        let err = Gphoto2Camera::with(stalled, tmp_dir())
+            .shoot(Path::new("roll_01"))
+            .unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "the camera stopped answering (gphoto2 took more than 120 s): unplug its USB cable \
+             for a few seconds, then press Refresh"
         );
     }
 
@@ -1012,7 +1023,7 @@ mod tests {
             },
             tmp_dir(),
         );
-        fake.camera(&tmp).capture(&tmp.join("roll_01")).unwrap();
+        fake.camera(&tmp).shoot(&tmp.join("roll_01")).unwrap();
         assert!(!fake.last_call().contains(&"--keep".to_string()));
     }
 
@@ -1026,7 +1037,7 @@ mod tests {
             ..Default::default()
         };
         let tmp = tmp_dir();
-        let files = fake.camera(&tmp).capture(&tmp.join("roll_01")).unwrap();
+        let files = fake.camera(&tmp).shoot(&tmp.join("roll_01")).unwrap();
         assert_eq!(names(&files), ["roll_01.jpg", "roll_01.raf"]);
     }
 
@@ -1043,7 +1054,7 @@ mod tests {
             },
             tmp_dir(),
         );
-        let err = fake.camera(&tmp).capture(&tmp.join("roll_01")).unwrap_err();
+        let err = fake.camera(&tmp).shoot(&tmp.join("roll_01")).unwrap_err();
         assert!(err.to_string().contains("refused to take the picture"));
     }
 
@@ -1056,44 +1067,10 @@ mod tests {
             },
             tmp_dir(),
         );
-        let err = fake.camera(&tmp).capture(&tmp.join("roll_01")).unwrap_err();
+        let err = fake.camera(&tmp).shoot(&tmp.join("roll_01")).unwrap_err();
         assert_eq!(
             err.to_string(),
             "gphoto2 reported success but no file was saved for roll_01"
-        );
-    }
-
-    fn get_config(current: &str) -> String {
-        format!(
-            "Label: Live View Size\nReadonly: 0\nType: RADIO\nCurrent: {current}\n\
-             Choice: 0 XGA\nChoice: 1 VGA\nChoice: 2 QVGA\nEND\n"
-        )
-    }
-
-    #[test]
-    fn setup_leaves_live_view_size_alone_when_already_set() {
-        // The X-T5 refuses to set liveviewsize (0xa002) even to its current value.
-        let fake = Fake {
-            stdout: get_config("XGA"),
-            ..Default::default()
-        };
-        fake.camera(&tmp_dir()).setup().unwrap();
-        assert_eq!(
-            *fake.calls.lock().unwrap(),
-            [["gphoto2", "--get-config", "liveviewsize"]]
-        );
-    }
-
-    #[test]
-    fn setup_changes_live_view_size_when_different() {
-        let fake = Fake {
-            stdout: get_config("VGA"),
-            ..Default::default()
-        };
-        fake.camera(&tmp_dir()).setup().unwrap();
-        assert_eq!(
-            fake.last_call(),
-            ["gphoto2", "--set-config-value", "liveviewsize=XGA"]
         );
     }
 
@@ -1160,6 +1137,32 @@ mod tests {
         };
         let mut cam = Gphoto2ShotCamera::over(fake.camera(&tmp_dir().join("shots")));
         assert!(cam.preview().unwrap_err().to_string().contains("JPEG"));
+    }
+
+    #[test]
+    fn a_shot_half_arrived_is_taken_again() {
+        let tmp = tmp_dir();
+        let (mut cam, fake) = shot_camera(&tmp);
+        cam.capture(&tmp.join("roll_01")).unwrap();
+        // the next one comes without its RAW, the one after whole again
+        let half = Fake {
+            outputs: &[".jpg"],
+            ..fake.clone()
+        };
+        let (half, whole) = (half.runner(), fake.runner());
+        let cut_short = AtomicBool::new(true);
+        cam.gphoto2.run = Box::new(move |argv, limit| {
+            let run = if cut_short.swap(false, Ordering::SeqCst) {
+                &half
+            } else {
+                &whole
+            };
+            run(argv, limit)
+        });
+        let files = cam.capture(&tmp.join("roll_02")).unwrap();
+        assert_eq!(names(&files), ["roll_02.jpg", "roll_02.raf"]);
+        assert_eq!(fake.calls.lock().unwrap().len(), 3);
+        assert_eq!(files_in(&tmp.join("shots")), 0); // the half is thrown away
     }
 
     #[test]
@@ -1676,20 +1679,91 @@ mod tests {
     }
 
     #[test]
-    fn a_shot_that_arrived_and_then_went_wrong_is_still_deleted_from_the_camera() {
-        // RAW only: the shot is fetched, and then there is no JPEG to look at
-        let fake = Fake {
-            outputs: &[".raf"],
-            stdout: XT5_STORES.into(),
-            ..Default::default()
+    fn half_a_shot_twice_is_an_error_and_stays_in_the_camera() {
+        let fake = xt5();
+        let (mut camera, tmp) = live_camera(&fake, &[Answer::Frame]);
+        camera.setup().unwrap();
+        camera.capture(&tmp.join("roll_01")).unwrap();
+        fresh_frame(&camera);
+        fake.calls.lock().unwrap().clear();
+        let half = Fake {
+            outputs: &[".jpg"],
+            ..fake.clone()
         };
-        let (mut camera, _tmp) = live_camera(&fake, &[Answer::Frame]);
+        camera.shot.gphoto2.run = half.runner();
+        let err = camera.capture(&tmp.join("roll_02")).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Some files of the shot did not arrive: twice, only JPG came from the camera, where \
+             the shots before had 2 files. If you changed the image quality, press Refresh."
+        );
+        let asked = asked(&fake);
+        let shots = asked.iter().filter(|c| *c == "capture-image-and-download");
+        assert_eq!(shots.count(), 2);
+        assert!(!asked.contains(&"delete-all-files".to_string()));
+        assert!(files_of(&tmp.join("roll_02")).is_empty());
+    }
+
+    #[test]
+    fn a_shot_that_arrived_and_then_went_wrong_is_still_deleted_from_the_camera() {
+        let fake = xt5();
+        let (mut camera, tmp) = live_camera(&fake, &[Answer::Frame]);
         camera.setup().unwrap();
         fake.calls.lock().unwrap().clear();
-        let err = camera.capture(&_tmp.join("roll_01")).unwrap_err();
-        assert!(err.to_string().contains("JPEG"));
+        let nowhere = tmp.join("no such folder").join("roll_01");
+        assert!(camera.capture(&nowhere).is_err());
         fresh_frame(&camera);
         assert!(asked(&fake).contains(&"delete-all-files".to_string()));
+    }
+
+    #[test]
+    fn with_a_live_view_a_camera_set_to_raw_alone_will_do() {
+        let fake = Fake {
+            outputs: &[".raf"],
+            ..xt5()
+        };
+        let (mut camera, tmp) = live_camera(&fake, &[Answer::Frame]);
+        camera.setup().unwrap();
+        let files = camera.capture(&tmp.join("roll_01")).unwrap();
+        assert_eq!(names(&files), ["roll_01.raf"]);
+    }
+
+    #[test]
+    fn the_live_view_is_switched_off_and_on_again() {
+        let fake = xt5();
+        let (mut camera, tmp) = live_camera(&fake, &[Answer::Frame]);
+        camera.setup().unwrap();
+        let live = camera.live().unwrap();
+        fake.calls.lock().unwrap().clear();
+        camera.watch(true); // it is on already
+        assert_eq!(asked(&fake), [] as [&str; 0]);
+
+        camera.watch(false);
+        camera.watch(false);
+        assert_eq!(asked(&fake), ["exit", "stopped"]);
+        assert_eq!(live.state(), LiveState::Off);
+        assert!(live.latest().is_none());
+        // a shot meanwhile doesn't bring it back
+        camera.capture(&tmp.join("roll_01")).unwrap();
+        assert_eq!(live.state(), LiveState::Off);
+        assert!(!asked(&fake).contains(&"shell".to_string()));
+
+        let seen = live.feed().seq;
+        camera.watch(true);
+        camera.preview().unwrap(); // waits for the frames to come
+        assert_eq!(live.state(), LiveState::Running);
+        assert!(live.latest().unwrap().seq > seen, "numbers go on");
+    }
+
+    #[test]
+    fn a_live_view_switched_on_is_off_until_its_first_frame() {
+        let fake = xt5();
+        let (mut camera, _tmp) = live_camera(&fake, &[Answer::Silence]);
+        camera.patience.no_frame = Duration::from_secs(60); // it never gives up here
+        camera.live.set_state(LiveState::Off);
+        camera.watch(true);
+        assert!(camera.live.next_after(0, SOON).is_none());
+        assert_eq!(camera.live.state(), LiveState::Off);
     }
 
     #[test]
@@ -1699,7 +1773,7 @@ mod tests {
         camera.setup().unwrap();
         for _ in 0..20 {
             fresh_frame(&camera);
-            camera.pause();
+            camera.stop(LiveState::Paused);
             assert_eq!(camera.live.state(), LiveState::Paused);
             camera.resume();
         }

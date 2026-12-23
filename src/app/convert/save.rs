@@ -13,10 +13,10 @@ use gpui_kit::*;
 use serde_json::json;
 
 use super::room::plural;
-use super::{ConvertView, short_path};
+use super::{ConvertView, file_name, first_few, short_path};
 use crate::app::tips::Tip as _;
 use crate::app::{alert, prefs};
-use crate::darkroom::positive_path;
+use crate::darkroom::positive_paths;
 use crate::negative::FileType;
 
 const JPEG_QUALITY: u8 = 90;
@@ -29,6 +29,15 @@ pub struct SaveDialog {
     names: Vec<String>,
     folder: PathBuf,
     kind: FileType,
+    /// Where each goes, in the order of `ids`; the names of those numbered because
+    /// another RAW file has the same name.
+    paths: Vec<PathBuf>,
+    numbered: Vec<String>,
+    /// How many of `paths` are there already: None until counted, or when the folder
+    /// can't be looked into.
+    replaced: Option<usize>,
+    /// The count under way: a new one drops it, and its answer with it.
+    counting: Task<()>,
     /// JPEG's, kept while a TIFF is picked.
     quality: u8,
     quality_bar: Entity<SliderState>,
@@ -36,6 +45,35 @@ pub struct SaveDialog {
 }
 
 impl SaveDialog {
+    /// Names the files for the folder and the type picked, and counts those already there.
+    /// Off the window's thread: a folder on a network can take seconds to answer.
+    fn name_files(&mut self, cx: &mut Context<Self>) {
+        let names: Vec<&str> = self.names.iter().map(String::as_str).collect();
+        self.paths = positive_paths(&self.folder, &names, self.kind);
+        self.numbered = names
+            .iter()
+            .zip(&self.paths)
+            .filter(|(name, path)| positive_paths(&self.folder, &[**name], self.kind)[0] != **path)
+            .map(|(_, path)| file_name(path))
+            .collect();
+        self.replaced = None;
+        let paths = self.paths.clone();
+        let count = cx.background_spawn(async move {
+            let there: std::io::Result<Vec<bool>> = paths.iter().map(|p| p.try_exists()).collect();
+            there
+                .ok()
+                .map(|there| there.into_iter().filter(|&there| there).count())
+        });
+        self.counting = cx.spawn(async move |this, cx| {
+            let replaced = count.await;
+            let _ = this.update(cx, |this, cx| {
+                this.replaced = replaced;
+                cx.notify();
+            });
+        });
+        cx.notify();
+    }
+
     /// Picks another folder, the system's dialog starting nowhere in particular.
     fn pick_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
@@ -58,7 +96,7 @@ impl SaveDialog {
             if let Some(folder) = folder {
                 let _ = this.update(cx, |this, cx| {
                     this.folder = folder;
-                    cx.notify();
+                    this.name_files(cx);
                 });
             }
         })
@@ -69,9 +107,9 @@ impl SaveDialog {
         prefs::set("save-folder", json!(self.folder));
         prefs::set("save-type", json!(type_key(self.kind)));
         prefs::set("jpeg-quality", json!(self.quality));
-        let (ids, folder, kind) = (self.ids.clone(), self.folder.clone(), self.kind);
+        let files = self.ids.iter().copied().zip(self.paths.clone()).collect();
         let _ = self.convert.update(cx, |convert, cx| {
-            convert.save(ids, folder, kind, window, cx)
+            convert.save(files, &self.folder, self.kind, window, cx)
         });
         window.close_dialog(cx);
     }
@@ -98,8 +136,12 @@ fn remembered() -> (FileType, u8) {
     (kind, quality)
 }
 
-/// What is said of the files already there under the names about to be used.
-fn replaced_line(count: usize, replaced: usize) -> Option<String> {
+/// What is said of the files already there under the names about to be used; `replaced` is
+/// None when it isn't known how many there are.
+fn replaced_line(count: usize, replaced: Option<usize>) -> Option<String> {
+    let Some(replaced) = replaced else {
+        return Some("Any file already there under these names will be replaced.".into());
+    };
     match replaced {
         0 => None,
         1 if count == 1 => {
@@ -144,24 +186,12 @@ impl Render for SaveDialog {
                         FileType::Jpeg(_) => FileType::Jpeg(this.quality),
                         other => other,
                     };
-                    cx.notify();
+                    this.name_files(cx);
                 }))
         };
         let folder = self.folder.to_string_lossy().into_owned();
-        let replaced = self
-            .names
-            .iter()
-            .filter(|name| positive_path(&self.folder, name, kind).exists())
-            .count();
-        let example = self
-            .names
-            .first()
-            .and_then(|name| {
-                positive_path(&self.folder, name, kind)
-                    .file_name()
-                    .map(|f| f.to_string_lossy().into_owned())
-            })
-            .unwrap_or_default();
+        let replaced = self.replaced;
+        let example = self.paths.first().map(|p| file_name(p)).unwrap_or_default();
         let n = self.ids.len();
         v_flex()
             .gap_3()
@@ -241,10 +271,25 @@ impl Render for SaveDialog {
                                 ),
                             )),
                     )
+                    .when(!self.numbered.is_empty(), |notes| {
+                        notes.child(div().text_color(theme.muted_foreground).child(
+                            SelectableText::new(
+                                "save-numbered",
+                                format!(
+                                    "Some RAW files have the same name, so these are numbered: {}",
+                                    first_few(&self.numbered)
+                                ),
+                            ),
+                        ))
+                    })
                     .when_some(replaced_line(self.names.len(), replaced), |notes, line| {
                         notes.child(
                             div()
-                                .text_color(theme.warning)
+                                .text_color(if replaced.is_some() {
+                                    theme.warning
+                                } else {
+                                    theme.muted_foreground
+                                })
                                 .child(SelectableText::new("save-replaced", line)),
                         )
                     }),
@@ -281,11 +326,11 @@ impl ConvertView {
         if self.room.busy || ids.is_empty() {
             return;
         }
-        let names: Vec<String> = ids
+        let (ids, names): (Vec<u64>, Vec<String>) = ids
             .iter()
             .filter_map(|id| self.room.negative(*id))
-            .map(|n| n.name.clone())
-            .collect();
+            .map(|n| (n.id, n.name.clone()))
+            .unzip();
         let title: SharedString = match names.as_slice() {
             [name] => format!("Save the positive of {name}"),
             _ => format!("Save {}", plural(names.len(), "positive")),
@@ -316,16 +361,22 @@ impl ConvertView {
                     }
                     cx.notify();
                 });
-            SaveDialog {
+            let mut dialog = SaveDialog {
                 convert,
                 ids,
                 names,
                 folder,
                 kind,
+                paths: Vec::new(),
+                numbered: Vec::new(),
+                replaced: None,
+                counting: Task::ready(()),
                 quality,
                 quality_bar,
                 _quality_moved,
-            }
+            };
+            dialog.name_files(cx);
+            dialog
         });
         window.open_dialog(cx, move |d, _, _| {
             d.title(title.clone()).w(px(520.)).child(dialog.clone())
@@ -339,14 +390,17 @@ mod tests {
 
     #[test]
     fn files_about_to_be_replaced_are_counted_against_those_saved() {
-        assert_eq!(replaced_line(3, 0), None);
-        assert!(
-            replaced_line(1, 1)
-                .unwrap()
-                .starts_with("A file of that name")
-        );
-        assert!(replaced_line(3, 1).unwrap().starts_with("One of these"));
-        assert!(replaced_line(3, 3).unwrap().starts_with("All 3 files"));
-        assert!(replaced_line(3, 2).unwrap().starts_with("2 of these"));
+        assert_eq!(replaced_line(3, Some(0)), None);
+        let said = |count, replaced| replaced_line(count, Some(replaced)).unwrap();
+        assert!(said(1, 1).starts_with("A file of that name"));
+        assert!(said(3, 1).starts_with("One of these"));
+        assert!(said(3, 3).starts_with("All 3 files"));
+        assert!(said(3, 2).starts_with("2 of these"));
+    }
+
+    #[test]
+    fn files_not_counted_yet_are_not_said_to_be_safe() {
+        let said = replaced_line(3, None).unwrap();
+        assert!(said.contains("will be replaced"), "{said}");
     }
 }

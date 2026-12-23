@@ -152,9 +152,7 @@ pub fn run(port: u16, log_path: Option<&Path>, make_session: fn() -> Arc<Session
     }
     let log = Arc::new(Log::to(log_path));
     log.catch_panics();
-    let Some(listener) = instance::listen(port, &log) else {
-        return 1;
-    };
+    let listener = instance::listen(port, &log);
     log.write("INFO", "rollscan app started");
     let backend = Backend {
         session: make_session(),

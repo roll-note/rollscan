@@ -13,17 +13,16 @@ against the film by a printed leaf spring.
 Before every move an SG90 servo lifts the pressure frame; after it, the frame is lowered
 and vibrations get half a second to settle. The film is never dragged under pressure.
 
-The Arduino speaks a tiny serial protocol (9600 baud), answering each command with `OK`:
+The Arduino speaks a tiny serial protocol (9600 baud):
 
-| Command | Effect |
+| Message | Meaning |
 |---|---|
-| `M<steps>` | Lift, move that many steps (negative = backwards), lower |
-| `F<steps>` | Set how far the FRAME button advances |
-| `+` / `-` | Nudge the film about 0.5 mm |
+| `M<steps>`, sent to it | Lift, move that many steps (negative = backwards), lower, then answer `OK` |
+| `CLICK`, sent by it | The FRAME button was pressed: it advances one 35mm frame by itself |
 
 To try it by hand, close the app and open a serial monitor at 9600 baud
 (`arduino-cli monitor -p /dev/ttyACM0 -c baudrate=9600`, or the Arduino IDE's). Wait two
-seconds (opening the port restarts the Arduino), then type `+` and Enter: the frame lifts,
+seconds (opening the port restarts the Arduino), then type `M20` and Enter: the frame lifts,
 the film moves about 0.5 mm, the frame drops, and the Arduino answers `OK`. `M1630`
 advances one 35mm frame. Close the monitor afterwards: the app needs the port.
 

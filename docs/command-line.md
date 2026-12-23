@@ -38,7 +38,7 @@ They go **before** the command: `rollscan --polarity positive scan …`.
 | `--polarity positive` | For slides. The default is `negative` |
 | `--reverse-motor` | For film fed in from the sprocket's side: every move turns the motor the other way, as **Turn the motor the other way** does in the app |
 | `--backlash …` | The gear play to take up on turning round, in motor steps. Default: the calibration's, or 30 |
-| `--listen-port …` | The local port the app listens on, so that opening it twice shows the one already open. Default 8765; change it when another program uses that port |
+| `--listen-port …` | The local port the app listens on, so that opening it twice shows the one already open. Default 8765. When another program uses that port, the app opens all the same, and opening it twice gives two windows: pick another port |
 
 ## Calibrate
 

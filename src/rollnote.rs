@@ -244,6 +244,23 @@ impl std::fmt::Display for ApiError {
     }
 }
 
+/// What is said when `base` answers `path` with a redirect to `location`. It isn't followed:
+/// the key would go to whatever server it names, and an upload would become a reading.
+fn redirected(base: &str, path: &str, location: Option<&str>) -> ApiError {
+    let to = location
+        .filter(|to| to.starts_with("https://") || to.starts_with("http://"))
+        .map(|to| to.strip_suffix(path).unwrap_or(to));
+    ApiError::Said(match to {
+        Some(to) => format!(
+            "The server {base} redirects to {to}: type that address as the server, then the key"
+        ),
+        None => format!(
+            "The server {base} redirects to another address: type that one as the server (it may \
+             only need https://), then the key"
+        ),
+    })
+}
+
 /// What an error answer says: its `message`, a text or a list of them.
 fn message(body: &Value, status: u16) -> String {
     match &body["message"] {
@@ -298,6 +315,7 @@ impl RollNote {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
             .http_status_as_error(false)
+            .max_redirects(0) // the answer comes back as it is: see `redirected`
             .user_agent(concat!("rollscan/", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
@@ -479,6 +497,11 @@ impl RollNote {
                 attempt += 1;
                 continue;
             }
+            if answer.status().is_redirection() {
+                let location = answer.headers().get("location");
+                let location = location.and_then(|v| v.to_str().ok());
+                return Err(redirected(base, path, location));
+            }
             let json: Value = answer.body_mut().read_json().unwrap_or(Value::Null);
             return match status {
                 200..=299 => Ok(json),
@@ -505,7 +528,7 @@ impl RollNote {
 }
 
 /// The long edge of a picture sent to RollNote: what it keeps of one anyway.
-const LONG_EDGE: u32 = 1600;
+pub const LONG_EDGE: u32 = 1600;
 
 /// The camera's JPEG, shrunk for RollNote.
 pub fn small_jpeg_of_jpeg(bytes: &[u8]) -> Result<Vec<u8>> {
@@ -810,6 +833,46 @@ mod tests {
             assert_eq!(load_key(&dir), None);
             assert_eq!(rollnote.key_shown(), None);
         }
+    }
+
+    #[test]
+    fn a_redirect_is_said_and_the_key_goes_nowhere_else() {
+        let (other, seen_there) = fake_api(vec![(200, "", json!([]))]);
+        let location: &'static str = format!("Location: {other}/shoot?all=true").leak();
+        let (base, seen) = fake_api(vec![(301, location, Value::Null)]);
+        let dir = tmp_dir();
+        let rollnote = RollNote::new(dir.clone(), base.clone());
+        match rollnote.set_key("", "rn_abc123") {
+            Err(ApiError::Said(said)) => assert!(
+                said.contains(&format!("{base} redirects to {other}: type")),
+                "{said}"
+            ),
+            answer => panic!("{answer:?}"),
+        }
+        assert_eq!(lines(&seen), ["GET /shoot?all=true"]);
+        assert!(lines(&seen_there).is_empty());
+        assert_eq!(load_key(&dir), None);
+    }
+
+    #[test]
+    fn a_picture_not_sent_and_the_ones_after_it_sent_again_go_to_their_frames() {
+        let (base, seen) = fake_api(vec![
+            (200, "", frames_json(3, &[])),
+            (200, "", json!({})),
+            (400, "", json!({ "message": "No." })),
+            (200, "", frames_json(3, &[1])),
+            (200, "", json!({})),
+            (200, "", json!({})),
+        ]);
+        let rollnote = with_key(base);
+        rollnote.read_frames("s").unwrap();
+        assert_eq!(rollnote.send("s", b"1".to_vec()).unwrap(), Some(1));
+        assert!(rollnote.send("s", b"2".to_vec()).is_err());
+        // Send pressed again
+        rollnote.read_frames("s").unwrap();
+        assert_eq!(rollnote.send("s", b"2".to_vec()).unwrap(), Some(2));
+        assert_eq!(rollnote.send("s", b"3".to_vec()).unwrap(), Some(3));
+        assert_eq!(lines(&seen).len(), 6);
     }
 
     #[test]

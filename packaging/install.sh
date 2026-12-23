@@ -34,13 +34,30 @@ as_root() {
 
 download() { curl -fsSL --retry 3 -o "$2" "$1"; }
 
-# The newest release that has the file this system needs: releases come newest first,
-# without pre-releases (the download page offers the same), and one can have no files at all.
+# One page of the releases, newest first, without pre-releases (the download page offers
+# the same).
+fetch_releases() {
+    download "$API/releases?limit=20&page=$1&pre-release=false" "$work/releases.json" \
+        || fail "could not reach Forgejo to find the latest release."
+}
+
+# The newest release that has the file this system needs. Many releases have no files at
+# all: look further back, page by page, until an empty page. Prints nothing if none has it.
 latest_url() {
-    grep -o '"browser_download_url":"[^"]*"' "$work/releases.json" \
-        | sed 's/^"browser_download_url":"//; s/"$//' \
-        | grep -E "$1" \
-        | head -n 1
+    page=1
+    while :; do
+        fetch_releases "$page"
+        found=$(grep -o '"browser_download_url":"[^"]*"' "$work/releases.json" \
+            | sed 's/^"browser_download_url":"//; s/"$//' \
+            | grep -E "$1" \
+            | head -n 1)
+        if [ -n "$found" ]; then
+            say "$found"
+            return
+        fi
+        grep -q '"tag_name":' "$work/releases.json" || return 0
+        page=$((page + 1))
+    done
 }
 
 install_deb() {
@@ -108,11 +125,12 @@ install_appimage() {
     mkdir -p "$bin" "$apps" "$icons"
 
     say "Downloading ${url##*/} to $bin/rollscan"
+    # Both downloads first: one that fails leaves the installed app as it was.
     download "$url" "$work/rollscan"
+    download "$REPO_URL/raw/tag/$tag/icons/128x128.png" "$work/rollscan.png"
     chmod 755 "$work/rollscan"
     mv -f "$work/rollscan" "$bin/rollscan"
-
-    download "$REPO_URL/raw/tag/$tag/icons/128x128.png" "$icons/rollscan.png"
+    mv -f "$work/rollscan.png" "$icons/rollscan.png"
     cat >"$apps/rollscan.desktop" <<EOF
 [Desktop Entry]
 Type=Application
@@ -194,6 +212,7 @@ install_macos() {
         fail "Rollscan is open: quit it, then run this command again."
     fi
 
+    fetch_releases 1
     tag=$(grep -o '"tag_name":"[^"]*"' "$work/releases.json" \
         | sed 's/^"tag_name":"//; s/"$//' \
         | head -n 1)
@@ -246,8 +265,6 @@ main() {
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     trap 'exit 130' INT TERM
-    curl -fsSL --retry 3 -o "$work/releases.json" "$API/releases?limit=20&pre-release=false" \
-        || fail "could not reach Forgejo to find the latest release."
 
     if [ "$(uname -s)" = Darwin ]; then
         install_macos

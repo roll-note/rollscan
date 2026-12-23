@@ -24,8 +24,7 @@
 		picked = p;
 		phase = 'loading';
 		try {
-			await (await load()).show(p.stl, p.colour);
-			phase = 'ready';
+			if (await (await load()).show(p.stl, p.colour)) phase = 'ready';
 		} catch {
 			phase = 'error';
 		}
@@ -54,7 +53,14 @@
 			{ rootMargin: '200px' },
 		);
 		start.observe(box);
-		return () => start.disconnect();
+		return () => {
+			start.disconnect();
+			// a viewer that never loaded has nothing to free
+			viewer?.then(
+				(v) => v.dispose(),
+				() => {},
+			);
+		};
 	});
 </script>
 

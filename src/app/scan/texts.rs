@@ -613,6 +613,7 @@ pub fn live_text(found: &Found) -> String {
 pub fn live_note(state: &str, reason: Option<&str>) -> Option<String> {
     match state {
         "paused" => Some("Taking a picture…".into()),
+        "off" => Some("Starting the live view…".into()),
         "down" => Some(format!(
             "The live view stopped{}. Check the camera, then press Refresh.",
             reason.map(|r| format!(" ({r})")).unwrap_or_default()
@@ -675,6 +676,7 @@ mod tests {
             "live": true,
             "waiting": null,
             "measured_base": null,
+            "last_event_id": 0,
         });
         for (key, value) in changes.as_object().unwrap() {
             if let (Some(inner), Value::Object(changes)) = (snap[key].as_object_mut(), value) {
@@ -1017,6 +1019,10 @@ mod tests {
         // paused while a picture is taken: told over the picture
         assert!(live_note("paused", None).is_some());
         assert_eq!(live_note("running", None), None);
+        assert_eq!(
+            live_note("off", None).as_deref(),
+            Some("Starting the live view…")
+        );
         assert_eq!(
             live_note("down", Some("unplugged")).unwrap(),
             "The live view stopped (unplugged). Check the camera, then press Refresh."

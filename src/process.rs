@@ -72,6 +72,9 @@ fn outside(folders: OsString, appdir: &Path) -> OsString {
 /// An AppImage runs with its own folders of programs and libraries in front of the
 /// system's. That is for the app alone: gphoto2 or the file manager must not load them.
 ///
+/// gphoto2 is asked to speak English whatever the user's language: the app reads what it
+/// says.
+///
 /// On Windows the commands are console programs: without CREATE_NO_WINDOW, each one
 /// would flash a console window over the app.
 pub fn command(program: &str) -> Command {
@@ -96,6 +99,9 @@ pub fn command(program: &str) -> Command {
         command
             .env("CAMLIBS", tools.join("camlibs"))
             .env("IOLIBS", tools.join("iolibs"));
+    }
+    if program == "gphoto2" {
+        command.env("LC_ALL", "C").env_remove("LANGUAGE");
     }
     #[cfg(windows)]
     {
@@ -401,6 +407,20 @@ mod tests {
             library_path(Some("/usr/lib".into())),
             Some("/usr/lib".into())
         );
+    }
+
+    #[test]
+    fn gphoto2_alone_is_asked_to_speak_english() {
+        let set = |program: &str, name: &str| {
+            command(program)
+                .get_envs()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.map(|v| v.to_os_string()))
+        };
+        assert_eq!(set("gphoto2", "LC_ALL"), Some(Some("C".into())));
+        assert_eq!(set("gphoto2", "LANGUAGE"), Some(None)); // removed
+        assert_eq!(set("xdg-open", "LC_ALL"), None); // left as it is
+        assert_eq!(set("xdg-open", "LANGUAGE"), None);
     }
 
     #[test]

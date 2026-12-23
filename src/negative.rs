@@ -34,6 +34,7 @@ use rayon::prelude::*;
 
 use serde::Deserialize;
 
+use crate::files::write_whole;
 use crate::{Error, Result};
 
 /// How much brighter the positive is than the bare reciprocal of the light.
@@ -514,12 +515,13 @@ impl Adjust {
         moved
     }
 
-    /// A stretched colour once adjusted, the adjustments already held: warmth and tint,
-    /// then saturation, contrast, brightness and exposure. Warmth, tint, contrast and
-    /// brightness are powers between the picture's black and white (the two targets),
-    /// which stay put; exposure moves everything. Not held between 0 and 1.
-    pub fn apply(&self, w: [f32; 3]) -> [f32; 3] {
-        if !self.black_and_white
+    /// What turns a stretched colour into the adjusted one, the adjustments already held:
+    /// warmth and tint, then saturation, contrast, brightness and exposure. Warmth, tint,
+    /// contrast and brightness are powers between the picture's black and white (the two
+    /// targets), which stay put; exposure moves everything. Not held between 0 and 1. The
+    /// powers are worked out here once, for every pixel of a picture.
+    pub fn applied(&self) -> impl Fn([f32; 3]) -> [f32; 3] + Sync {
+        let unchanged = !self.black_and_white
             && [
                 self.warmth,
                 self.tint,
@@ -529,10 +531,7 @@ impl Adjust {
                 self.exposure,
             ]
             .iter()
-            .all(|&v| v == 0.0)
-        {
-            return w;
-        }
+            .all(|&v| v == 0.0);
         // Counted between the two targets as 0 and 1: raised to a power, the two ends stay
         // and the middle moves. What was clipped past them is left as it is.
         let span = TARGET.1 - TARGET.0;
@@ -543,30 +542,32 @@ impl Adjust {
                 u
             }
         };
-        let colour = shift(self.warmth, self.tint);
-        let mut u: [f32; 3] = std::array::from_fn(|c| {
-            bend(
-                (w[c] - TARGET.0) / span,
-                2f32.powf(-COLOUR_REACH * colour[c]),
-            )
-        });
+        let colour = shift(self.warmth, self.tint).map(|more| 2f32.powf(-COLOUR_REACH * more));
         let saturation = if self.black_and_white {
             -1.0
         } else {
             self.saturation
         };
-        if saturation != 0.0 {
-            let grey = 0.299 * u[0] + 0.587 * u[1] + 0.114 * u[2];
-            u = u.map(|v| grey + (1.0 + saturation) * (v - grey));
-        }
-        if self.contrast != 0.0 {
-            let (at, slope) = (pivot(), 2f32.powf(CONTRAST_REACH * self.contrast));
-            u = u.map(|v| s_curve(v, at, slope));
-        }
+        let contrast =
+            (self.contrast != 0.0).then(|| (pivot(), 2f32.powf(CONTRAST_REACH * self.contrast)));
         let brightness = 2f32.powf(-self.brightness);
         // more light by a gain: on the encoded value, the gain on light to the 1/1.8
         let gain = 2f32.powf(EXPOSURE_STOPS * self.exposure / DECODE);
-        u.map(|v| (TARGET.0 + bend(v, brightness) * span) * gain)
+        move |w: [f32; 3]| {
+            if unchanged {
+                return w;
+            }
+            let mut u: [f32; 3] =
+                std::array::from_fn(|c| bend((w[c] - TARGET.0) / span, colour[c]));
+            if saturation != 0.0 {
+                let grey = 0.299 * u[0] + 0.587 * u[1] + 0.114 * u[2];
+                u = u.map(|v| grey + (1.0 + saturation) * (v - grey));
+            }
+            if let Some((at, slope)) = contrast {
+                u = u.map(|v| s_curve(v, at, slope));
+            }
+            u.map(|v| (TARGET.0 + bend(v, brightness) * span) * gain)
+        }
     }
 
     /// What each channel's value, 0..1 in 65536 steps, is written as: through its curves,
@@ -719,6 +720,15 @@ pub fn guess_base(img: &Linear) -> Result<[f32; 3]> {
     usable_base(base)
 }
 
+/// The film's base a conversion with these options uses.
+pub fn film_base(img: &Linear, options: &Options) -> Result<[f32; 3]> {
+    match (options.base, options.base_area) {
+        (Some(base), _) => usable_base(base),
+        (None, Some(area)) => measure_base(img, area),
+        (None, None) => guess_base(img),
+    }
+}
+
 fn usable_base(base: [f32; 3]) -> Result<[f32; 3]> {
     if base.iter().all(|&b| b.is_finite() && b > 0.0) {
         Ok(base)
@@ -813,8 +823,12 @@ pub fn layers_from_greys(img: &Linear, base: [f32; 3], greys: &[Area]) -> Result
     ])
 }
 
-/// What the frame holds, measured once: its levels, its layers and what is doubtful.
-struct Measured {
+/// What a conversion measures on a negative before anything is adjusted: its base, and
+/// what its frame holds. Black and white points given by hand and the adjustments change
+/// nothing here, so it serves again as long as only they move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Measured {
+    base: [f32; 3],
     levels: Levels,
     layers: [f32; 3],
     /// The share of the frame that is film holder.
@@ -823,14 +837,17 @@ struct Measured {
     clipped: [f64; 3],
 }
 
-fn measure(
-    img: &Linear,
-    base: [f32; 3],
-    frame: Area,
-    (clip_shadows, clip_highlights): (f32, f32),
-    shrink: usize,
-    layers: Option<[f32; 3]>,
-) -> Result<Measured> {
+/// Measures the base when it is not given, then the encoded values each channel of the
+/// frame is stretched between, on the frame shrunk `shrink` times, the film holder left
+/// out altogether. The black points leave `clip_shadows` percent of it out below. The
+/// white points are widened from the sure highlights alike, until one of them leaves
+/// `clip_highlights` percent out above (`widened_highlights`). Specks of dust (opaque, so
+/// white in the positive) and scratches fall in what is left out, as long as they cover
+/// less than that. The layers' contrasts are measured there too when not given.
+pub fn measure(img: &Linear, options: &Options) -> Result<Measured> {
+    let base = film_base(img, options)?;
+    let frame = options.frame.unwrap_or_else(|| img.middle());
+    let (clip_shadows, clip_highlights) = (options.clip_shadows, options.clip_highlights);
     img.check(frame, "frame")?;
     for clip in [clip_shadows, clip_highlights] {
         if !(0.0..50.0).contains(&clip) {
@@ -841,7 +858,7 @@ fn measure(
     }
     let (x0, x1, y0, y1) = frame;
     // a frame too small to shrink that much is shrunk as much as it can be
-    let k = shrink.clamp(1, (x1 - x0).min(y1 - y0));
+    let k = options.shrink.clamp(1, (x1 - x0).min(y1 - y0));
     // The blocks averaged are those of the whole picture shrunk, not ones that start at
     // the frame's corner: a copy shrunk beforehand then gets the same levels. A frame
     // with no whole block inside is measured from its own corner.
@@ -881,7 +898,8 @@ fn measure(
             "No light comes through the frame: there is no film to convert there.".into(),
         ));
     }
-    let layers = layers
+    let layers = options
+        .layers
         .map(|l| l.map(held_layer))
         .unwrap_or_else(|| layers_of(&film_px, base));
     let film = Film::new(base, layers);
@@ -939,31 +957,12 @@ fn measure(
     };
     let share = |n: u64, of: u64| n as f64 / of as f64;
     Ok(Measured {
+        base,
         levels,
         layers,
         holder: share(blocks.len() as u64 - film_n, blocks.len() as u64),
         clipped: clipped.map(|n| share(n, film_n)),
     })
-}
-
-/// The encoded values each channel of the frame is stretched between, measured on the
-/// frame shrunk `shrink` times, the film holder left out altogether. The black points
-/// leave `clip_shadows` percent of it out below. The white points are widened from the
-/// sure highlights alike, until one of them leaves `clip_highlights` percent out above
-/// (`widened_highlights`). Specks of dust (opaque, so white in the positive) and
-/// scratches fall in what is left out, as long as they cover less than that. The layers'
-/// contrasts are measured there too when not given.
-pub fn auto_levels(
-    img: &Linear,
-    base: [f32; 3],
-    frame: Area,
-    clip_shadows: f32,
-    clip_highlights: f32,
-    shrink: usize,
-    layers: Option<[f32; 3]>,
-) -> Result<Levels> {
-    let clips = (clip_shadows, clip_highlights);
-    Ok(measure(img, base, frame, clips, shrink, layers)?.levels)
 }
 
 /// The sRGB curve: linear light, 0..1, to the value written in a file.
@@ -1114,14 +1113,14 @@ impl Positive {
             .map_err(|e| Error::Invalid(format!("couldn't make the JPEG: {e}")))
     }
 
+    /// Written whole or not at all: a positive saved there before stays until this one is
+    /// complete.
     pub fn save(&self, path: &Path, kind: FileType) -> Result<()> {
-        let mut file = std::io::BufWriter::new(std::fs::File::create(path)?);
-        match kind {
-            FileType::Tiff16 => self.write_tiff(&mut file, 16)?,
-            FileType::Tiff8 => self.write_tiff(&mut file, 8)?,
-            FileType::Jpeg(quality) => self.write_jpeg(&mut file, quality)?,
-        }
-        Ok(file.flush()?)
+        write_whole(path, |file| match kind {
+            FileType::Tiff16 => Ok(self.write_tiff(file, 16)?),
+            FileType::Tiff8 => Ok(self.write_tiff(file, 8)?),
+            FileType::Jpeg(quality) => self.write_jpeg(file, quality),
+        })
     }
 
     /// The part of the picture inside `area` (all of it for `None`), turned `quarters`
@@ -1177,29 +1176,16 @@ struct Prepared {
     report: Report,
 }
 
-fn prepare(img: &Linear, options: &Options) -> Result<Prepared> {
+fn prepare(measured: &Measured, options: &Options) -> Result<Prepared> {
     let mut warnings = Vec::new();
-    let base = match (options.base, options.base_area) {
-        (Some(base), _) => usable_base(base)?,
-        (None, Some(area)) => measure_base(img, area)?,
-        (None, None) => {
-            warnings.push(
-                "The film's base was not pointed at: the clearest film in the picture was \
-                 taken for it. Give the area of a gap between frames for a sure result."
-                    .into(),
-            );
-            guess_base(img)?
-        }
-    };
-    let frame = options.frame.unwrap_or_else(|| img.middle());
-    let measured = measure(
-        img,
-        base,
-        frame,
-        (options.clip_shadows, options.clip_highlights),
-        options.shrink,
-        options.layers,
-    )?;
+    if options.base.is_none() && options.base_area.is_none() {
+        warnings.push(
+            "The film's base was not pointed at: the clearest film in the picture was \
+             taken for it. Give the area of a gap between frames for a sure result."
+                .into(),
+        );
+    }
+    let base = measured.base;
     let mut levels = measured.levels;
     let names = ["red", "green", "blue"];
 
@@ -1283,17 +1269,17 @@ fn prepare(img: &Linear, options: &Options) -> Result<Prepared> {
     })
 }
 
-/// The film a conversion would use: its base and its layers, measured as `convert`
-/// measures them when not given.
-pub fn film(img: &Linear, options: &Options) -> Result<Film> {
-    Ok(prepare(img, options)?.film)
-}
-
 /// The warmth and the tint that make an area of the negative come out grey, with
 /// everything else as asked: what the grey picker sets. Warmth and tint come first among
-/// the adjustments, and the others keep a grey grey. Held between -1 and 1.
-pub fn neutral(img: &Linear, options: &Options, area: Area) -> Result<(f32, f32)> {
-    let Prepared { film, used, .. } = prepare(img, options)?;
+/// the adjustments, and the others keep a grey grey. Held between -1 and 1. `measured` is
+/// what `measure` gives with the same options.
+pub fn neutral(
+    img: &Linear,
+    measured: &Measured,
+    options: &Options,
+    area: Area,
+) -> Result<(f32, f32)> {
+    let Prepared { film, used, .. } = prepare(measured, options)?;
     let e = film.encoded(median_of(img, area, "grey")?);
     let u: [f32; 3] = std::array::from_fn(|c| {
         (stretch(e[c], used.lo[c], used.hi[c]) - TARGET.0) / (TARGET.1 - TARGET.0)
@@ -1318,8 +1304,14 @@ pub fn neutral(img: &Linear, options: &Options, area: Area) -> Result<(f32, f32)
 /// The colour of an area of the negative, as the sensor read it, to be its black point
 /// (`white` false) or its white point: what the level pickers set, channel by channel.
 /// Refused when, with everything else as asked, it would not leave black below white in
-/// every channel.
-pub fn picked_point(img: &Linear, options: &Options, area: Area, white: bool) -> Result<[f32; 3]> {
+/// every channel. `measured` is what `measure` gives with the same options.
+pub fn picked_point(
+    img: &Linear,
+    measured: &Measured,
+    options: &Options,
+    area: Area,
+    white: bool,
+) -> Result<[f32; 3]> {
     let colour = median_of(img, area, if white { "white point" } else { "black point" })?;
     let mut others = options.clone();
     if white {
@@ -1327,7 +1319,7 @@ pub fn picked_point(img: &Linear, options: &Options, area: Area, white: bool) ->
     } else {
         others.black = None;
     }
-    let Prepared { film, report, .. } = prepare(img, &others)?;
+    let Prepared { film, report, .. } = prepare(measured, &others)?;
     let e = film.encoded(colour);
     let names = ["red", "green", "blue"];
     for (c, name) in names.iter().enumerate() {
@@ -1349,8 +1341,18 @@ pub fn picked_point(img: &Linear, options: &Options, area: Area, white: bool) ->
 
 /// The positive of a negative, and what was found on the way.
 pub fn convert(img: &Linear, options: &Options) -> Result<(Positive, Report)> {
-    let Prepared { film, used, report } = prepare(img, options)?;
+    convert_measured(img, &measure(img, options)?, options)
+}
+
+/// `convert`, with what `measure` gave for the same options, not measured again.
+pub fn convert_measured(
+    img: &Linear,
+    measured: &Measured,
+    options: &Options,
+) -> Result<(Positive, Report)> {
+    let Prepared { film, used, report } = prepare(measured, options)?;
     let adjust = options.adjust.held();
+    let applied = adjust.applied();
     // the curves, the decoding and the sRGB curve, read from a table per channel
     let tables = adjust.tables();
     let mut px = vec![0u16; img.px.len() * 3];
@@ -1362,7 +1364,7 @@ pub fn convert(img: &Linear, options: &Options) -> Result<(Positive, Report)> {
             for (o, p) in out.as_chunks_mut::<3>().0.iter_mut().zip(row) {
                 let e = film.encoded(*p);
                 let w = std::array::from_fn(|c| stretch(e[c], used.lo[c], used.hi[c]));
-                for (c, (o, v)) in o.iter_mut().zip(adjust.apply(w)).enumerate() {
+                for (c, (o, v)) in o.iter_mut().zip(applied(w)).enumerate() {
                     *o = tables[c][(v.clamp(0.0, 1.0) * 65535.0).round() as usize];
                 }
             }
@@ -1434,6 +1436,41 @@ mod tests {
             clip_highlights: 0.0,
             shrink: 1,
             ..Options::default()
+        }
+    }
+
+    fn auto_levels(
+        img: &Linear,
+        base: [f32; 3],
+        frame: Area,
+        clip_shadows: f32,
+        clip_highlights: f32,
+        shrink: usize,
+        layers: Option<[f32; 3]>,
+    ) -> Result<Levels> {
+        let asked = Options {
+            base: Some(base),
+            frame: Some(frame),
+            clip_shadows,
+            clip_highlights,
+            shrink,
+            layers,
+            ..Options::default()
+        };
+        Ok(measure(img, &asked)?.levels)
+    }
+
+    fn neutral(img: &Linear, options: &Options, area: Area) -> Result<(f32, f32)> {
+        super::neutral(img, &measure(img, options)?, options, area)
+    }
+
+    fn picked_point(img: &Linear, options: &Options, area: Area, white: bool) -> Result<[f32; 3]> {
+        super::picked_point(img, &measure(img, options)?, options, area, white)
+    }
+
+    impl Adjust {
+        fn apply(&self, w: [f32; 3]) -> [f32; 3] {
+            self.applied()(w)
         }
     }
 
@@ -2834,6 +2871,21 @@ mod tests {
         };
         assert_eq!(entry(258), Some(12), "where the bits per sample are");
         assert_eq!(entry(279), Some(3), "the strip's length");
+    }
+
+    #[test]
+    fn a_save_that_fails_leaves_the_positive_that_was_there() {
+        let path = crate::testing::tmp_dir().join("a.jpg");
+        std::fs::write(&path, b"the one before").unwrap();
+        // wider than a JPEG can be
+        let wide = Positive {
+            w: 70_000,
+            h: 1,
+            px: vec![0; 70_000 * 3],
+            grey: false,
+        };
+        assert!(wide.save(&path, FileType::Jpeg(90)).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"the one before");
     }
 
     #[test]
