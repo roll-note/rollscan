@@ -6,15 +6,18 @@ name: release
 # - A release tag (v1.2.3) reaching the mirror: the release is made on Forgejo first
 #   (fj release create, which makes the tag), and this attaches the packages, their
 #   SHA256SUMS and a build attestation to it, then copies the release to GitHub. The
-#   website, the install commands and the app read the release on Forgejo.
-# - A branch that changes how the packages are made: they are built, kept as the run's
-#   artifacts for a week, and published nowhere.
+#   website, the install commands and the app read the release on Forgejo. The Linux and
+#   Windows packages don't wait for the Mac: GitHub's Macs are shared and sometimes none
+#   comes, and the job is then dropped. Re-running the failed jobs adds the .dmg later.
+# - A branch other than main that changes how the packages are made: they are built, kept
+#   as the run's artifacts for a week, and published nowhere. main is left out: its next
+#   release tag builds it, and two builds at once wait on GitHub's few Mac machines.
 # - By hand, with a tag: builds and publishes that release again (a file that is already
 #   there is replaced). Without one: builds the branch chosen, publishes nothing.
 on:
   push:
     tags: ['v*']
-    branches: ['**']
+    branches: ['**', '!main']
     # Not evaluated for tags: every release tag builds.
     paths:
       - 'packaging/**'
@@ -144,9 +147,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Runs once the Linux and Windows packages are built, whatever became of the Mac's.
   publish:
     needs: [linux, windows, macos]
-    if: github.ref_type == 'tag' || inputs.tag != ''
+    if: >-
+      !cancelled() && needs.linux.result == 'success' && needs.windows.result == 'success'
+      && (github.ref_type == 'tag' || inputs.tag != '')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -164,6 +170,14 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+
+      - name: Say if the .dmg is missing
+        env:
+          MACOS: ${{ needs.macos.result }}
+        run: |
+          if [ "$MACOS" != success ]; then
+            echo "::warning::The Mac build ended with '$MACOS': this release goes out without its .dmg. Re-run the failed jobs to add it."
+          fi
 
       - name: Their checksums
         working-directory: dist
