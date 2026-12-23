@@ -6,7 +6,7 @@ Rollscan is one app, installed and opened like any other. Pick your system below
 |---|---|---|
 | [Debian, Ubuntu](#debian-and-ubuntu) | the `.deb` package | Run on Debian 13 and Ubuntu with the scanner |
 | [Other Linux](#other-linux-appimage) | the AppImage | Run with the scanner |
-| [macOS](#macos) | the `.dmg`, or the app [built on your Mac](installing-in-depth.md#in-one-command) | **Untested**: never built or run |
+| [macOS](#macos) | the `.dmg` (Apple Silicon), or the app [built on your Mac](installing-in-depth.md#in-one-command) | **Untested**: built for Apple Silicon with each release, never run |
 | [Windows](#windows) | the `-setup.exe` installer | Run on Windows 11 with the scanner (X-T5, Arduino Uno); not tried on Windows 10 |
 
 Get the files from the [download page](https://scan.roll-note.com/download/) or the
@@ -66,8 +66,11 @@ your applications menu.
    brew install gphoto2
    ```
 
-2. Open the `.dmg` and drag **Rollscan** to Applications. It isn't signed: the first
-   time, right-click it → **Open**.
+2. Open the `.dmg` (Apple Silicon only: on an Intel Mac, use the
+   [one command](installing-in-depth.md#in-one-command), which builds the app) and drag
+   **Rollscan** to Applications. It isn't signed by Apple: the first time, macOS refuses
+   to open it. Open **System Settings → Privacy & Security** and click **Open Anyway**
+   next to Rollscan.
 
 Quit Photos, Image Capture and anything that opens when the camera connects: they keep the
 camera from the app ([why](installing-in-depth.md#macos-and-the-camera)).

@@ -44,11 +44,11 @@ This is a working prototype, shared early. Be aware of what has and hasn't been 
 | A full roll scanned end to end | Run end to end on a full roll (X-T5, 35mm negatives) |
 | 120 parts (film bed, frames, O-ring roller and its leaf springs) | Printed and tested: with 10×2 mm O-rings and their leaf springs the film advances and scans correctly. The first version did not work: the film ran into the locking pins, the roller slipped on it, and the windows hid the gaps between frames. The leaf springs for 2.5 mm O-rings are **not printed** |
 | The app | Drawn with GPUI since #62, laid out as a photo editor since #78 (darkroom greys, panels that fold, hide and resize, a filmstrip in Scan, presets and a before/after view in Convert). Run end to end with the real camera and Arduino |
-| Linux packages (`.deb`, AppImage) | Built with cargo-packager on Debian 13. Tested: the `.deb` and the AppImage install and run the app |
-| macOS app | Written, **never run** |
-| Windows installer (gphoto2 included, the camera set up from the app) | Made by cargo-packager. Tested: installs and runs the app on Windows, gphoto2 included |
+| Linux packages (`.deb`, AppImage) | Built with cargo-packager on Debian 13, on GitHub, for each release. Tested: the `.deb` and the AppImage install and run the app |
+| macOS app (`.dmg`, Apple Silicon) | Built on GitHub for each release, **never run** on a Mac |
+| Windows installer (gphoto2 included, the camera set up from the app) | Made by cargo-packager, on GitHub, for each release. Tested: installs and runs the app on Windows, gphoto2 included |
 | Install command on Linux (`install.sh`) | Tested: installs the `.deb`, or the AppImage with gphoto2, a menu entry and the serial port rule. Also run in Debian 13, Arch Linux and Fedora containers |
-| Install command on macOS (`install.sh`, building the app on the Mac) | Written, **never run** on a Mac (its steps run on Linux with stand-ins for the Mac's commands) |
+| Install command on macOS (`install.sh`: the `.dmg`'s app, or the app built on an Intel Mac) | Written, **never run** on a Mac (its steps run on Linux with stand-ins for the Mac's commands) |
 | Install command on Windows (`install.ps1`) | Written, **never run** on Windows (its download and release lookup run in PowerShell on Linux) |
 
 Expect to tune the detection on your own negatives. Reports and pull requests are

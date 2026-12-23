@@ -42,8 +42,9 @@ inherits = "test"
 debug = "none"
 
 # The packages, made by cargo-packager (`cargo packager --release`, see
-# docs/installation.md): the .deb and the AppImage on Linux, the .app and the .dmg on
-# macOS, the installer on Windows (packaging/windows/build.ps1).
+# docs/installing-in-depth.md): the .deb and the AppImage on Linux
+# (packaging/linux/build.sh), the .app on macOS (packaging/macos/build.sh, which makes the
+# .dmg), the installer on Windows (packaging/windows/build.ps1).
 [package.metadata.packager]
 product-name = "Rollscan"
 identifier = "fr.eliottbidault.rollscan"

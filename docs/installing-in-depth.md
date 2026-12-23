@@ -27,14 +27,15 @@ It installs the newest stable release. To try the next version before it is read
 curl -fsSL https://scan.roll-note.com/install.sh | sh -s -- --pre
 ```
 
-On **macOS** there is no Mac build to download yet, so the command builds the app on your
-Mac from the latest release's source, and puts it in Applications (`~/Applications` if you
-can't write to `/Applications`). First it installs what that needs: Apple's command line
-tools (it opens their installer, then asks you to run the command again),
-[Homebrew](https://brew.sh/) if you don't have it, gphoto2 with Homebrew, and
-[Rust](https://rustup.rs/) in `~/.cargo`. The first build takes several minutes and a few
-GB in `~/Library/Caches/rollscan-build`, kept so updates rebuild only what changed: delete
-that folder to free the space. Quit Rollscan before updating it.
+On **macOS** it installs [Homebrew](https://brew.sh/) if you don't have it, and gphoto2
+with Homebrew. On a Mac with Apple Silicon it then copies the app from the latest
+release's `.dmg` to Applications (`~/Applications` if you can't write to `/Applications`).
+There is no build for Intel Macs, so on one it builds the app from the latest release's
+source and puts it in the same place. That needs Apple's command line tools (it opens
+their installer, then asks you to run the command again) and
+[Rust](https://rustup.rs/), which it installs in `~/.cargo`. The first build takes several
+minutes and a few GB in `~/Library/Caches/rollscan-build`, kept so updates rebuild only
+what changed: delete that folder to free the space. Quit Rollscan before updating it.
 
 > **Untested**: written, never run on a Mac (its steps run on Linux with stand-ins for
 > the Mac's commands).
@@ -120,9 +121,11 @@ The packages are made by [cargo-packager](https://docs.crabnebula.dev/packager/)
 - **Linux:** `packaging/linux/build.sh` makes the `.deb` and the AppImage. It runs
   `cargo packager --release` and adds to the `.deb` the script that makes the serial port
   rule count at once, which cargo-packager can't add itself. Packages built on a newer
-  system than Debian 13 need that system's glibc: the released ones are built on Debian 13,
-  by `packaging/linux/release.sh`, in a container (it needs only Docker).
-- **macOS:** `cargo packager --release` makes `Rollscan.app` and the `.dmg`.
+  system than Debian 13 need that system's glibc: the released ones are built on Debian 13.
+  `packaging/linux/release.sh` builds them that way on your computer, in a container (it
+  needs only Docker).
+- **macOS:** `packaging/macos/build.sh` makes `Rollscan.app`, signs it "ad hoc" (with no
+  Apple certificate), and puts it in the `.dmg`.
 
 The Windows installer bundles gphoto2 and wdi-simple (the camera setup tool), so a script
 builds it, on Windows, with Rust, Visual Studio 2022 Build Tools
@@ -133,3 +136,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packaging\windows\build.ps1
 ```
 
 It writes `target\release\rollscan_X.Y.Z_x64-setup.exe`.
+
+### The released packages
+
+The packages of every release are built on GitHub, by
+[`.github/workflows/release.yml`](../.github/workflows/release.yml), on the
+[GitHub mirror](https://github.com/roll-note/rollscan) of the repository: from the
+release's tag, with the scripts above, on GitHub's Debian 13, Windows and Apple Silicon
+machines. Next to them, `SHA256SUMS` lists their checksums. GitHub also records where each
+file was built and from which commit: with [GitHub's command](https://cli.github.com/),
+check a file you downloaded with
+
+```bash
+gh attestation verify rollscan_X.Y.Z_amd64.deb --repo roll-note/rollscan
+```

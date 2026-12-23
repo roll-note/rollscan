@@ -12,8 +12,9 @@
 # gphoto2 from its package manager and the serial port rule. Every command run as root is
 # announced first.
 #
-# No Mac build is published, so on macOS the app is built on the Mac itself, from the
-# latest release's source, with Rust; gphoto2 comes from Homebrew.
+# A Mac with Apple Silicon gets the .dmg's app in Applications. An Intel Mac, for which no
+# build is published, builds the app itself, from the latest release's source, with Rust.
+# gphoto2 comes from Homebrew.
 set -eu
 
 REPO_URL="https://forgejo.eliottbidault.fr/RollNote/rollscan"
@@ -206,14 +207,59 @@ install_rust() {
     fi
 }
 
+# /Applications, or ~/Applications for someone who can't write there.
+applications() {
+    dest=/Applications
+    if [ ! -w "$dest" ]; then
+        dest="$HOME/Applications"
+        mkdir -p "$dest"
+    fi
+}
+
 install_macos() {
+    if pgrep -x rollscan >/dev/null 2>&1; then
+        fail "Rollscan is open: quit it, then run this command again."
+    fi
+    url=
+    if [ "$(uname -m)" = arm64 ]; then
+        url=$(latest_url '_aarch64\.dmg$')
+    fi
+    if [ -n "$url" ]; then
+        install_macos_dmg
+    else
+        install_macos_source
+    fi
+}
+
+install_macos_dmg() {
+    tag=${url%/*}
+    tag=${tag##*/}
+
+    install_brew_gphoto2
+
+    say "Downloading ${url##*/}"
+    download "$url" "$work/rollscan.dmg"
+    mkdir "$work/dmg"
+    hdiutil attach -nobrowse -readonly -mountpoint "$work/dmg" "$work/rollscan.dmg" >/dev/null \
+        || fail "could not open ${url##*/}."
+    applications
+    rm -rf "$dest/Rollscan.app"
+    if ! ditto "$work/dmg/Rollscan.app" "$dest/Rollscan.app"; then
+        hdiutil detach "$work/dmg" >/dev/null 2>&1 || true
+        fail "could not copy Rollscan.app to $dest."
+    fi
+    hdiutil detach "$work/dmg" >/dev/null 2>&1 || true
+
+    say ""
+    say "Rollscan $tag is installed in $dest: open it from Launchpad or Spotlight."
+    say "As a command: $dest/Rollscan.app/Contents/MacOS/rollscan"
+}
+
+install_macos_source() {
     if ! xcode-select -p >/dev/null 2>&1; then
         say "Building Rollscan needs Apple's command line tools. Opening their installer:"
         xcode-select --install 2>/dev/null || true
         fail "once they are installed, run this command again."
-    fi
-    if pgrep -x rollscan >/dev/null 2>&1; then
-        fail "Rollscan is open: quit it, then run this command again."
     fi
 
     fetch_releases 1
@@ -238,11 +284,7 @@ install_macos() {
     app="$CARGO_TARGET_DIR/release/Rollscan.app"
     [ -d "$app" ] || fail "the build made no Rollscan.app. See $DOCS"
 
-    dest=/Applications
-    if [ ! -w "$dest" ]; then
-        dest="$HOME/Applications"
-        mkdir -p "$dest"
-    fi
+    applications
     rm -rf "$dest/Rollscan.app"
     ditto "$app" "$dest/Rollscan.app"
 
