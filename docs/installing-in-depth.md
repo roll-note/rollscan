@@ -113,7 +113,8 @@ The packages are made by [cargo-packager](https://docs.crabnebula.dev/packager/)
 - **Linux:** `packaging/linux/build.sh` makes the `.deb` and the AppImage. It runs
   `cargo packager --release` and adds to the `.deb` the script that makes the serial port
   rule count at once, which cargo-packager can't add itself. Packages built on a newer
-  system than Debian 13 need that system's glibc: the released ones are built on Debian 13.
+  system than Debian 13 need that system's glibc: the released ones are built on Debian 13,
+  by `packaging/linux/release.sh`, in a container (it needs only Docker).
 - **macOS:** `cargo packager --release` makes `Rollscan.app` and the `.dmg`.
 
 The Windows installer bundles gphoto2 and wdi-simple (the camera setup tool), so a script
