@@ -7,14 +7,15 @@ name: release
 #   (fj release create, which makes the tag), and this attaches the packages, their
 #   SHA256SUMS and a build attestation to it, then copies the release to GitHub. The
 #   website, the install commands and the app read the release on Forgejo.
-# - A branch that changes how the packages are made: they are built, kept as the run's
-#   artifacts for a week, and published nowhere.
+# - A branch other than main that changes how the packages are made: they are built, kept
+#   as the run's artifacts for a week, and published nowhere. main is left out: its next
+#   release tag builds it, and two builds at once wait on GitHub's few Mac machines.
 # - By hand, with a tag: builds and publishes that release again (a file that is already
 #   there is replaced). Without one: builds the branch chosen, publishes nothing.
 on:
   push:
     tags: ['v*']
-    branches: ['**']
+    branches: ['**', '!main']
     # Not evaluated for tags: every release tag builds.
     paths:
       - 'packaging/**'

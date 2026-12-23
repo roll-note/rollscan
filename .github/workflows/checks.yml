@@ -4,8 +4,10 @@ name: checks
 # and the result goes back to Forgejo as the commit's `github/checks` status, shown on
 # its pull request. A pull request opened on GitHub is checked too, without the status.
 #
-# Each part only runs when a file it covers changed since the branch left main (since
-# the last push, on main itself):
+# main isn't checked again once merged: a pull request merges only when it is up to date
+# with main, so main then holds the tree its branch was checked with.
+#
+# Each part only runs when a file it covers changed since the branch left main:
 # - app: formatting, Clippy and the tests, on Linux, Windows and macOS. The tests need no
 #   hardware: they run against a simulated scanner (src/testing/rig.rs).
 # - firmware: the Arduino sketch compiles, for the Uno the build guide uses.
@@ -16,7 +18,7 @@ name: checks
 # .forgejo/workflows/ holds the same checks, to run by hand on Forgejo when GitHub can't.
 on:
   push:
-    branches: ['**']
+    branches: ['**', '!main']
   pull_request:
   workflow_dispatch:
 
@@ -65,13 +67,11 @@ jobs:
         id: diff
         env:
           EVENT: ${{ github.event_name }}
-          BRANCH: ${{ github.ref_name }}
-          BEFORE: ${{ github.event.before }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           case "$EVENT" in
             pull_request) base=$PR_BASE ;;
-            push) if [ "$BRANCH" = main ]; then base=$BEFORE; else base=$(git merge-base origin/main HEAD || true); fi ;;
+            push) base=$(git merge-base origin/main HEAD || true) ;;
             *) base= ;;
           esac
           if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
@@ -227,8 +227,9 @@ jobs:
       - name: Build
         run: pnpm build
 
-  # The one result Forgejo shows: failed if any part failed or was cancelled, passed
-  # otherwise (a part with nothing to check is skipped, and counts as passed).
+  # The one result Forgejo shows: passed only when every part passed or was skipped (had
+  # nothing to check). Anything else fails it: a part that failed, was cancelled, or never
+  # started ("abandoned", when GitHub has no Mac machine free).
   report:
     needs: [changes, linux, native, firmware, site]
     if: always() && github.event_name == 'push'
@@ -247,10 +248,14 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          case " $RESULTS " in
-            *" failure "* | *" cancelled "*) echo "state=failure" >> "$GITHUB_OUTPUT" ;;
-            *) echo "state=success" >> "$GITHUB_OUTPUT" ;;
-          esac
+          state=success
+          for result in $RESULTS; do
+            case "$result" in
+              success | skipped) ;;
+              *) state=failure ;;
+            esac
+          done
+          echo "state=$state" >> "$GITHUB_OUTPUT"
 
       - name: Tell Forgejo
         uses: ./.github/actions/forgejo-status
