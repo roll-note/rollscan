@@ -3,6 +3,10 @@
 #
 #   curl -fsSL https://scan.roll-note.com/install.sh | sh
 #
+# With --pre, pre-releases (1.0.0-rc.1) count too:
+#
+#   curl -fsSL https://scan.roll-note.com/install.sh | sh -s -- --pre
+#
 # Debian, Ubuntu and their derivatives get the .deb package (gphoto2 and the serial port
 # rule come with it). Any other Linux gets the AppImage in ~/.local/bin, with a menu entry,
 # gphoto2 from its package manager and the serial port rule. Every command run as root is
@@ -35,9 +39,9 @@ as_root() {
 download() { curl -fsSL --retry 3 -o "$2" "$1"; }
 
 # One page of the releases, newest first, without pre-releases (the download page offers
-# the same).
+# the same) unless --pre was given.
 fetch_releases() {
-    download "$API/releases?limit=20&page=$1&pre-release=false" "$work/releases.json" \
+    download "$API/releases?limit=20&page=$1$stable_only" "$work/releases.json" \
         || fail "could not reach Forgejo to find the latest release."
 }
 
@@ -250,6 +254,13 @@ install_macos() {
 }
 
 main() {
+    stable_only="&pre-release=false"
+    for option in "$@"; do
+        case "$option" in
+            --pre) stable_only="" ;;
+            *) fail "unknown option $option: there is only --pre, to install a pre-release." ;;
+        esac
+    done
     case "$(uname -s)" in
         Linux)
             case "$(uname -m)" in

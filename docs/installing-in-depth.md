@@ -20,6 +20,13 @@ port, as [the AppImage steps](installation.md#other-linux-appimage) do by hand. 
 each command it runs as root before running it. The script is
 [`packaging/install.sh`](../packaging/install.sh): read it first if you like.
 
+It installs the newest stable release. To try the next version before it is ready, add
+`--pre`: the newest release then counts even when it is a pre-release (`1.0.0-rc.1`).
+
+```bash
+curl -fsSL https://scan.roll-note.com/install.sh | sh -s -- --pre
+```
+
 On **macOS** there is no Mac build to download yet, so the command builds the app on your
 Mac from the latest release's source, and puts it in Applications (`~/Applications` if you
 can't write to `/Applications`). First it installs what that needs: Apple's command line
