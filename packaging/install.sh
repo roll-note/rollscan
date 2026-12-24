@@ -39,6 +39,25 @@ as_root() {
 
 download() { curl -fsSL --retry 3 -o "$2" "$1"; }
 
+# Checks a file downloaded from $1 against the SHA256SUMS of the same release. Releases
+# before 1.0.0 have none: those are only noted.
+verify() {
+    if ! download "${1%/*}/SHA256SUMS" "$work/SHA256SUMS" 2>/dev/null; then
+        say "  This release has no SHA256SUMS: the download is not checked."
+        return
+    fi
+    want=$(awk -v name="${1##*/}" '$2 == name || $2 == "*" name { print $1 }' "$work/SHA256SUMS")
+    [ -n "$want" ] || fail "SHA256SUMS does not list ${1##*/}. See $DOCS"
+    if command -v sha256sum >/dev/null 2>&1; then
+        got=$(sha256sum "$2" | cut -d ' ' -f 1)
+    else
+        got=$(shasum -a 256 "$2" | cut -d ' ' -f 1)
+    fi
+    [ "$got" = "$want" ] \
+        || fail "${1##*/} is not the file the release published (its SHA256 differs). Nothing was installed: run the command again, and report it if it keeps happening."
+    say "  Checked against the release's SHA256SUMS."
+}
+
 # One page of the releases, newest first, without pre-releases (the download page offers
 # the same) unless --pre was given.
 fetch_releases() {
@@ -71,6 +90,7 @@ install_deb() {
     file="$work/${url##*/}"
     say "Downloading ${url##*/}"
     download "$url" "$file"
+    verify "$url" "$file"
     # apt reads the package as its own unprivileged user: let it.
     chmod 755 "$work"
     chmod 644 "$file"
@@ -132,6 +152,7 @@ install_appimage() {
     say "Downloading ${url##*/} to $bin/rollscan"
     # Both downloads first: one that fails leaves the installed app as it was.
     download "$url" "$work/rollscan"
+    verify "$url" "$work/rollscan"
     download "$REPO_URL/raw/tag/$tag/icons/128x128.png" "$work/rollscan.png"
     chmod 755 "$work/rollscan"
     mv -f "$work/rollscan" "$bin/rollscan"
@@ -217,6 +238,7 @@ applications() {
 }
 
 install_macos() {
+    say "Note: this command is untested on a Mac. Please report how it goes."
     if pgrep -x rollscan >/dev/null 2>&1; then
         fail "Rollscan is open: quit it, then run this command again."
     fi
@@ -239,6 +261,7 @@ install_macos_dmg() {
 
     say "Downloading ${url##*/}"
     download "$url" "$work/rollscan.dmg"
+    verify "$url" "$work/rollscan.dmg"
     mkdir "$work/dmg"
     hdiutil attach -nobrowse -readonly -mountpoint "$work/dmg" "$work/rollscan.dmg" >/dev/null \
         || fail "could not open ${url##*/}."

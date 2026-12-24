@@ -35,7 +35,7 @@ export const load = async () => {
 
 	// Several rows can share a short name ("the 35mm scanner": the printed parts and the
 	// electronics). The name shows once, at the best level any of its rows reached: a row's
-	// caveat (the 35mm bed with locking ears, not printed yet) stays on the status page.
+	// caveat (the sloped deck, not printed yet) stays on the status page.
 	const order = ['proven', 'partial', 'unproven'] as const;
 	const best = new Map<string, (typeof order)[number]>();
 	for (const r of status()) {
@@ -75,7 +75,7 @@ export const load = async () => {
 		},
 		{
 			title: 'Install the app.',
-			text: 'One command installs it on Linux, macOS or Windows. It drives your camera over USB and shows its live view.',
+			text: 'One command installs it on Linux; the macOS and Windows commands are untested. It drives your camera over USB and shows its live view.',
 			links: [
 				{ label: `Download ${v}`, href: '/download/' },
 				{ label: 'Installation', href: '/docs/installation/' },

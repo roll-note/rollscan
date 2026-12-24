@@ -25,7 +25,7 @@ installer bring it along; elsewhere, the steps below install it.
 Download the `.deb` and install it:
 
 ```bash
-sudo apt install ./"rollscan_0.1.0_amd64.deb"
+sudo apt install ./rollscan_*_amd64.deb
 ```
 
 This also installs gphoto2 and lets you use the Arduino at once. Open **Rollscan** from
@@ -51,13 +51,13 @@ your applications menu.
 3. Make the AppImage runnable and open it:
 
    ```bash
-   chmod +x "rollscan_0.1.0_x86_64.AppImage"
-   ./"rollscan_0.1.0_x86_64.AppImage"
+   chmod +x rollscan_*_x86_64.AppImage
+   ./rollscan_*_x86_64.AppImage
    ```
 
 ## macOS
 
-> **Untested.** I develop on Linux and haven't been able to build or try the Mac app.
+> **Untested.** The Mac app is built with each release but has never been run on a Mac.
 > These steps *should* work; please report back either way.
 
 1. Install gphoto2 with [Homebrew](https://brew.sh/):

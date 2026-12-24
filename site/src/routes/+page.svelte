@@ -83,7 +83,7 @@
 			<p>
 				Convert turns each RAW file into a positive, colour or black and white. Draw the film’s base
 				and the frame, pick the black and white points on the picture, adjust by hand, then save
-				TIFF or JPEG, or send them to RollNote. It is a beta.
+				TIFF or JPEG, or send them to RollNote.
 			</p>
 			<p class="links"><a href="/docs/negative-conversion/">Negative to positive</a></p>
 		</div>
@@ -171,10 +171,7 @@
 	<div class="head">
 		<h2 id="status-title" class="statement">Where it stands.</h2>
 		<div class="head__text">
-			<p>
-				A working prototype, run on a real scanner. What has been tried on it, and what hasn’t yet,
-				said plainly.
-			</p>
+			<p>Run on a real scanner. What has been tried on it, and what hasn’t yet, said plainly.</p>
 			<p class="links"><a href="/status/">Status and roadmap</a></p>
 		</div>
 	</div>

@@ -37,7 +37,7 @@ They go **before** the command: `rollscan --polarity positive scan …`.
 | `--port …` | The Arduino's serial port. Without it, the first port that looks like an Arduino. On macOS, find it with `ls /dev/cu.usbmodem*`; on Windows it's a `COM` port (`--port COM3`) |
 | `--polarity positive` | For slides. The default is `negative` |
 | `--reverse-motor` | For film fed in from the sprocket's side: every move turns the motor the other way, as **Turn the motor the other way** does in the app |
-| `--backlash …` | The gear play to take up on turning round, in motor steps. Default: the calibration's, or 30 |
+| `--backlash …` | The gear play to take up on turning round, in motor steps, from 0 to 1000. Default: the calibration's, or 30 |
 | `--listen-port …` | The local port the app listens on, so that opening it twice shows the one already open. Default 8765. When another program uses that port, the app opens all the same, and opening it twice gives two windows: pick another port |
 
 ## Calibrate
@@ -49,8 +49,8 @@ rollscan preview
 
 `calibrate` measures how far the picture moves per motor step, with a frame roughly
 centered. `--format` records which format it is for (`35mm`, `pano`, `6x45`, `6x6`,
-`6x7`, `6x9`). `--steps` sets the length of its first move (200 motor steps by default;
-the second is three times as long). It saves `calibration.json` in the settings folder
+`6x7`, `6x9`). `--steps` sets the length of its first move, from 1 to 3000 motor steps
+(200 by default; the second is three times as long). It saves `calibration.json` in the settings folder
 (`~/.config/rollscan/` on Linux, `%APPDATA%\rollscan` on Windows) and brings the film back
 near where it was. [How it works](how-it-works.md#centering) says what it measures.
 

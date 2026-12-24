@@ -26,7 +26,7 @@ struct Args {
     #[arg(long, global = true, default_value = "negative", value_parser = ["negative", "positive"])]
     polarity: String,
     /// gear backlash take-up, steps [default: from the calibration, or 30]
-    #[arg(long, global = true)]
+    #[arg(long, global = true, value_parser = backlash)]
     backlash: Option<i64>,
     /// turn the motor the other way, for film fed in from the sprocket's side
     #[arg(long, global = true)]
@@ -48,7 +48,7 @@ struct Args {
 enum Command {
     /// measure how far the picture moves per motor step
     Calibrate {
-        #[arg(long, default_value_t = CAL_STEPS)]
+        #[arg(long, default_value_t = CAL_STEPS, value_parser = cal_steps)]
         steps: i64,
         /// the format this calibration is for (recorded in the file)
         #[arg(long, value_parser = format_name)]
@@ -201,6 +201,24 @@ fn numbers<T: std::str::FromStr, const N: usize>(
         .map(|part| part.trim().parse().map_err(|_| what.to_string()))
         .collect::<std::result::Result<_, _>>()?;
     parts.try_into().map_err(|_| what.to_string())
+}
+
+/// A whole number from `min` to `max`.
+fn whole_number(text: &str, min: i64, max: i64) -> std::result::Result<i64, String> {
+    match text.trim().parse::<i64>() {
+        Ok(v) if (min..=max).contains(&v) => Ok(v),
+        _ => Err(format!("give a whole number from {min} to {max}")),
+    }
+}
+
+// The Arduino moves at most 32767 steps at a time, and a move of 9900 outlasts the app's
+// wait for it: calibration and the backlash stay well under both.
+fn cal_steps(text: &str) -> std::result::Result<i64, String> {
+    whole_number(text, 1, 3000)
+}
+
+fn backlash(text: &str) -> std::result::Result<i64, String> {
+    whole_number(text, 0, 1000)
 }
 
 fn area(text: &str) -> std::result::Result<negative::Area, String> {
@@ -991,8 +1009,28 @@ mod tests {
             &["--polarity", "sepia", "preview"],
             &["scan", "35mm"],
             &["defrost"],
+            &["calibrate", "--steps", "0"],
+            &["calibrate", "--steps=-200"],
+            &["calibrate", "--steps", "3001"],
+            &["calibrate", "--steps", "1.5"],
+            &["--backlash=-1", "calibrate"],
+            &["calibrate", "--backlash", "1001"],
         ] {
             assert_eq!(run(&rig, &cal, args, "").0, 2, "{args:?}");
+        }
+        for (args, says) in [
+            (
+                &["calibrate", "--steps=-200"][..],
+                "give a whole number from 1 to 3000",
+            ),
+            (
+                &["calibrate", "--backlash", "5000"],
+                "give a whole number from 0 to 1000",
+            ),
+        ] {
+            let argv = std::iter::once("rollscan").chain(args.iter().copied());
+            let err = Args::try_parse_from(argv).err().unwrap().to_string();
+            assert!(err.contains(says), "{err}");
         }
         assert_eq!(run(&rig, &cal, &["--help"], "").0, 0);
         assert!(rig.state().events.is_empty());

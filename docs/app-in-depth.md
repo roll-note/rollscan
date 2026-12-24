@@ -205,8 +205,9 @@ which frames the scan's pictures will go to, warns when those frames' numbers ar
 pictures' own (picture 1 going to frame 3), says how many won't fit when the shoot has
 fewer frames without a picture than the scan has frames, or that RollNote is out of reach.
 None of it stops the scan, and the shooting never waits for RollNote: each picture sent,
-or why not, shows in the **Activity** log. Pictures that can't be sent are not sent
-again later: send them by hand in RollNote.
+or why not, shows in the **Activity** log. The first picture that can't be sent stops the
+sending, so that no later picture lands on its frame: the log lists the frames left, to
+send from Convert's **Send to RollNote**, starting with the one that failed.
 
 ## Calibrating
 

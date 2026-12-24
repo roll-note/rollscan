@@ -32,10 +32,7 @@
 	wide
 >
 	{#snippet lede()}
-		<p>
-			Rollscan is a working prototype: this page shows what has run on the real scanner and what is
-			planned.
-		</p>
+		<p>This page shows what has run on the real scanner and what is planned.</p>
 	{/snippet}
 
 	<h2 id="status">What has been proven</h2>

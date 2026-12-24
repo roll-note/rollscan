@@ -1,7 +1,7 @@
 # Contributing
 
-Thanks for your interest! This hobby project is shared early, and the most useful
-contributions now are **reports from real builds**:
+Thanks for your interest! In this hobby project, the most useful contributions now are
+**reports from real builds**:
 
 - Printed the **120 parts**? They are tested with 10×2 mm O-rings only: tell us how they
   go with yours, and with the leaf springs for 2.5 mm O-rings.

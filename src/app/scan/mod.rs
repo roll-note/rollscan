@@ -680,12 +680,13 @@ impl ScanView {
         self.key_tried = tried;
         self.act(
             move |backend| {
-                let rollnote = backend.session.rollnote();
-                rollnote
-                    .set_key(&server, &typed)
+                backend
+                    .session
+                    .set_rollnote_key(&server, &typed)
                     .map_err(|e| Refused::NotAvailable(e.to_string()))?;
                 if let Some(shoot) = backend.session.store.load().rollnote_shoot {
-                    let _ = rollnote.read_frames(&shoot); // what went wrong shows in the group
+                    // what went wrong shows in the group
+                    let _ = backend.session.rollnote().read_frames(&shoot);
                 }
                 Ok(())
             },

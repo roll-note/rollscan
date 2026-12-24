@@ -32,8 +32,8 @@ const kits = [
 	{
 		kit: 'Always',
 		title: 'Base',
-		note: 'Print once, for every film.',
-		proof: 'Printed and assembled',
+		note: 'Print once, for every film. This sloped deck is not printed yet: the deck before it was, and the legs.',
+		proof: 'Deck not printed yet',
 	},
 	{ kit: '35mm', title: '35mm kit', note: '', proof: 'Printed and tested' },
 	{

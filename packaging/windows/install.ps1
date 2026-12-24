@@ -18,6 +18,8 @@
     $api = 'https://forgejo.eliottbidault.fr/api/v1/repos/RollNote/rollscan'
     $docs = 'https://scan.roll-note.com/docs/installation/#windows'
 
+    Write-Host 'Note: this command is untested on Windows. Please report how it goes.'
+
     if (-not [Environment]::Is64BitOperatingSystem) {
         Write-Host "Rollscan: only 64-bit Windows has an installer. See $docs" -ForegroundColor Red
         return
@@ -37,7 +39,10 @@
         if (-not $releases) { break }
         foreach ($release in $releases) {
             $asset = $release.assets | Where-Object { $_.name -like '*_x64-setup.exe' } | Select-Object -First 1
-            if ($asset) { break }
+            if ($asset) {
+                $sums = $release.assets | Where-Object { $_.name -eq 'SHA256SUMS' } | Select-Object -First 1
+                break
+            }
         }
     }
     if (-not $asset) {
@@ -49,6 +54,26 @@
     Write-Host "Downloading $($asset.name)"
     Invoke-WebRequest -UseBasicParsing -Uri $asset.browser_download_url -OutFile $setup
     try {
+        # Releases before 1.0.0 have no SHA256SUMS: those are only noted.
+        if ($sums) {
+            $text = (Invoke-WebRequest -UseBasicParsing -Uri $sums.browser_download_url).Content
+            if ($text -is [byte[]]) { $text = [Text.Encoding]::UTF8.GetString($text) }
+            # One line per file: "<sha256>  <name>"
+            $want = $text -split "`n" | ForEach-Object {
+                if ($_ -match '^([0-9a-fA-F]{64}) [ *](.+?)\s*$' -and $Matches[2] -eq $asset.name) { $Matches[1] }
+            } | Select-Object -First 1
+            if (-not $want) {
+                Write-Host "Rollscan: SHA256SUMS does not list $($asset.name). See $docs" -ForegroundColor Red
+                return
+            }
+            if ((Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash -ne $want) {
+                Write-Host "Rollscan: $($asset.name) is not the file the release published (its SHA256 differs). Nothing was installed: run the command again, and report it if it keeps happening." -ForegroundColor Red
+                return
+            }
+            Write-Host "  Checked against the release's SHA256SUMS."
+        } else {
+            Write-Host "  This release has no SHA256SUMS: the download is not checked."
+        }
         Write-Host 'Installing it'
         $run = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
         if ($run.ExitCode -ne 0) {

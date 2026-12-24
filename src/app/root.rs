@@ -21,7 +21,7 @@ use super::scan::{self, ScanEvent, ScanView};
 use super::status::Status;
 use super::tips::Tip as _;
 use super::{Backend, instance, prefs, pump};
-use crate::session::Session;
+use crate::session::{Session, State};
 use crate::updates::{self, NewVersion};
 
 actions!(rollscan, [ShowShortcuts, Quit]);
@@ -80,7 +80,10 @@ fn quit_refused(
     cx: &App,
 ) -> Option<&'static str> {
     if !session.quit_allowed() {
-        Some("Stop the scan first")
+        Some(match session.state() {
+            State::Scanning | State::WaitingForUser => "Stop the scan first",
+            _ => "Wait for the current operation to finish",
+        })
     } else if convert.read(cx).busy() {
         Some("Wait for the positives to be done first")
     } else {

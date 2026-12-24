@@ -8,6 +8,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::detect::profile_change;
+use crate::files::write_whole;
 use crate::image::{jpeg_luma, load_shot};
 use crate::process::{self, Runner, Starter, Talk};
 use crate::{Error, Gray, Result};
@@ -285,6 +286,10 @@ pub struct Gphoto2ShotCamera {
     count: u32,
     whole: usize,  // files a whole shot has: the most one has come with
     fetched: bool, // the last shot asked for came off the camera, all of it
+    // the frames kept, and the extensions they were kept with: the first shot sets what a
+    // whole one is, so one that came without its RAW is only noticed at the next
+    kept: Vec<(PathBuf, Vec<String>)>,
+    notice: Option<String>,
 }
 
 impl Gphoto2ShotCamera {
@@ -299,6 +304,8 @@ impl Gphoto2ShotCamera {
             count: 0,
             whole: 0,
             fetched: false,
+            kept: Vec::new(),
+            notice: None,
         }
     }
 
@@ -314,17 +321,15 @@ impl Gphoto2ShotCamera {
             let stem = self.gphoto2.tmp.join(format!("shot_{:04}", self.count));
             self.shot = self.gphoto2.shoot(&stem)?;
             if self.shot.len() >= self.whole {
+                if self.shot.len() > self.whole {
+                    self.note_short_frames();
+                }
                 self.whole = self.shot.len();
                 self.fetched = true;
                 return Ok(());
             }
         }
-        let arrived: Vec<String> = self
-            .shot
-            .iter()
-            .filter_map(|file| file.extension())
-            .map(|ext| ext.to_string_lossy().to_uppercase())
-            .collect();
+        let arrived = extensions(&self.shot);
         self.discard();
         Err(Error::Camera(format!(
             "Some files of the shot did not arrive: twice, only {} came from the camera, where \
@@ -339,6 +344,42 @@ impl Gphoto2ShotCamera {
             let _ = std::fs::remove_file(file);
         }
     }
+
+    /// The last shot came with more files than the frames kept before it: says which of
+    /// those lack one, to be scanned again.
+    fn note_short_frames(&mut self) {
+        let has = extensions(&self.shot);
+        let short: Vec<String> = self
+            .kept
+            .iter()
+            .filter_map(|(stem, kept)| {
+                let missing: Vec<&str> = has
+                    .iter()
+                    .filter(|ext| !kept.contains(ext))
+                    .map(String::as_str)
+                    .collect();
+                let name = stem.file_name()?.to_string_lossy();
+                (!missing.is_empty()).then(|| format!("{name} (no {})", missing.join(" and ")))
+            })
+            .collect();
+        if !short.is_empty() {
+            self.notice = Some(format!(
+                "Shots now come with {}, but some frames were saved without all their files: \
+                 {}. Scan those frames again to have the missing files.",
+                has.join(" and "),
+                short.join(", ")
+            ));
+        }
+    }
+}
+
+/// The extensions of `files`, in capitals.
+fn extensions(files: &[PathBuf]) -> Vec<String> {
+    files
+        .iter()
+        .filter_map(|file| file.extension())
+        .map(|ext| ext.to_string_lossy().to_uppercase())
+        .collect()
 }
 
 pub(crate) fn has_extension(path: &Path, extensions: &[&str]) -> bool {
@@ -352,8 +393,14 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     if std::fs::rename(from, to).is_ok() {
         return Ok(());
     }
-    std::fs::copy(from, to)?;
+    copy_whole(&mut std::fs::File::open(from)?, to)?;
     std::fs::remove_file(from)
+}
+
+/// Copies into a file beside `to` that takes its name once complete: cut short (a full
+/// disk, a drive unplugged, a crash), nothing is left under `to`'s name.
+fn copy_whole(from: &mut impl std::io::Read, to: &Path) -> std::io::Result<()> {
+    write_whole(to, |out| std::io::copy(from, out).map(drop))
 }
 
 impl Camera for Gphoto2ShotCamera {
@@ -376,18 +423,38 @@ impl Camera for Gphoto2ShotCamera {
             self.take()?;
         }
         let mut kept = Vec::new();
-        for file in std::mem::take(&mut self.shot) {
+        let mut failed = None;
+        for file in &self.shot {
             let mut dest = stem.as_os_str().to_owned();
             if let Some(extension) = file.extension() {
                 dest.push(".");
                 dest.push(extension);
             }
             let dest = PathBuf::from(dest);
-            move_file(&file, &dest)?;
+            if let Err(e) = move_file(file, &dest) {
+                failed = Some(e);
+                break;
+            }
             kept.push(dest);
         }
+        if let Some(e) = failed {
+            // half a shot under the frame's name would pass for the whole of it: the frame
+            // is to be shot again instead, the film being still there
+            for moved in &kept {
+                let _ = std::fs::remove_file(moved);
+            }
+            self.discard();
+            return Err(e.into());
+        }
+        let extensions = extensions(&std::mem::take(&mut self.shot));
+        self.kept.retain(|(kept, _)| kept != stem); // a frame taken again
+        self.kept.push((stem.to_path_buf(), extensions));
         kept.sort();
         Ok(kept)
+    }
+
+    fn notice(&mut self) -> Option<String> {
+        self.notice.take()
     }
 }
 
@@ -744,6 +811,10 @@ impl Camera for LiveCamera {
         Some(self.live.clone())
     }
 
+    fn notice(&mut self) -> Option<String> {
+        self.shot.notice()
+    }
+
     fn watch(&mut self, on: bool) {
         if on == self.on {
             return;
@@ -826,7 +897,7 @@ impl Camera for TetheredCamera {
     }
 
     fn notice(&mut self) -> Option<String> {
-        self.notice.take()
+        self.notice.take().or_else(|| self.camera.notice())
     }
 }
 
@@ -1163,6 +1234,63 @@ mod tests {
         assert_eq!(names(&files), ["roll_02.jpg", "roll_02.raf"]);
         assert_eq!(fake.calls.lock().unwrap().len(), 3);
         assert_eq!(files_in(&tmp.join("shots")), 0); // the half is thrown away
+    }
+
+    #[test]
+    fn a_copy_cut_short_leaves_nothing_under_the_frame_s_name() {
+        // the temporary folder and the scans' are often on different disks: the shot is
+        // copied, and the disk may fill or be unplugged on the way
+        struct CutShort(usize);
+        impl std::io::Read for CutShort {
+            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+                if self.0 == 0 {
+                    return Err(std::io::Error::other("the drive was unplugged"));
+                }
+                let n = buf.len().min(self.0);
+                buf[..n].fill(7);
+                self.0 -= n;
+                Ok(n)
+            }
+        }
+        let dir = tmp_dir();
+        let raw = dir.join("roll_17.RAF");
+        assert!(copy_whole(&mut CutShort(512_000), &raw).is_err());
+        assert_eq!(files_in(&dir), 0, "nothing cut short, under any name");
+        copy_whole(&mut &b"whole"[..], &raw).unwrap();
+        assert_eq!(std::fs::read(&raw).unwrap(), b"whole");
+    }
+
+    #[test]
+    fn a_shot_that_cannot_all_be_saved_leaves_none_of_it() {
+        let tmp = tmp_dir();
+        let (mut cam, _) = shot_camera(&tmp);
+        cam.preview().unwrap();
+        std::fs::create_dir(tmp.join("roll_01.raf")).unwrap(); // the RAW can't take its name
+        assert!(cam.capture(&tmp.join("roll_01")).is_err());
+        assert!(!tmp.join("roll_01.jpg").exists(), "no JPEG without its RAW");
+        assert_eq!(files_in(&tmp), 2); // the camera's folder and the one in the way
+        assert_eq!(files_in(&tmp.join("shots")), 0);
+    }
+
+    #[test]
+    fn a_first_frame_saved_without_its_raw_is_named_at_the_first_whole_shot() {
+        let tmp = tmp_dir();
+        let (mut cam, fake) = shot_camera(&tmp);
+        let half = Fake {
+            outputs: &[".jpg"],
+            ..fake.clone()
+        };
+        cam.gphoto2.run = half.runner();
+        cam.capture(&tmp.join("roll_01")).unwrap(); // nothing yet to tell it is half a shot
+        assert!(cam.notice().is_none());
+        cam.gphoto2.run = fake.runner();
+        cam.capture(&tmp.join("roll_02")).unwrap();
+        assert_eq!(
+            cam.notice().unwrap(),
+            "Shots now come with JPG and RAF, but some frames were saved without all their \
+             files: roll_01 (no RAF). Scan those frames again to have the missing files."
+        );
+        assert!(cam.notice().is_none()); // said once
     }
 
     #[test]

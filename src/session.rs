@@ -363,6 +363,24 @@ pub(crate) fn iso_utc(time: SystemTime) -> String {
     )
 }
 
+/// Whether `e` came of writing the scan's files: a full disk, a folder it can't write in.
+/// The serial port's errors are of other kinds.
+fn written_wrong(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(
+        e.kind(),
+        StorageFull
+            | QuotaExceeded
+            | FileTooLarge
+            | PermissionDenied
+            | ReadOnlyFilesystem
+            | NotFound
+            | AlreadyExists
+            | IsADirectory
+            | NotADirectory
+    )
+}
+
 impl Session {
     pub fn new(
         store: SettingsStore,
@@ -370,7 +388,7 @@ impl Session {
         devices: Devices,
         rollnote: Arc<RollNote>,
     ) -> Arc<Session> {
-        Arc::new(Session {
+        let session = Arc::new(Session {
             store,
             cal_path: cal_path.into(),
             cal: Mutex::new(Kept::new()),
@@ -403,7 +421,31 @@ impl Session {
             new_event: Condvar::new(),
             stop: AtomicBool::new(false),
             rollnote,
-        })
+        });
+        session.warn_in_clear();
+        session
+    }
+
+    /// Keeps a RollNote key, checked with RollNote at `server` (typed; nothing is the
+    /// default one). See `RollNote::set_key`.
+    pub fn set_rollnote_key(
+        &self,
+        server: &str,
+        key: &str,
+    ) -> std::result::Result<Vec<rollnote::Shoot>, ApiError> {
+        let shoots = self.rollnote.set_key(server, key)?;
+        self.warn_in_clear();
+        Ok(shoots)
+    }
+
+    /// Says so when the key goes to a server over the network without https.
+    fn warn_in_clear(&self) {
+        if let Some(server) = self.rollnote.server_in_clear() {
+            self.log(&format!(
+                "RollNote: {server} is not reached over https: the key travels in clear. Use \
+                 https:// unless the server is on this computer or your own network."
+            ));
+        }
     }
 
     /// RollNote's API, which the scan sends its pictures to.
@@ -520,20 +562,31 @@ impl Session {
             hardware.camera = None;
             *lock(&self.live) = None;
         }
+        // a camera that fails to set up is said once the Arduino is connected: the motor
+        // can still be tested
+        let mut camera_failed = None;
         if model.is_some() && hardware.camera.is_none() {
-            let mut camera = (self.devices.make_camera)()?;
-            camera.setup()?;
-            if let Some(notice) = camera.notice() {
-                self.log(&notice);
+            match (self.devices.make_camera)()
+                .and_then(|mut camera| camera.setup().map(|()| camera))
+            {
+                Ok(mut camera) => {
+                    if let Some(notice) = camera.notice() {
+                        self.log(&notice);
+                    }
+                    *lock(&self.live) = camera.live();
+                    hardware.camera = Some(camera);
+                }
+                Err(e) => camera_failed = Some(e),
             }
-            *lock(&self.live) = camera.live();
-            hardware.camera = Some(camera);
         } else if model.is_none() {
             hardware.camera = None;
             *lock(&self.live) = None;
         }
         lock(&self.status).camera = hardware.camera.is_some();
         let trouble = self.connect_arduino(&mut hardware, &ports);
+        if let Some(e) = camera_failed {
+            return Err(e.into());
+        }
         let message = match (&hardware.arduino, trouble) {
             (Some(_), _) => String::new(),
             (None, Some(trouble)) => trouble,
@@ -920,6 +973,17 @@ impl Session {
                 return self.follow_watched(&mut hardware);
             }
             Ok(Err(Error::Invalid(message))) => self.fail(&wrong(&message)),
+            // a full disk or a folder it can't write in: the camera and the Arduino are fine
+            Ok(Err(Error::Io(e))) if written_wrong(&e) => {
+                let message = format!(
+                    "Couldn't write in {}: {e}",
+                    expand_user(&s.out_dir).display()
+                );
+                self.stop.store(true, Ordering::SeqCst);
+                self.log(&format!("Stopped: {message}"));
+                self.set_state(State::Idle, &message);
+                return self.follow_watched(&mut hardware);
+            }
             Ok(Err(e)) => self.fail(&format!("{e}. Check the connections, then press Refresh.")),
             Err(panic) => {
                 let what = panic
@@ -1082,71 +1146,76 @@ impl Session {
     /// Sends to RollNote each frame the scan hands over, one at a time, as they come, each
     /// to the next frame without a picture of the shoot, called `name`. The line the log
     /// ends the scan with, when the scan handed over any frame.
+    ///
+    /// Sending stops at the first picture that fails, as Convert does: the pictures after
+    /// it would take its frame, and every one after would land one frame early.
     fn send_scans(
         &self,
         shoot: &str,
         name: &str,
         frames: mpsc::Receiver<(u32, Option<PathBuf>)>,
     ) -> Option<String> {
-        let (mut sent, mut tried, mut refused) = (0, 0, false);
-        // a network that hangs costs a timeout per picture, and the scan's end waits on the
-        // sender: past two failures in a row, only one picture in SKIPPED + 1 is tried
-        const OUT_OF_REACH_AFTER: u32 = 2;
-        const SKIPPED: u32 = 5;
-        let (mut out_of_reach, mut skipped) = (0, 0);
+        let (mut sent, mut tried) = (0, 0);
+        // the frame that failed, and the scan's frames not tried after it
+        let mut failed = None;
+        let mut held_back = Vec::new();
         // the scan's frames past the shoot's last frame without a picture
         let mut left_over = Vec::new();
         for (n, jpeg) in frames {
             tried += 1;
-            if refused {
+            if failed.is_some() || self.stop.load(Ordering::SeqCst) {
+                held_back.push(n);
                 continue;
             }
             if !left_over.is_empty() {
                 left_over.push(n);
                 continue;
             }
-            if out_of_reach >= OUT_OF_REACH_AFTER && skipped < SKIPPED {
-                skipped += 1;
-                self.log(&format!("frame {n}: not sent to RollNote: can't reach it"));
-                continue;
-            }
-            skipped = 0;
             let Some(jpeg) = jpeg else {
                 self.log(&format!(
                     "frame {n}: no JPEG, not sent to RollNote: set the camera to RAW+JPEG"
                 ));
+                failed = Some(n);
                 continue;
             };
             let small = std::fs::read(&jpeg)
                 .map_err(Error::from)
                 .and_then(|bytes| rollnote::small_jpeg_of_jpeg(&bytes));
             let result = match small {
-                Ok(small) => self.rollnote.send(shoot, small).map_err(|e| {
-                    refused = matches!(e, ApiError::Refused);
-                    if matches!(e, ApiError::Unreachable(_)) {
-                        out_of_reach += 1;
-                    }
-                    e.to_string()
-                }),
+                Ok(small) => self.rollnote.send(shoot, small).map_err(|e| e.to_string()),
                 Err(e) => Err(e.to_string()),
             };
             match result {
                 Ok(Some(on)) => {
                     sent += 1;
-                    out_of_reach = 0;
                     self.log(&format!(
                         "frame {n}: sent to RollNote, frame {on} of {name}"
                     ));
                 }
                 Ok(None) => left_over.push(n),
-                Err(e) => self.log(&format!("frame {n}: not sent to RollNote: {e}")),
+                Err(e) => {
+                    self.log(&format!("frame {n}: not sent to RollNote: {e}"));
+                    failed = Some(n);
+                }
             }
-            if out_of_reach == OUT_OF_REACH_AFTER {
-                self.log(&format!(
-                    "RollNote: can't reach it, one picture in {} is tried until it answers",
-                    SKIPPED + 1
-                ));
-            }
+        }
+        if !held_back.is_empty() {
+            let (frames, were) = if held_back.len() == 1 {
+                ("frame", "was")
+            } else {
+                ("frames", "were")
+            };
+            let numbers = rollnote::numbers_text(&held_back);
+            self.log(&match failed {
+                Some(f) => format!(
+                    "RollNote: {frames} {numbers} {were} not sent: frame {f} failed, and the \
+                     ones after it would have taken its frame. Send them from Convert, \
+                     starting from frame {f}."
+                ),
+                None => {
+                    format!("RollNote: {frames} {numbers} {were} not sent: the scan was stopped.")
+                }
+            });
         }
         if !left_over.is_empty() {
             let (frames, were) = if left_over.len() == 1 {
@@ -2922,13 +2991,16 @@ pub(crate) mod tests {
         assert_eq!(captured(&rig), 3);
         let logged = logged(&s);
         assert!(logged.contains(&CANT_REACH.to_string()), "{logged:?}");
-        // after two pictures that can't reach it, the third isn't tried
-        for line in [
-            "RollNote: can't reach it, one picture in 6 is tried until it answers",
-            "frame 3: not sent to RollNote: can't reach it",
-        ] {
-            assert!(logged.contains(&line.to_string()), "{logged:?}");
-        }
+        // once the first picture failed, the others aren't tried
+        let line = "RollNote: frames 2 and 3 were not sent: frame 1 failed, and the ones after \
+                    it would have taken its frame. Send them from Convert, starting from frame 1.";
+        assert!(logged.contains(&line.to_string()), "{logged:?}");
+        assert!(
+            logged
+                .iter()
+                .any(|l| l.starts_with("frame 1: not sent to RollNote: Can't reach RollNote")),
+            "{logged:?}"
+        );
         assert_eq!(
             logged.last().map(String::as_str),
             Some("RollNote: 0 of 3 pictures sent to Paris, see above")
@@ -2947,42 +3019,44 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn when_rollnote_is_out_of_reach_one_picture_in_six_is_tried() {
-        let rig = Rig::new(RigSpec {
-            shot_shift_px: Some(0.0),
-            n_frames: 8,
-            ..Default::default()
-        });
-        let settings = json!({
-            "frames": 8, "rollnote_shoot": "s", "rollnote_shoot_name": "Paris",
-        });
-        let (s, _) = session_with(
-            &rig,
-            Setup {
-                settings,
-                rollnote: Some(NO_ROLLNOTE.into()),
-                ..Default::default()
-            },
-        );
+    fn no_picture_after_a_failed_one_lands_on_a_later_frame() {
+        let uploaded = |n: u32| json!({ "id": format!("f{n}"), "number": n, "imageId": "i" });
+        let (api, seen) = crate::testing::fake_api(vec![
+            (200, "", shoot_frames(5, &[])),
+            (200, "", uploaded(1)),
+            (500, "", json!({ "message": "Something broke" })),
+            // what frame 3 would have got, on the frame planned for frame 2
+            (200, "", uploaded(2)),
+        ]);
+        let (_rig, s) = rollnote_scan(&api, "scans");
         s.start("scan").unwrap();
         wait_for(&s, State::Idle);
         let logged = logged(&s);
-        let said = |start: &str| logged.iter().filter(|l| l.starts_with(start)).count();
-        // frames 1 and 2 fail, 3 to 7 aren't tried, 8 is
+        for line in [
+            "frame 1: sent to RollNote, frame 1 of Paris",
+            "frame 2: not sent to RollNote: Something broke",
+            "RollNote: frame 3 was not sent: frame 2 failed, and the ones after it would have \
+             taken its frame. Send them from Convert, starting from frame 2.",
+        ] {
+            assert!(logged.contains(&line.to_string()), "{logged:?}");
+        }
         assert_eq!(
-            said("RollNote: can't reach it, one picture in 6"),
-            1,
-            "{logged:?}"
+            logged.last().map(String::as_str),
+            Some("RollNote: 1 of 3 pictures sent to Paris, see above")
         );
+        let requests: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|r| r.line.clone())
+            .collect();
         assert_eq!(
-            said("frame 7: not sent to RollNote: can't reach it"),
-            1,
-            "{logged:?}"
-        );
-        assert_eq!(
-            said("frame 8: not sent to RollNote: Can't reach RollNote"),
-            1,
-            "{logged:?}"
+            requests,
+            [
+                "GET /shoot/s/frames",
+                "PUT /frame/f1/image",
+                "PUT /frame/f2/image"
+            ]
         );
     }
 

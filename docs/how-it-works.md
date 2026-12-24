@@ -150,8 +150,9 @@ electronic shutter cost only a few seconds.
 
 ## Safety nets
 
-- **End of strip:** a view with no film in it, twice in a row, ends the scan.
-- **Blank frame:** a single empty position is skipped.
+- **End of strip** and **blank frame:** at a view with no film in it, the scan pauses and
+  offers *Skip it* or *End of roll*. The command line takes a guess without asking: a
+  single empty position is skipped, two in a row end the scan.
 - **Lost frame:** if a frame can't be found, or is still more than 16 px off after four
   corrections, the scan pauses and asks you to line it up with the buttons.
 - **No overwriting:** a scan refuses to start if its output files already exist.
@@ -164,10 +165,10 @@ saving a file) is shrunk to 1600 px on its long edge and sent, in order, to the 
 next frame without a picture: Rollscan never adds a frame or replaces a picture. A thread of
 its own sends them, one at a time, while the scan goes on: the shooting never waits for
 RollNote, and a picture that can't be sent is a line in the log, not a pause. A busy
-RollNote is asked again three times; a refused key stops the sending. After two pictures
-that can't reach RollNote, only one in six is tried until one gets through, so a network
-that hangs doesn't hold the end of the scan for long. The key, and the server it belongs
-to when it isn't RollNote's own, are kept in `rollnote.json` in the settings folder
+RollNote is asked again three times. The first picture that can't be sent stops the
+sending: the ones after it would take its frame, so the log lists those left, to send from
+Convert starting with the one that failed. **Stop** ends the sending too. The key, and the
+server it belongs to when it isn't RollNote's own, are kept in `rollnote.json` in the settings folder
 (readable by you only on Linux and macOS); the key is never written to the settings or
 the log.
 
