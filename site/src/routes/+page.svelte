@@ -171,10 +171,7 @@
 	<div class="head">
 		<h2 id="status-title" class="statement">Where it stands.</h2>
 		<div class="head__text">
-			<p>
-				Run on a real scanner. What has been tried on it, and what hasn’t yet,
-				said plainly.
-			</p>
+			<p>Run on a real scanner. What has been tried on it, and what hasn’t yet, said plainly.</p>
 			<p class="links"><a href="/status/">Status and roadmap</a></p>
 		</div>
 	</div>
