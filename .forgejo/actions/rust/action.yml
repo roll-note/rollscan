@@ -65,6 +65,14 @@ runs:
         key: rust-${{ inputs.rust }}-${{ runner.os }}-${{ github.job }}-${{ inputs.target }}-${{ hashFiles('Cargo.lock') }}
         restore-keys: rust-${{ inputs.rust }}-${{ runner.os }}-${{ github.job }}-${{ inputs.target }}-
 
+    # The cached target/ holds the packages of the build that saved it, an older version:
+    # a release would pick them up with its own (rollscan_*_x64-setup.exe matches both).
+    # -r: a packaging step may leave a folder of that name. The app itself (rollscan,
+    # rollscan.exe, Rollscan.app) has no underscore.
+    - name: Forget the packages of earlier builds
+      shell: bash
+      run: rm -rf target/release/rollscan_* target/release/Rollscan_*
+
     # Building it takes minutes: kept once built, per version.
     - name: Restore cargo-packager
       id: packager
