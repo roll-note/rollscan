@@ -20,8 +20,8 @@ camera. Under each step, **Need more?** leads to its full guide.
 
 ## 2. Print the parts
 
-The deck, two legs, then your film's insert, roller and pressure frame. Print the insert in
-a dark filament.
+The deck, two legs, then your film's insert, roller and pressure frame, and, for 120, the
+two leaf springs for your O-rings. Print the insert in a dark filament.
 
 **Need more?** [Which files, and how to print them](../hardware/README.md)
 
@@ -70,7 +70,8 @@ it.
 Get it from the [download page](https://scan.roll-note.com/download/):
 
 - **Debian, Ubuntu:** the `.deb`, then `sudo apt install ./rollscan_*.deb`.
-- **Other Linux:** install gphoto2, then run the AppImage.
+- **Other Linux:** install gphoto2 and the serial port rule (or use the one command), then
+  run the AppImage.
 - **Windows:** run the `-setup.exe`. The first time, press **Set up the camera** in the app.
 - **macOS:** untested; install gphoto2 with Homebrew, then open the `.dmg`.
 

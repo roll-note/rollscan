@@ -2,7 +2,7 @@
 
 Problems by when they show up: [the scanner](#the-scanner), [the camera](#the-camera),
 [calibrating](#calibrating), [scanning](#scanning), and [the app](#the-app) itself. Most
-came up while building the prototype.
+came up while building the first scanner.
 
 ## The scanner
 
@@ -53,7 +53,7 @@ and `PLATE_DOWN` (servo angles in degrees) near the top of the firmware and uplo
 A 4-legged push button has two pairs of legs always connected; wired across one pair, it
 reads as always pressed. Use two **diagonally opposite** legs.
 
-### "Port busy" or "unable to open port"
+### "Couldn't connect to the scanner on …: could not open port …"
 
 Only one program at a time can talk to the Arduino (through its *serial port*). Another
 one has it:
@@ -69,6 +69,11 @@ with the AppImage, install it yourself
 ([installation](installation.md#other-linux-appimage)), then replug the Arduino.
 
 ## The camera
+
+On connecting, and after each shot it has fetched, the app empties the camera's internal
+memory, where shots wait to be downloaded. It never touches the memory card: pictures on
+the card stay. Pictures still waiting in that internal memory (from another tethering app,
+say) are deleted too, so fetch them before connecting.
 
 ### The app doesn't find the camera
 
@@ -100,7 +105,7 @@ Windows gave the camera a driver gphoto2 can't use.
 
 ### Windows: the camera was set up, but another app no longer sees it
 
-That's the WinUSB driver: [give the camera back to Windows](installation.md#windows) in
+That's the WinUSB driver: [give the camera back to Windows](installing-in-depth.md#windows-and-the-camera) in
 the Device Manager. Rollscan offers to set it up again next time.
 
 ### The camera stops responding
@@ -257,7 +262,7 @@ in the log above or in the terminal it was started from.
 
 The [command line](command-line.md) opens no window and works without one.
 
-### "No scanner found" or "No camera found"
+### "Scanner not found: is the Arduino plugged in?", or no camera found
 
 Plug it in and press **Refresh**. For the scanner, pick the right port in the list if
 there are several. For the camera, see [the app doesn't find the

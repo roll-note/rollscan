@@ -17,7 +17,9 @@ On Debian, Ubuntu and their derivatives, it installs the `.deb`, as
 AppImage as `~/.local/bin/rollscan` with an entry in your applications menu, installs
 gphoto2 (with pacman, dnf, zypper or xbps-install) and gives you the Arduino's serial
 port, as [the AppImage steps](installation.md#other-linux-appimage) do by hand. It says
-each command it runs as root before running it. The script is
+each command it runs as root before running it. It checks what it downloads against the
+release's `SHA256SUMS` (releases before 1.0.0 have none) and stops on a mismatch, as the
+Windows command does. The script is
 [`packaging/install.sh`](../packaging/install.sh): read it first if you like.
 
 It installs the newest stable release. To try the next version before it is ready, add

@@ -20,14 +20,14 @@ Swapping formats takes a minute: slide the insert out, change the roller and the
 
 | File | Qty | Notes |
 |---|---|---|
-| `deck.stl` | 1 | 240 × 126 mm, the largest part. 220 mm clear between the legs for the light |
+| `deck.stl` | 1 | 240 × 126 mm, the largest part. 220 mm clear between the legs for the light. This sloped deck (#91) is **not printed** yet; the deck before it was |
 | `leg.stl` | 2 | |
 
 **For 35mm** (printed and tested):
 
 | File | Qty | Notes |
 |---|---|---|
-| `insert_35mm.stl` | 1 | Film bed. Print in a dark filament (see below). Its locking ears are **not printed** yet; the bed before them, with pins, was |
+| `insert_35mm.stl` | 1 | Film bed. Print in a dark filament (see below) |
 | `roller_35mm.stl` | 1 | 10-tooth sprocket, 47.5 mm of film per turn |
 | `frame_35mm_standard.stl` | 1 | 36 × 24 frames |
 | `frame_35mm_panoramic.stl` | optional | 65 × 24 frames (XPan and similar) |

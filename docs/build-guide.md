@@ -41,7 +41,8 @@ The computer: Linux, Windows 11 or macOS (untested). See [install the app](insta
 
 **[Printed parts](../hardware/README.md)** lists which files to print for your film and
 how to print them. In short: the deck, two legs, then your film's insert, roller and
-pressure frame(s). Print the insert in a dark filament.
+pressure frame(s), and, for 120, the two leaf springs for your O-rings. Print the insert in
+a dark filament.
 
 ---
 
