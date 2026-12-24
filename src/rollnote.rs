@@ -173,25 +173,49 @@ pub fn load_key(dir: &Path) -> Option<SavedKey> {
 pub fn save_key(dir: &Path, key: &str, server: Option<&str>) -> Result<()> {
     use std::io::Write;
     std::fs::create_dir_all(dir)?;
-    let path = dir.join(KEY_FILE);
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        options.mode(0o600);
-        // a file made before by hand keeps its mode: set it again
-        if path.exists() {
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-        }
-    }
     let mut saved = json!({ "key": key });
     if let Some(server) = server {
         saved["server"] = json!(server);
     }
-    let mut file = options.open(&path)?;
-    file.write_all(saved.to_string().as_bytes())?;
+    crate::files::write_whole(&dir.join(KEY_FILE), |file| {
+        // before the key is in it, whatever mode the file had before
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.get_ref()
+                .set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+        file.write_all(saved.to_string().as_bytes())
+    })?;
     Ok(())
+}
+
+/// Whether the key goes to `server` in clear, over a network: `http://` to a host that is
+/// neither this computer nor a local network's.
+pub fn in_clear(server: &str) -> bool {
+    let Some(rest) = server.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(v6) => v6.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    }
+    .to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
+        return false;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(ip)) => {
+            !(ip.is_loopback() || ip.is_private() || ip.is_link_local())
+        }
+        Ok(std::net::IpAddr::V6(ip)) => {
+            // fc00::/7 and fe80::/10: a local network's
+            let first = ip.segments()[0];
+            !(ip.is_loopback() || first & 0xfe00 == 0xfc00 || first & 0xffc0 == 0xfe80)
+        }
+        Err(_) => true,
+    }
 }
 
 pub fn remove_key(dir: &Path) -> Result<()> {
@@ -359,6 +383,14 @@ impl RollNote {
         Ok((key, base))
     }
 
+    /// The server the key goes to, when it goes there in clear: see `in_clear`.
+    pub fn server_in_clear(&self) -> Option<String> {
+        let kept = self.kept();
+        kept.key.as_ref()?;
+        let server = kept.server.as_deref().unwrap_or(&self.default_base);
+        in_clear(server).then(|| server.to_string())
+    }
+
     /// Checks a key with RollNote at `server` (typed; nothing is the default one) and keeps
     /// both only when RollNote takes the key.
     pub fn set_key(&self, server: &str, key: &str) -> std::result::Result<Vec<Shoot>, ApiError> {
@@ -508,6 +540,8 @@ impl RollNote {
                 // a deleted key gets 401, one RollNote never made (a paste cut short) 403;
                 // every route Rollscan calls is open to a key, so 403 is about the key
                 401 | 403 => Err(ApiError::Refused),
+                // still busy after every try: as good as out of reach for now
+                429 | 503 => Err(ApiError::Unreachable(message(&json, status))),
                 _ => Err(ApiError::Said(message(&json, status))),
             };
         }
@@ -950,7 +984,7 @@ mod tests {
         ]);
         let rollnote = with_key(base);
         let sent = rollnote.send("s", b"jpeg".to_vec());
-        assert!(matches!(sent, Err(ApiError::Said(_))), "{sent:?}");
+        assert!(matches!(sent, Err(ApiError::Unreachable(_))), "{sent:?}");
         // the frames, then the picture once and three times again
         assert_eq!(lines(&seen).len(), 5);
     }

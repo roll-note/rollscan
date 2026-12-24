@@ -312,10 +312,12 @@ impl<T: Clone> Kept<T> {
 }
 
 /// The settings saved in the file at `path`; anything missing, unknown or invalid falls
-/// back to the default.
+/// back to the default. A file that isn't a JSON object is moved aside, to
+/// `settings.json.broken`, before the defaults are written over it.
 fn read(path: &Path) -> io::Result<Settings> {
     let mut settings = Settings::default();
     let Ok(Value::Object(saved)) = serde_json::from_slice(&std::fs::read(path)?) else {
+        std::fs::rename(path, path.with_extension("json.broken"))?;
         return Ok(settings);
     };
     let mut whole = settings.to_map();
@@ -645,6 +647,19 @@ mod tests {
             let s = store.load();
             assert_eq!((s.film.as_str(), s.frames), ("35mm", 36));
         }
+    }
+
+    #[test]
+    fn settings_that_are_not_json_are_kept_aside_before_a_change() {
+        let store = store();
+        std::fs::write(&store.path, "{\"name\": \"trip\",").unwrap();
+        update(&store, json!({"frames": 12})).unwrap();
+        let aside = store.path.with_extension("json.broken");
+        assert_eq!(
+            std::fs::read_to_string(aside).unwrap(),
+            "{\"name\": \"trip\","
+        );
+        assert_eq!(store.load().frames, 12);
     }
 
     #[test]
