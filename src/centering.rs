@@ -468,6 +468,9 @@ pub fn scan_strip(
         }
         let stem = job.out_dir.join(format!("{}_{n:02}", job.name));
         let mut files = camera.capture(&stem)?;
+        if let Some(notice) = camera.notice() {
+            events.log(&notice);
+        }
         // A frame lined up by hand is shot where it was put, and so is one the photo
         // doesn't show clearly: the live view's answer stands.
         if let (true, false, Some(off)) = (live, lined_up_by_hand, frame_in_photo(&files, job)) {
@@ -486,6 +489,9 @@ pub fn scan_strip(
                     job.play,
                 )?;
                 files = camera.capture(&stem)?;
+                if let Some(notice) = camera.notice() {
+                    events.log(&notice);
+                }
             }
         }
         let names: Vec<_> = files
