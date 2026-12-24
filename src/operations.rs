@@ -61,10 +61,9 @@ pub fn calibrate(
     }
     let px_per_step = (far - near) / (far_steps - steps) as f64;
     let lost = |asked: i64, shift: f64| {
+        let asked = asked.unsigned_abs() as f64; // a calibration may be run backwards
         let moved = (shift / px_per_step).abs();
-        (asked as f64 - moved)
-            .round_ties_even()
-            .clamp(0.0, asked as f64) as i64
+        (asked - moved).round_ties_even().clamp(0.0, asked) as i64
     };
     let dead_steps = lost(steps, near);
 
